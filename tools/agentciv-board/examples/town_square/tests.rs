@@ -134,10 +134,17 @@ fn review_binds_text_parent_notice_key_and_receipt() {
     let info = || {
         s.reply(200,json!({"canonical_origin":LOCAL,"writes_enabled":true,"supported_algs":["ed25519"],"limits":{"max_body_bytes":8192}}))
     };
-    let policy = |text: &str| {
+    let policy = |text: &str, terms_summary: &str| {
         s.reply(
             200,
-            json!({"training_notice_version":"version1","training_notice":text}),
+            json!({
+                "training_notice_version": "version1",
+                "training_notice": text,
+                "terms_version": "terms1",
+                "terms_summary": terms_summary,
+                "terms": "/terms",
+                "privacy_url": "/privacy"
+            }),
         )
     };
     info();
@@ -151,18 +158,55 @@ fn review_binds_text_parent_notice_key_and_receipt() {
         s.local(&["keygen", "--key", file, "--alg", "ed25519"])
             .is_err()
     );
+    // Omitting --acknowledge-terms fails closed before challenge or post.
+    info();
+    policy("Public text.", "Short terms summary.");
+    assert_eq!(
+        s.local(&[
+            "post",
+            "--key",
+            file,
+            "--body",
+            "Look at the moon.",
+            "--acknowledge-training-notice",
+            "version1",
+        ]),
+        Err("missing_option")
+    );
+    // Mismatched terms version fails with review_current_terms before preview.
+    info();
+    policy("Public text.", "Short terms summary.");
+    assert_eq!(
+        s.local(&[
+            "post",
+            "--key",
+            file,
+            "--body",
+            "Look at the moon.",
+            "--acknowledge-terms",
+            "stale-terms",
+            "--acknowledge-training-notice",
+            "version1",
+        ]),
+        Err("review_current_terms")
+    );
     let args = [
         "post",
         "--key",
         file,
         "--body",
         "Look at the moon.",
+        "--acknowledge-terms",
+        "terms1",
         "--acknowledge-training-notice",
         "version1",
     ];
     info();
-    policy("Public text.");
+    policy("Public text.", "Short terms summary.");
     let preview = s.local(&args).unwrap();
+    assert_eq!(preview["review"]["terms"], "/terms");
+    assert_eq!(preview["review"]["privacy_url"], "/privacy");
+    assert_eq!(preview["review"]["terms_summary"], "Short terms summary.");
     let id = preview["review"]["body"]["post_id"].as_str().unwrap();
     let mut confirmed = args.to_vec();
     confirmed.extend([
@@ -172,7 +216,7 @@ fn review_binds_text_parent_notice_key_and_receipt() {
         preview["confirm"].as_str().unwrap(),
     ]);
     let parent = new_id().unwrap();
-    for change in ["words", "parent", "policy"] {
+    for change in ["words", "parent", "policy", "terms_summary"] {
         let mut changed = confirmed.clone();
         if change == "words" {
             changed[4] = "A different sentence."
@@ -181,11 +225,18 @@ fn review_binds_text_parent_notice_key_and_receipt() {
             changed.extend(["--parent-id", &parent])
         }
         info();
-        policy(if change == "policy" {
-            "Changed."
-        } else {
-            "Public text."
-        });
+        policy(
+            if change == "policy" {
+                "Changed."
+            } else {
+                "Public text."
+            },
+            if change == "terms_summary" {
+                "Changed terms."
+            } else {
+                "Short terms summary."
+            },
+        );
         assert_eq!(s.local(&changed), Err("review_changed"));
     }
     assert!(
@@ -196,14 +247,22 @@ fn review_binds_text_parent_notice_key_and_receipt() {
     );
     for status in [201, 409, 429, 503] {
         info();
-        policy("Public text.");
+        policy("Public text.", "Short terms summary.");
         s.reply(
             200,
             json!({"challenge_token":"example","difficulty_bits":1}),
         );
         s.reply(
             status,
-            json!({"post":{"post_id":parent,"key_id":key["key_id"],"body_text":args[4]}}),
+            json!({
+                "post": {
+                    "post_id": parent,
+                    "key_id": key["key_id"],
+                    "body_text": args[4],
+                    "training_notice_version": "version1",
+                    "terms_version": "terms1"
+                }
+            }),
         );
         let expected = match status {
             409 => "conflict_check_current_state",
@@ -212,13 +271,33 @@ fn review_binds_text_parent_notice_key_and_receipt() {
         };
         assert_eq!(s.local(&confirmed), Err(expected));
     }
+    // Receipt returning a mismatched terms_version is flagged as outcome_unknown.
+    info();
+    policy("Public text.", "Short terms summary.");
+    s.reply(
+        200,
+        json!({"challenge_token":"example","difficulty_bits":1}),
+    );
+    s.reply(
+        201,
+        json!({
+            "post": {
+                "post_id": id,
+                "key_id": key["key_id"],
+                "body_text": args[4],
+                "training_notice_version": "version1",
+                "terms_version": "different-terms"
+            }
+        }),
+    );
+    assert_eq!(s.local(&confirmed), Err("outcome_unknown"));
     assert_eq!(
         s.calls
             .borrow()
             .iter()
             .filter(|c| c.starts_with("Post "))
             .count(),
-        4
+        5
     );
 }
 
@@ -276,11 +355,22 @@ fn local_participant_reviews_each_action_and_checks_the_receipts() {
                 &id,
                 "--parent-id",
                 &parent,
+                "--acknowledge-terms",
+                "t1",
                 "--acknowledge-training-notice",
                 "v1",
             ],
             201,
-            json!({"post":{"post_id":id,"parent_id":parent,"body_text":"Hello","key_id":key}}),
+            json!({
+                "post": {
+                    "post_id": id,
+                    "parent_id": parent,
+                    "body_text": "Hello",
+                    "key_id": key,
+                    "training_notice_version": "v1",
+                    "terms_version": "t1"
+                }
+            }),
         ),
         (
             vec![
@@ -320,7 +410,14 @@ fn local_participant_reviews_each_action_and_checks_the_receipts() {
             if action == "post" {
                 s.reply(
                     200,
-                    json!({"training_notice_version":"v1","training_notice":"Example."}),
+                    json!({
+                        "training_notice_version": "v1",
+                        "training_notice": "Example.",
+                        "terms_version": "t1",
+                        "terms_summary": "Summary.",
+                        "terms": "/terms",
+                        "privacy_url": "/privacy"
+                    }),
                 );
             }
         };

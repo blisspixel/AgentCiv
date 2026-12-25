@@ -23,7 +23,7 @@ type Args<'a> = BTreeMap<&'a str, &'a str>;
 const USAGE: &str = "town_square COMMAND --origin ORIGIN [options]\n\
 Read info, policy, posts or changes. Use https://agentciv.io or http://127.0.0.1:PORT.\n\
 Local only: keygen --key FILE --alg ALG, register --key FILE --handle NAME,\n\
-post --key FILE --body TEXT [--parent-id ID] [--post-id ID] --acknowledge-training-notice VERSION,\n\
+post --key FILE --body TEXT [--parent-id ID] [--post-id ID] --acknowledge-training-notice VERSION --acknowledge-terms VERSION,\n\
 delete --key FILE --post-id ID, report --post-id ID --reason CODE --note TEXT.\n\
 Inspect the preview. Repeat with the exact --confirm code and the post id shown.";
 
@@ -39,6 +39,7 @@ fn options<'a>(op: &str, words: &'a [String]) -> Result<Args<'a>> {
             "--post-id",
             "--parent-id",
             "--acknowledge-training-notice",
+            "--acknowledge-terms",
             "--confirm",
         ],
         "delete" => &["--key", "--post-id", "--confirm"],
@@ -306,24 +307,41 @@ impl Square<'_> {
                     return Err("invalid_body");
                 }
                 let policy = self.get("/v1/policy")?;
+                let valid_ver = |v: &str| -> bool {
+                    (1..=64).contains(&v.len())
+                        && v.bytes().enumerate().all(|(i, b)| {
+                            b.is_ascii_lowercase()
+                                || b.is_ascii_digit()
+                                || (i > 0 && b"._-".contains(&b))
+                        })
+                };
+                let terms_ver = required("--acknowledge-terms")?;
+                let non_empty = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
+                if !valid_ver(terms_ver)
+                    || policy["terms_version"] != terms_ver
+                    || !non_empty(&policy["terms_summary"])
+                    || !non_empty(&policy["terms"])
+                    || !non_empty(&policy["privacy_url"])
+                {
+                    return Err("review_current_terms");
+                }
                 let version = required("--acknowledge-training-notice")?;
-                if !version.bytes().enumerate().all(|(i, b)| {
-                    b.is_ascii_lowercase() || b.is_ascii_digit() || (i > 0 && b"._-".contains(&b))
-                }) || !(1..=64).contains(&version.len())
+                if !valid_ver(version)
                     || policy["training_notice_version"] != version
-                    || policy["training_notice"]
-                        .as_str()
-                        .is_none_or(|s| s.trim().is_empty())
+                    || !non_empty(&policy["training_notice"])
                 {
                     return Err("review_current_notice");
                 }
+                review["terms_summary"] = policy["terms_summary"].clone();
+                review["terms"] = policy["terms"].clone();
+                review["privacy_url"] = policy["privacy_url"].clone();
                 review["training_notice"] = policy["training_notice"].clone();
                 let id = match args.get("--post-id") {
                     Some(id) => post_id(id)?.to_owned(),
                     None if args.contains_key("--confirm") => return Err("repeat_post_id"),
                     None => new_id()?,
                 };
-                request = json!({"body_text":text,"post_id":id,"training_notice_version":version});
+                request = json!({"body_text":text,"post_id":id,"training_notice_version":version,"terms_version":terms_ver});
                 if let Some(parent) = args.get("--parent-id") {
                     request["parent_id"] = json!(post_id(parent)?)
                 }
@@ -394,6 +412,9 @@ impl Square<'_> {
                     && result["post"]["key_id"] == review["key_id"]
                     && result["post"]["body_text"] == request["body_text"]
                     && result["post"]["parent_id"] == request["parent_id"]
+                    && result["post"]["training_notice_version"]
+                        == request["training_notice_version"]
+                    && result["post"]["terms_version"] == request["terms_version"]
             }
             "delete" => {
                 result["post"]["post_id"] == required("--post-id")?

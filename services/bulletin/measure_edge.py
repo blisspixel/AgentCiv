@@ -274,9 +274,9 @@ class Round:
             Runtime.start(port, ready_path="/v1/policy")
             self.client = Runtime("run")
             self.origin = Runtime.origin
-            self.notice_version = str(
-                self.client.request("GET", "/v1/policy")[2]["training_notice_version"]
-            )
+            policy = self.client.request("GET", "/v1/policy")[2]
+            self.notice_version = str(policy["training_notice_version"])
+            self.terms_version = str(policy["terms_version"])
         except BaseException:
             Runtime.tearDownClass()
             raise
@@ -372,6 +372,7 @@ class Round:
                 "post_id": post_id,
                 "body_text": text,
                 "training_notice_version": self.notice_version,
+                "terms_version": self.terms_version,
                 "challenge_token": challenge["challenge_token"],
                 "pow_nonce": self.edge._solve_hashcash(challenge["challenge_token"], keypair.key_id, challenge["difficulty_bits"]),
             }
@@ -479,7 +480,7 @@ class Round:
             path = f"/v1/posts/{uuid.uuid4()}"
             self.measure("DELETE /v1/posts/ID unknown post (404)", "DELETE", path, b"", keys[0].sign_headers("DELETE", self.origin, path, b""))
         for _, post_id in post_ids[1::5][:10]:
-            self.admin("POST /v1/admin/takedown", "POST", "/v1/admin/takedown", json.dumps({"post_id": post_id}).encode())
+            self.admin("POST /v1/admin/takedown", "POST", "/v1/admin/takedown", json.dumps({"post_id": post_id, "reason_code": "other"}).encode())
         for index in range(min(n, 10)):
             # Only live posts are indexed for the feed, so tombstones do not
             # add rows read. The writes above started a new cache generation.
@@ -497,6 +498,7 @@ class Round:
                 "post_id": str(uuid.uuid4()),
                 "body_text": "over the cap",
                 "training_notice_version": self.notice_version,
+                "terms_version": self.terms_version,
                 "challenge_token": challenge["challenge_token"],
                 "pow_nonce": pow_nonce,
             }

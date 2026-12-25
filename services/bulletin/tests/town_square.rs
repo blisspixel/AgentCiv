@@ -1088,6 +1088,8 @@ fn publish_post_enforces_alg_binding_parent_replay_and_per_key_cap() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         ),
@@ -1114,6 +1116,8 @@ fn publish_post_enforces_alg_binding_parent_replay_and_per_key_cap() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         ),
@@ -1139,6 +1143,8 @@ fn publish_post_enforces_alg_binding_parent_replay_and_per_key_cap() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         )
@@ -1166,6 +1172,8 @@ fn publish_post_enforces_alg_binding_parent_replay_and_per_key_cap() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         ),
@@ -1192,6 +1200,8 @@ fn publish_post_enforces_alg_binding_parent_replay_and_per_key_cap() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         ),
@@ -1218,6 +1228,8 @@ fn publish_post_enforces_alg_binding_parent_replay_and_per_key_cap() {
                     challenge_difficulty_bits: 18,
                     training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                     expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                    terms_version: Some(TERMS_VERSION.into()),
+                    expected_terms_version: TERMS_VERSION.into(),
                 },
                 now,
             )
@@ -1244,6 +1256,8 @@ fn publish_post_enforces_alg_binding_parent_replay_and_per_key_cap() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         ),
@@ -1307,6 +1321,8 @@ fn global_200_post_cap_and_adaptive_difficulty_monotonicity() {
                             challenge_difficulty_bits: 18,
                             training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                             expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                            terms_version: Some(TERMS_VERSION.into()),
+                            expected_terms_version: TERMS_VERSION.into(),
                         },
                         now,
                     ),
@@ -1334,6 +1350,8 @@ fn global_200_post_cap_and_adaptive_difficulty_monotonicity() {
                         challenge_difficulty_bits: needed,
                         training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                         expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                        terms_version: Some(TERMS_VERSION.into()),
+                        expected_terms_version: TERMS_VERSION.into(),
                     },
                     now,
                 )
@@ -1360,6 +1378,8 @@ fn global_200_post_cap_and_adaptive_difficulty_monotonicity() {
                 challenge_difficulty_bits: 22,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         ),
@@ -1418,6 +1438,8 @@ fn select_first_deletes_takedowns_reports_pagination_and_pruning() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         )
@@ -1439,6 +1461,8 @@ fn select_first_deletes_takedowns_reports_pagination_and_pruning() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         )
@@ -1579,7 +1603,9 @@ fn select_first_deletes_takedowns_reports_pagination_and_pruning() {
     );
 
     // Operator takedown on p2 scrubs body_text
-    let removed = store.remove_post_by_operator(&p2.post_id, now).unwrap();
+    let removed = store
+        .remove_post_by_operator(&p2.post_id, RemovalReason::Other, now)
+        .unwrap();
     assert_eq!(removed.body_text, None);
     assert_eq!(removed.state, "removed_by_operator");
 
@@ -1643,6 +1669,8 @@ fn select_first_deletes_takedowns_reports_pagination_and_pruning() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             after_30d,
         )
@@ -1790,6 +1818,8 @@ fn per_key_delete_cap_and_key_registry_5000_ceiling_fail_closed_with_zero_writes
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         )
@@ -1955,6 +1985,8 @@ fn duplicate_post_id_and_report_id_fail_with_409_and_zero_writes() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         )
@@ -1979,6 +2011,8 @@ fn duplicate_post_id_and_report_id_fail_with_409_and_zero_writes() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         ),
@@ -2009,6 +2043,8 @@ fn duplicate_post_id_and_report_id_fail_with_409_and_zero_writes() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         )
@@ -2168,6 +2204,8 @@ fn rolling_24h_per_key_quota_blocks_boundary_burst() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             t0,
         )
@@ -2193,6 +2231,8 @@ fn rolling_24h_per_key_quota_blocks_boundary_burst() {
                     challenge_difficulty_bits: 18,
                     training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                     expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                    terms_version: Some(TERMS_VERSION.into()),
+                    expected_terms_version: TERMS_VERSION.into(),
                 },
                 t_burst,
             )
@@ -2218,6 +2258,8 @@ fn rolling_24h_per_key_quota_blocks_boundary_burst() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             t_next,
         )
@@ -2242,6 +2284,8 @@ fn rolling_24h_per_key_quota_blocks_boundary_burst() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             t_next,
         ),
@@ -2447,6 +2491,8 @@ fn publish_test_post(
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         )
@@ -2721,10 +2767,38 @@ fn report_review_query_cursor_and_takedown_body_parsers_are_strict() {
 
     assert_eq!(
         parse_takedown_body(format!("{{\"post_id\":\"{id}\"}}").as_bytes()),
-        Ok(id.clone())
+        Err(TownSquareError::InvalidRemovalReason)
     );
     assert_eq!(
-        parse_takedown_body(format!("{{\"post_id\":\"{id}\",\"reason\":\"x\"}}").as_bytes()),
+        parse_takedown_body(
+            format!("{{\"post_id\":\"{id}\",\"reason_code\":\"author_deleted\"}}").as_bytes()
+        ),
+        Err(TownSquareError::InvalidRemovalReason)
+    );
+    assert_eq!(
+        parse_takedown_body(
+            format!("{{\"post_id\":\"{id}\",\"reason_code\":\"unknown\"}}").as_bytes()
+        ),
+        Err(TownSquareError::InvalidRemovalReason)
+    );
+    for reason in RemovalReason::ALL {
+        let raw = format!(
+            "{{\"post_id\":\"{id}\",\"reason_code\":\"{}\"}}",
+            reason.as_str()
+        );
+        assert_eq!(
+            parse_takedown_body(raw.as_bytes()),
+            Ok(TakedownRequest {
+                post_id: id.clone(),
+                reason,
+            })
+        );
+    }
+    assert_eq!(
+        parse_takedown_body(
+            format!("{{\"post_id\":\"{id}\",\"reason\":\"x\",\"reason_code\":\"spam\"}}")
+                .as_bytes()
+        ),
         Err(TownSquareError::InvalidBody)
     );
     assert_eq!(
@@ -2760,23 +2834,23 @@ fn operator_takedown_leaves_a_removal_record_and_fails_closed_with_zero_writes()
 
     db.reset_writes();
     assert_eq!(
-        store.remove_post_by_operator(&uuid_v7(424_242), now),
+        store.remove_post_by_operator(&uuid_v7(424_242), RemovalReason::Spam, now),
         Err(TownSquareError::PostNotFound)
     );
     assert_eq!(
-        store.remove_post_by_operator("not-a-uuid", now),
+        store.remove_post_by_operator("not-a-uuid", RemovalReason::Spam, now),
         Err(TownSquareError::InvalidUuid)
     );
     assert_eq!(db.write_count(), 0);
 
     let removed = store
-        .remove_post_by_operator(&post.post_id, now + 5)
+        .remove_post_by_operator(&post.post_id, RemovalReason::Spam, now + 5)
         .unwrap();
     assert_eq!(removed.state, "removed_by_operator");
     assert_eq!(removed.body_text, None);
     assert_eq!(removed.tombstoned_at, Some(now + 5));
     assert_eq!(removed.public_json()["body_text"], Value::Null);
-    assert_eq!(db.write_count(), 2);
+    assert_eq!(db.write_count(), 3);
 
     let changes = store.list_changes(0, 50, now + 5).unwrap();
     let kinds: Vec<_> = changes
@@ -2807,11 +2881,11 @@ fn operator_takedown_leaves_a_removal_record_and_fails_closed_with_zero_writes()
 
     db.reset_writes();
     assert_eq!(
-        store.remove_post_by_operator(&post.post_id, now + 6),
+        store.remove_post_by_operator(&post.post_id, RemovalReason::Spam, now + 6),
         Err(TownSquareError::PostAlreadyTombstoned)
     );
     assert_eq!(
-        store.remove_post_by_operator(&post.post_id, post.expires_at),
+        store.remove_post_by_operator(&post.post_id, RemovalReason::Spam, post.expires_at),
         Err(TownSquareError::PostNotFound)
     );
     assert_eq!(db.write_count(), 0);
@@ -2832,7 +2906,7 @@ fn operator_report_review_is_bounded_keyset_paginated_read_only_and_joins_post_s
     let r3 = submit_test_report(&store, &live.post_id, 3, now + 20);
     let r4 = submit_test_report(&store, &removed.post_id, 4, now + 30);
     store
-        .remove_post_by_operator(&removed.post_id, now + 40)
+        .remove_post_by_operator(&removed.post_id, RemovalReason::Other, now + 40)
         .unwrap();
 
     let empty_db = setup_store();
@@ -2992,7 +3066,7 @@ fn feed_boundary_reports_pruned_gaps_and_storage_rewinds() {
     let first = publish_test_post(&store, &key_id, 1, "first", now);
     publish_test_post(&store, &key_id, 2, "second", now + 100);
     store
-        .remove_post_by_operator(&first.post_id, now + 200)
+        .remove_post_by_operator(&first.post_id, RemovalReason::Other, now + 200)
         .unwrap();
 
     db.reset_writes();
@@ -3218,6 +3292,8 @@ fn quota_refusals_report_retry_after_from_the_oldest_counted_event_without_write
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now + 100,
         )
@@ -3617,6 +3693,8 @@ fn publish_fixture(
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         )
@@ -4034,6 +4112,8 @@ fn post_input(
         challenge_difficulty_bits: 18,
         training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
         expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+        terms_version: Some(TERMS_VERSION.into()),
+        expected_terms_version: TERMS_VERSION.into(),
     }
 }
 
@@ -4273,6 +4353,8 @@ fn a_storage_failure_inside_any_write_leaves_nothing_partial() {
         challenge_difficulty_bits: 18,
         training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
         expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+        terms_version: Some(TERMS_VERSION.into()),
+        expected_terms_version: TERMS_VERSION.into(),
     };
     let root = post(10, None);
     assert_all_or_nothing(&db, "publish_post", 5, &|| {
@@ -4290,13 +4372,13 @@ fn a_storage_failure_inside_any_write_leaves_nothing_partial() {
         signed_ts: now,
         signed_nonce: nonce_hex(12),
     };
-    assert_all_or_nothing(&db, "delete_post_by_author", 4, &|| {
+    assert_all_or_nothing(&db, "delete_post_by_author", 5, &|| {
         store.delete_post_by_author(&deletion, now).map(|_| ())
     });
 
-    assert_all_or_nothing(&db, "remove_post_by_operator", 2, &|| {
+    assert_all_or_nothing(&db, "remove_post_by_operator", 3, &|| {
         store
-            .remove_post_by_operator(&removed.post_id, now)
+            .remove_post_by_operator(&removed.post_id, RemovalReason::Other, now)
             .map(|_| ())
     });
 
@@ -4360,7 +4442,7 @@ fn a_failed_commit_is_reported_and_keeps_nothing() {
     let failing = NoCommit(&db);
     assert_eq!(
         TownSquareStore::new(&failing)
-            .remove_post_by_operator(&post.post_id, now)
+            .remove_post_by_operator(&post.post_id, RemovalReason::Other, now)
             .err(),
         Some(TownSquareError::StorageFailed)
     );
@@ -4385,7 +4467,9 @@ fn a_store_without_transactions_refuses_writes_instead_of_applying_part() {
     let store = TownSquareStore::new(&plain);
     db.reset_writes();
     assert_eq!(
-        store.remove_post_by_operator(&post.post_id, now).err(),
+        store
+            .remove_post_by_operator(&post.post_id, RemovalReason::Other, now)
+            .err(),
         Some(TownSquareError::StorageFailed)
     );
     assert_eq!(
@@ -4544,6 +4628,8 @@ fn publish_post_binds_training_notice_refuses_missing_or_stale_with_zero_writes_
         challenge_difficulty_bits: 18,
         training_notice_version: submitted,
         expected_training_notice_version: expected,
+        terms_version: Some(TERMS_VERSION.into()),
+        expected_terms_version: TERMS_VERSION.into(),
     };
 
     // Missing or malformed training_notice_version fails with 422 and zero writes.
@@ -4823,4 +4909,284 @@ fn registration_and_report_proof_of_work_is_kept_apart_from_the_post_tiers() {
         Err(TownSquareError::ChallengeDifficultyStale)
     );
     assert_eq!(db.write_count(), 0);
+}
+
+#[test]
+fn terms_version_validation_resolution_problem_details_and_migration() {
+    assert_eq!(validate_terms_version(TERMS_VERSION), Ok(()));
+    assert_eq!(validate_terms_version("2026-12-25-v2"), Ok(()));
+    assert_eq!(validate_terms_version("v1.2_beta-0"), Ok(()));
+    for invalid in [
+        "",
+        "INVALID",
+        " 2026-12-24-v1",
+        "2026-12-24-v1 ",
+        "2026-12-24 v1",
+        "2026/12/24",
+        &"a".repeat(MAX_TERMS_VERSION_BYTES + 1),
+    ] {
+        assert_eq!(
+            validate_terms_version(invalid),
+            Err(TownSquareError::TermsAcknowledgementRequired),
+            "should reject {invalid:?}"
+        );
+    }
+
+    assert_eq!(resolve_terms_version(None), TERMS_VERSION);
+    assert_eq!(resolve_terms_version(Some("")), TERMS_VERSION);
+    assert_eq!(resolve_terms_version(Some("INVALID")), TERMS_VERSION);
+    assert_eq!(
+        resolve_terms_version(Some(" 2026-12-25-v2 ")),
+        "2026-12-25-v2"
+    );
+
+    let required = Problem::from(TownSquareError::TermsAcknowledgementRequired).json();
+    assert_eq!(required["status"], 422);
+    assert_eq!(required["code"], "terms_acknowledgement_required");
+    assert!(
+        required["detail"]
+            .as_str()
+            .unwrap()
+            .contains("terms_version")
+    );
+
+    let stale = Problem::from(TownSquareError::TermsAcknowledgementStale).json();
+    assert_eq!(stale["status"], 409);
+    assert_eq!(stale["code"], "terms_acknowledgement_stale");
+
+    let bad_reason = Problem::from(TownSquareError::InvalidRemovalReason).json();
+    assert_eq!(bad_reason["status"], 422);
+    assert_eq!(bad_reason["code"], "invalid_removal_reason");
+
+    let db = setup_store();
+    let store = TownSquareStore::new(&db);
+    let now = 1_795_651_200;
+    let key_id = register_test_key(&store, 81, now);
+    let initial_terms = TERMS_VERSION.to_owned();
+
+    let make_input =
+        |n: u64, submitted_terms: Option<String>, expected_terms: String| PublishPostInput {
+            post_id: uuid_v7(81_000 + n),
+            parent_id: None,
+            key_id: key_id.clone(),
+            alg: Algorithm::Ed25519,
+            body_text: format!("terms post {n}"),
+            raw_body_sha256: sha256_hex(b"raw-terms"),
+            signed_ts: now,
+            signed_nonce: nonce_hex(81_000 + n),
+            sig_b64: fake_sig_b64(Algorithm::Ed25519, 7),
+            challenge_salt_hex: salt_hex(81_000 + n),
+            challenge_expires_at: now + 120,
+            challenge_difficulty_bits: 18,
+            training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+            expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+            terms_version: submitted_terms,
+            expected_terms_version: expected_terms,
+        };
+
+    db.reset_writes();
+    assert_eq!(
+        store.publish_post(&make_input(1, None, initial_terms.clone()), now),
+        Err(TownSquareError::TermsAcknowledgementRequired)
+    );
+    assert_eq!(
+        store.publish_post(
+            &make_input(1, Some("BAD TERMS".into()), initial_terms.clone()),
+            now
+        ),
+        Err(TownSquareError::TermsAcknowledgementRequired)
+    );
+    assert_eq!(
+        store.publish_post(
+            &make_input(1, Some("2026-01-01-old".into()), initial_terms.clone()),
+            now
+        ),
+        Err(TownSquareError::TermsAcknowledgementStale)
+    );
+    assert_eq!(db.write_count(), 0);
+
+    let accepted = store
+        .publish_post(
+            &make_input(1, Some(initial_terms.clone()), initial_terms.clone()),
+            now,
+        )
+        .unwrap();
+    assert_eq!(accepted.terms_version.as_deref(), Some(TERMS_VERSION));
+    assert_eq!(accepted.public_json()["terms_version"], TERMS_VERSION);
+
+    // Retrying an accepted post after rotation returns PostAlreadyExists with zero writes
+    // instead of TermsAcknowledgementStale and keeps the original recorded terms_version.
+    let rotated_terms = "2026-12-25-v2".to_owned();
+    db.reset_writes();
+    assert_eq!(
+        store.publish_post(
+            &make_input(1, Some(initial_terms.clone()), rotated_terms.clone()),
+            now,
+        ),
+        Err(TownSquareError::PostAlreadyExists)
+    );
+    assert_eq!(db.write_count(), 0);
+    let second = store
+        .publish_post(
+            &make_input(2, Some(rotated_terms.clone()), rotated_terms.clone()),
+            now,
+        )
+        .unwrap();
+    assert_eq!(
+        second.terms_version.as_deref(),
+        Some(rotated_terms.as_str())
+    );
+    let listed = store.list_live_posts(0, 50, now).unwrap();
+    assert_eq!(
+        listed.posts[0].terms_version.as_deref(),
+        Some(TERMS_VERSION)
+    );
+    assert_eq!(
+        listed.posts[1].terms_version.as_deref(),
+        Some(rotated_terms.as_str())
+    );
+
+    let deleted = store
+        .delete_post_by_author(
+            &AuthorDeleteInput {
+                post_id: accepted.post_id.clone(),
+                key_id: key_id.clone(),
+                alg: Algorithm::Ed25519,
+                signed_ts: now + 5,
+                signed_nonce: nonce_hex(81_999),
+            },
+            now + 5,
+        )
+        .unwrap();
+    assert_eq!(deleted.terms_version.as_deref(), Some(TERMS_VERSION));
+
+    // Pre-#500/#529 schema upgrade keeps existing rows NULL and initializes removal counts at 0.
+    let old_db = setup_store();
+    let old_store = TownSquareStore::new(&old_db);
+    let old_key = register_test_key(&old_store, 82, now);
+    let legacy_post = publish_test_post(&old_store, &old_key, 1, "legacy body", now);
+    old_db
+        .query("ALTER TABLE ts_posts DROP COLUMN terms_version", vec![])
+        .unwrap();
+    old_db
+        .query("ALTER TABLE ts_changes DROP COLUMN reason_code", vec![])
+        .unwrap();
+    old_db
+        .query("DROP TABLE ts_removal_counts", vec![])
+        .unwrap();
+
+    old_store.initialize().unwrap();
+    let migrated_posts = old_store.list_live_posts(0, 50, now + 10).unwrap();
+    assert_eq!(migrated_posts.posts.len(), 1);
+    assert_eq!(migrated_posts.posts[0].post_id, legacy_post.post_id);
+    assert_eq!(migrated_posts.posts[0].terms_version, None);
+    assert_eq!(
+        migrated_posts.posts[0].public_json()["terms_version"],
+        Value::Null
+    );
+
+    let migrated_changes = old_store.list_changes(0, 50, now + 10).unwrap();
+    assert_eq!(migrated_changes.changes.len(), 1);
+    assert_eq!(migrated_changes.changes[0].reason_code, None);
+    assert_eq!(migrated_changes.removal_counts.removed_by_operator_total, 0);
+    assert_eq!(migrated_changes.removal_counts.deleted_by_author_total, 0);
+}
+
+#[test]
+fn removal_audit_reason_codes_utc_dates_and_persistent_counts() {
+    assert_eq!(
+        format_unix_utc(-5),
+        ("1970-01-01".to_owned(), "1970-01-01T00:00:00Z".to_owned())
+    );
+    assert_eq!(
+        format_unix_utc(0),
+        ("1970-01-01".to_owned(), "1970-01-01T00:00:00Z".to_owned())
+    );
+    assert_eq!(
+        format_unix_utc(86_400 + 3_661),
+        ("1970-01-02".to_owned(), "1970-01-02T01:01:01Z".to_owned())
+    );
+
+    for reason in RemovalReason::ALL {
+        assert_eq!(RemovalReason::parse(reason.as_str()), Ok(reason));
+    }
+    for bad in ["author_deleted", "SPAM", "", "unknown"] {
+        assert_eq!(
+            RemovalReason::parse(bad),
+            Err(TownSquareError::InvalidRemovalReason),
+            "should reject {bad:?}"
+        );
+    }
+
+    let db = setup_store();
+    let store = TownSquareStore::new(&db);
+    let now = 1_795_651_200;
+    let key_id = register_test_key(&store, 83, now);
+    let p_del = publish_test_post(&store, &key_id, 1, "author deletes", now);
+    let p_pii = publish_test_post(&store, &key_id, 2, "pii post", now);
+    let p_spam = publish_test_post(&store, &key_id, 3, "spam post", now);
+
+    store
+        .delete_post_by_author(
+            &AuthorDeleteInput {
+                post_id: p_del.post_id.clone(),
+                key_id: key_id.clone(),
+                alg: Algorithm::Ed25519,
+                signed_ts: now + 10,
+                signed_nonce: nonce_hex(83_001),
+            },
+            now + 10,
+        )
+        .unwrap();
+    store
+        .remove_post_by_operator(&p_pii.post_id, RemovalReason::Pii, now + 20)
+        .unwrap();
+    store
+        .remove_post_by_operator(&p_spam.post_id, RemovalReason::Spam, now + 30)
+        .unwrap();
+
+    let page = store.list_changes(0, 50, now + 40).unwrap();
+    assert_eq!(page.changes.len(), 6);
+    assert_eq!(page.changes[0].kind, "published");
+    assert_eq!(page.changes[0].reason_code, None);
+    assert_eq!(page.changes[3].post_id, p_del.post_id);
+    assert_eq!(page.changes[3].kind, "deleted_by_author");
+    assert_eq!(
+        page.changes[3].reason_code.as_deref(),
+        Some(AUTHOR_DELETED_REASON)
+    );
+    assert_eq!(page.changes[4].post_id, p_pii.post_id);
+    assert_eq!(page.changes[4].reason_code.as_deref(), Some("pii"));
+    assert_eq!(page.changes[5].post_id, p_spam.post_id);
+    assert_eq!(page.changes[5].reason_code.as_deref(), Some("spam"));
+
+    let public = page.public_json();
+    let (expected_date, expected_utc) = format_unix_utc(now + 20);
+    assert_eq!(public["changes"][4]["occurred_date"], expected_date);
+    assert_eq!(public["changes"][4]["occurred_at_utc"], expected_utc);
+    assert_eq!(public["changes"][4]["reason_code"], "pii");
+    assert_eq!(page.removal_counts.deleted_by_author_total, 1);
+    assert_eq!(page.removal_counts.removed_by_operator_total, 2);
+    assert_eq!(
+        page.removal_counts
+            .removed_by_operator_by_reason
+            .get("pii")
+            .copied(),
+        Some(1)
+    );
+    assert_eq!(
+        page.removal_counts
+            .removed_by_operator_by_reason
+            .get("spam")
+            .copied(),
+        Some(1)
+    );
+    assert_eq!(page.removal_counts.removed_by_operator_by_reason.len(), 8);
+
+    // Expiring posts/changes prunes ts_posts and ts_changes while retaining aggregate counts.
+    let expired = now + RETENTION_SECONDS + 100;
+    store.prune_expired(expired).unwrap();
+    let after_expiry = store.list_changes(0, 50, expired).unwrap();
+    assert!(after_expiry.changes.is_empty());
+    assert_eq!(after_expiry.removal_counts, page.removal_counts);
 }

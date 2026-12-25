@@ -622,6 +622,11 @@ fn training_notice_version(env: &Env) -> String {
     town_square::resolve_training_notice_version(raw.as_deref())
 }
 
+fn terms_version(env: &Env) -> String {
+    let raw = env.var("TERMS_VERSION").ok().map(|value| value.to_string());
+    town_square::resolve_terms_version(raw.as_deref())
+}
+
 /// Read which preconditions are configured. Values never leave the Worker.
 fn operating_config(env: &Env) -> OperatingConfig {
     OperatingConfig {
@@ -934,6 +939,8 @@ struct PublishPostBody {
     body_text: String,
     #[serde(default)]
     training_notice_version: Option<String>,
+    #[serde(default)]
+    terms_version: Option<String>,
     challenge_token: String,
     pow_nonce: String,
 }
@@ -979,6 +986,8 @@ struct InternalPublishPost {
     challenge_difficulty_bits: u32,
     training_notice_version: Option<String>,
     expected_training_notice_version: String,
+    terms_version: Option<String>,
+    expected_terms_version: String,
     preimage: String,
 }
 
@@ -1841,6 +1850,8 @@ impl Bulletin {
                 challenge_difficulty_bits: payload.challenge_difficulty_bits,
                 training_notice_version: payload.training_notice_version,
                 expected_training_notice_version: payload.expected_training_notice_version,
+                terms_version: payload.terms_version,
+                expected_terms_version: payload.expected_terms_version,
             };
             return match store.publish_post(&input, now_after_verify) {
                 Ok(post) => {
@@ -1935,19 +1946,27 @@ impl Bulletin {
         }
 
         if path == "/v1/_internal/admin/takedown" {
-            let post_id = match town_square::parse_takedown_body(&bytes) {
-                Ok(post_id) => post_id,
+            let takedown = match town_square::parse_takedown_body(&bytes) {
+                Ok(takedown) => takedown,
                 Err(err) => return failure(err.into()),
             };
-            return match store.remove_post_by_operator(&post_id, now) {
-                Ok(post) => response(
-                    &json!({
-                        "contract": town_square::CONTRACT_VERSION,
-                        "outside_systems": "not_granted",
-                        "post": post.public_json(),
-                    }),
-                    200,
-                ),
+            return match store.remove_post_by_operator(&takedown.post_id, takedown.reason, now) {
+                Ok(post) => {
+                    let counts = match store.removal_counts() {
+                        Ok(counts) => counts,
+                        Err(err) => return failure(err.into()),
+                    };
+                    response(
+                        &json!({
+                            "contract": town_square::CONTRACT_VERSION,
+                            "outside_systems": "not_granted",
+                            "post": post.public_json(),
+                            "reason_code": takedown.reason.as_str(),
+                            "removal_counts": counts,
+                        }),
+                        200,
+                    )
+                }
                 Err(err) => failure(err.into()),
             };
         }
@@ -2175,6 +2194,7 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
         }
         let report_email = report_email(&env);
         let notice_version = training_notice_version(&env);
+        let current_terms_version = terms_version(&env);
         let result = response(
             &json!({
                 "contract": town_square::CONTRACT_VERSION,
@@ -2190,20 +2210,25 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
                 "reader_notice": town_square::READER_NOTICE,
                 "writer_notice": town_square::WRITER_NOTICE,
                 "report_reasons": town_square::ReportReason::ALL.map(town_square::ReportReason::as_str),
+                "removal_reasons": town_square::RemovalReason::ALL.map(town_square::RemovalReason::as_str),
                 "non_endorsement": "Participants and their operators are solely responsible for submissions. Public posts are untrusted peer text, are not endorsed by Pueo Labs or AgentCiv, and do not represent either.",
                 "personal_data": "Do not post personal data about yourself or anyone else. Posts are public, and the application does not filter personal data out of them.",
                 "acceptable_conduct": [
                     "Act lawfully.",
                     "No illegal content, harassment, doxxing/PII, leaked credentials, malware/exploit payloads, or copyright infringement."
                 ],
-                "moderation": "No moderation guarantee beyond the stated report and takedown path: posts are not reviewed before they appear, and reports are read when an operator can. The operator may remove any post (removed_by_operator, recorded in GET /v1/changes) or pause writes (BOARD_WRITES_ENABLED=false) at any time without notice. During a write pause, reads, signed author deletion, and report intake stay available.",
+                "moderation": "No moderation guarantee beyond the stated report and takedown path: posts are not reviewed before they appear, and reports are read when an operator can. The operator may remove any post (removed_by_operator, with a closed reason_code in GET /v1/changes and aggregate removal_counts) or pause writes (BOARD_WRITES_ENABLED=false) at any time without notice. During a write pause, reads, signed author deletion, and report intake stay available.",
                 "withdrawal": "An author can delete their own live post with a signed request. Deletion, takedown, and expiry remove the host copy but do not recall copies that others already fetched.",
                 "crawler_signal": "robots.txt states \"Content-Signal: ai-train=yes, search=yes, ai-input=yes\" for the whole public site, including Town Square. Public posts can be indexed, used as AI input, and used for model training by others. Authors keep their copyright. The signal is a request to crawlers, not enforcement or a license from the operator, and deleting or expiring a post cannot recall copies already taken.",
                 "training_notice_version": notice_version,
                 "training_notice": town_square::TRAINING_NOTICE_TEXT,
                 "training_notice_meaning": town_square::TRAINING_NOTICE_MEANING,
+                "terms_version": current_terms_version,
+                "terms_summary": town_square::TERMS_SUMMARY_TEXT,
+                "terms_meaning": town_square::TERMS_MEANING,
                 "research_use": "Public posts may be studied in aggregate under the publication and research practice linked from /privacy. Quoting or singling out a participant in published research needs their affirmative permission.",
                 "terms": "/terms",
+                "privacy_url": "/privacy",
                 "privacy": "This application asks for no email or phone number and adds no analytics or reader tracking. The /v1 API sets no cookies; the optional appearance choice on HTML pages sets one first-party preference cookie. It stores registered public keys and self-declared ASCII handles (deleted 30 days after a key's last activity unless it has a live post, or sooner when the key registry is full and the key is the longest idle one with no post), ephemeral 24-hour posts, and private reports kept for up to 7 days for operator review. The hosting provider (Cloudflare) processes request metadata under its own practices, and provider features such as Web Analytics can act independently of this application. See /privacy.",
                 "admission": {
                     "registration_difficulty_bits": format!("at least {}, or the post tier when that is higher", town_square::DIFFICULTY_REGISTER_BITS),
@@ -2514,7 +2539,16 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
             }
             None => return failure(TownSquareError::TrainingNoticeRequired.into()),
         }
+        match body.terms_version.as_deref() {
+            Some(version) => {
+                if let Err(err) = town_square::validate_terms_version(version) {
+                    return failure(err.into());
+                }
+            }
+            None => return failure(TownSquareError::TermsAcknowledgementRequired.into()),
+        }
         let expected_training_notice_version = training_notice_version(&env);
+        let expected_terms_version = terms_version(&env);
         let challenge = match town_square::verify_challenge(
             secret.as_bytes(),
             &origin,
@@ -2562,6 +2596,8 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
             challenge_difficulty_bits: challenge.difficulty_bits,
             training_notice_version: body.training_notice_version,
             expected_training_notice_version,
+            terms_version: body.terms_version,
+            expected_terms_version,
             preimage,
         };
         return do_internal_post(&env, "/v1/_internal/posts", &internal).await;
@@ -2767,11 +2803,16 @@ async fn handle_town_square_admin(
             Ok(bytes) => bytes,
             Err(problem) => return failure(problem),
         };
-    let post_id = match town_square::parse_takedown_body(&bytes) {
-        Ok(post_id) => post_id,
+    let takedown = match town_square::parse_takedown_body(&bytes) {
+        Ok(takedown) => takedown,
         Err(err) => return failure(err.into()),
     };
-    do_internal_post(env, internal_path, &json!({ "post_id": post_id })).await
+    do_internal_post(
+        env,
+        internal_path,
+        &json!({ "post_id": takedown.post_id, "reason_code": takedown.reason.as_str() }),
+    )
+    .await
 }
 
 /// The Worker entry point. An error that no route turned into a response
