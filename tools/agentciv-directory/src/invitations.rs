@@ -207,6 +207,7 @@ pub fn verify_invitations_against_allowlist(
     allowed_routes.insert(CHANGES_ROUTE_SLUG.to_owned());
     allowed_routes.insert(SOURCES_ROUTE_SLUG.to_owned());
     allowed_routes.insert(STUDIES_ROUTE_SLUG.to_owned());
+    allowed_routes.insert(crate::graph::GRAPH_ROUTE_SLUG.to_owned());
 
     for item in &catalog.invitations {
         for link in &item.explore_further {

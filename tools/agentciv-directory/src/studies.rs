@@ -157,6 +157,7 @@ pub fn verify_studies_against_allowlist(
     allowed_routes.insert(STUDIES_ROUTE_SLUG.to_owned());
     allowed_routes.insert(crate::changes::CHANGES_ROUTE_SLUG.to_owned());
     allowed_routes.insert(crate::sources::SOURCES_ROUTE_SLUG.to_owned());
+    allowed_routes.insert(crate::graph::GRAPH_ROUTE_SLUG.to_owned());
 
     for s in &catalog.studies {
         if let Some(code_url) = &s.code_url {
@@ -229,7 +230,7 @@ pub fn render_studies_html(catalog: &ResearchStudiesCatalog) -> Result<String, S
 
     let description = escape(&catalog.purpose);
     let breadcrumb = "<p class=\"eyebrow\">RESEARCH / SOURCE-PINNED STUDY REGISTER</p>\
-         <p class=\"catalog-note\"><a href=\"/research#start-here\">Research entrance</a> / <a href=\"/research/studies.md\">Read Markdown twin</a> / <a href=\"/research-studies.json\">Studies JSON</a></p>";
+         <p class=\"catalog-note\"><a href=\"/research#start-here\">Research entrance</a> / <a href=\"/research/graph\">Evidence graph</a> / <a href=\"/research/studies.md\">Read Markdown twin</a> / <a href=\"/research-studies.json\">Studies JSON</a></p>";
     let body = format!(
         "<h1>Local study register and open comparisons</h1>\
          <p>{purpose}</p>\

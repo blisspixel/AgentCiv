@@ -374,6 +374,7 @@ pub fn check_research_library(root: &Path) -> CheckResult<Vec<String>> {
 
     // Validate website/research-sources.json and ensure draft-agent or draft links stay off site.
     let sources_path = root.join(SOURCES);
+    let mut parsed_sources = None;
     match fs::symlink_metadata(&sources_path) {
         Ok(meta) if meta.file_type().is_file() && !meta.file_type().is_symlink() => {
             match agentciv_directory::parse_research_sources(&fs::read(&sources_path)?) {
@@ -384,6 +385,7 @@ pub fn check_research_library(root: &Path) -> CheckResult<Vec<String>> {
                     {
                         issues.push(format!("{SOURCES}: {error}"));
                     }
+                    parsed_sources = Some(sources);
                 }
                 Err(error) => issues.push(format!("{SOURCES}: {error}")),
             }
@@ -396,6 +398,7 @@ pub fn check_research_library(root: &Path) -> CheckResult<Vec<String>> {
 
     // Validate website/research-studies.json and ensure only allowlisted URLs appear.
     let studies_path = root.join(STUDIES);
+    let mut parsed_studies = None;
     match fs::symlink_metadata(&studies_path) {
         Ok(meta) if meta.file_type().is_file() && !meta.file_type().is_symlink() => {
             match agentciv_directory::parse_research_studies(&fs::read(&studies_path)?) {
@@ -407,6 +410,7 @@ pub fn check_research_library(root: &Path) -> CheckResult<Vec<String>> {
                     {
                         issues.push(format!("{STUDIES}: {error}"));
                     }
+                    parsed_studies = Some(studies);
                 }
                 Err(error) => issues.push(format!("{STUDIES}: {error}")),
             }
@@ -415,6 +419,17 @@ pub fn check_research_library(root: &Path) -> CheckResult<Vec<String>> {
             "{STUDIES}: expected a regular file (symlinks and directories are refused)"
         )),
         Err(_) => issues.push(format!("{STUDIES}: missing research studies catalog")),
+    }
+
+    if let (Some(catalog), Some(questions), Some(sources), Some(studies)) = (
+        &parsed_allowlist,
+        &parsed_questions,
+        &parsed_sources,
+        &parsed_studies,
+    ) && let Err(error) =
+        agentciv_directory::build_research_graph(catalog, questions, sources, studies)
+    {
+        issues.push(format!("website/research-graph.json: {error}"));
     }
 
     // Validate website/invitations.json and ensure research links point only to published dossiers.
@@ -495,12 +510,12 @@ mod tests {
         .unwrap();
         fs::write(
             directory.path().join(SOURCES),
-            r#"{"schema_version":1,"updated":"2026-12-24","purpose":"Test sources.","editorial_policy":"Test policy.","sources":[{"id":"aciv:src:2026-12-24-test","title":"Test source","source_type":"preprint","citation":"Test (2026)","identifier":"arXiv:2601.00001","primary_url":"https://arxiv.org/abs/2601.00001","locator":"Section 1","read_depth":"abstract","checked_date":"2026-12-24","review_state":"checked","link_retraction_state":"checked","topic_shelf":"Testing","question_ids":["issue:422"],"why_it_matters":"Test.","establishes":"Establishes test.","does_not_establish":"Nothing else.","copying_scope":"CC BY 4.0.","provenance":{"drafter_kind":"human","drafter_label":"Tester","checker_kind":"human","checker_label":"Verifier","checker_read_depth":"abstract"},"typed_links":[]}]}"#,
+            r#"{"schema_version":1,"updated":"2026-12-24","purpose":"Test sources.","editorial_policy":"Test policy.","sources":[{"id":"aciv:src:2026-12-24-test","title":"Test source","source_type":"preprint","citation":"Test (2026)","identifier":"arXiv:2601.00001","primary_url":"https://arxiv.org/abs/2601.00001","locator":"Section 1","read_depth":"abstract","checked_date":"2026-12-24","review_state":"checked","link_retraction_state":"checked","topic_shelf":"Identity, memory, continuity, and lineage","question_ids":["issue:422"],"why_it_matters":"Test.","establishes":"Establishes test.","does_not_establish":"Nothing else.","copying_scope":"CC BY 4.0.","provenance":{"drafter_kind":"human","drafter_label":"Tester","checker_kind":"human","checker_label":"Verifier","checker_read_depth":"abstract"},"typed_links":[]}]}"#,
         )
         .unwrap();
         fs::write(
             directory.path().join(STUDIES),
-            r#"{"schema_version":1,"updated":"2026-12-24","purpose":"Test studies.","ethics_and_limits":"Test limits.","studies":[{"id":"aciv:study:test-614","issue_number":614,"title":"Test study","aspiration_or_shelf":"Testing","question_ids":["issue:614"],"study_kind":"proposed_design","authorization_state":"unauthorized_proposal","execution_state":"proposed","uses_model_inference":false,"disclosure_required":false,"case_count_note":"100 cases","main_comparison":"Comparison.","observed_or_expected_outcome":"Proposed.","remaining_uncertainty":"Open."}]}"#,
+            r#"{"schema_version":1,"updated":"2026-12-24","purpose":"Test studies.","ethics_and_limits":"Test limits.","studies":[{"id":"aciv:study:test-614","issue_number":614,"title":"Test study","aspiration_or_shelf":"Identity, memory, continuity, and lineage","question_ids":["issue:614"],"study_kind":"proposed_design","authorization_state":"unauthorized_proposal","execution_state":"proposed","uses_model_inference":false,"disclosure_required":false,"case_count_note":"100 cases","main_comparison":"Comparison.","observed_or_expected_outcome":"Proposed.","remaining_uncertainty":"Open."}]}"#,
         )
         .unwrap();
         fs::write(
@@ -564,6 +579,22 @@ mod tests {
             assert_eq!(found.len(), 1, "{row}: {found:?}");
             assert!(found[0].contains("exactly one status"), "{row}: {found:?}");
         }
+    }
+
+    #[test]
+    fn unmapped_graph_shelf_label_is_reported() {
+        let directory = tree(Some(DRAFT_ROW), Some("# Leaving\n"));
+        fs::write(
+            directory.path().join(SOURCES),
+            r#"{"schema_version":1,"updated":"2026-12-24","purpose":"Test sources.","editorial_policy":"Test policy.","sources":[{"id":"aciv:src:2026-12-24-test","title":"Test source","source_type":"preprint","citation":"Test (2026)","identifier":"arXiv:2601.00001","primary_url":"https://arxiv.org/abs/2601.00001","locator":"Section 1","read_depth":"abstract","checked_date":"2026-12-24","review_state":"checked","link_retraction_state":"checked","topic_shelf":"Testing","question_ids":["issue:422"],"why_it_matters":"Test.","establishes":"Establishes test.","does_not_establish":"Nothing else.","copying_scope":"CC BY 4.0.","provenance":{"drafter_kind":"human","drafter_label":"Tester","checker_kind":"human","checker_label":"Verifier","checker_read_depth":"abstract"},"typed_links":[]}]}"#,
+        )
+        .unwrap();
+        let found = issues(&directory);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].contains("unmapped discipline/shelf label"),
+            "{found:?}"
+        );
     }
 
     #[test]

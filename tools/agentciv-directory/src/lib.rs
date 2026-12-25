@@ -10,6 +10,7 @@ use url::Url;
 
 mod changes;
 mod corpus;
+mod graph;
 mod invitations;
 mod library_pages;
 mod markdown;
@@ -24,6 +25,11 @@ pub use changes::{
     render_changes_html, render_changes_markdown, verify_changes_against_allowlist,
 };
 pub use corpus::{CorpusFileEntry, CorpusHashReport, compute_corpus_hash};
+pub use graph::{
+    Backlink, GraphCounts, GraphEdge, GraphLens, GraphNode, ResearchGraph, VerifiedAlias,
+    build_research_graph, classify_artifact_kind, render_graph_html, render_graph_markdown,
+    verify_graph_schema,
+};
 pub use invitations::{
     ExploreLink, INVITATIONS_ROUTE_SLUG, Invitation, InvitationsCatalog, WorkedChoice,
     parse_invitations, render_invitations_html, render_invitations_markdown,
@@ -1086,6 +1092,14 @@ pub(crate) fn build_with_resources(
     )?;
     library_pages::verify_compiled_allowlist(&research_library)?;
     library_pages::check_output_routes(output, &research_library, &research_questions)?;
+    let research_graph = graph::build_research_graph(
+        &research_library,
+        &research_questions,
+        &research_sources,
+        &research_studies,
+    )?;
+    let research_graph_json =
+        serde_json::to_string(&research_graph).map_err(|error| error.to_string())?;
     let allowed_sources = library_pages::allowed_sources_set(&research_library);
     let research_changes_atom = changes::render_changes_atom(&research_changes);
     ensure_real_dir(output)?;
@@ -1202,6 +1216,10 @@ pub(crate) fn build_with_resources(
             studies::STUDIES_ROUTE_SLUG
         ));
     }
+    sitemap.push_str(&format!(
+        "<url><loc>https://agentciv.io/research/{}</loc><lastmod>{lastmod}</lastmod></url>",
+        graph::GRAPH_ROUTE_SLUG
+    ));
     for doc in problems::ALL {
         sitemap.push_str(&format!(
             "<url><loc>https://agentciv.io/problems/{}</loc><lastmod>{lastmod}</lastmod></url>",
@@ -1252,6 +1270,8 @@ pub(crate) fn build_with_resources(
             "research-studies.schema.json",
             studies::RESEARCH_STUDIES_SCHEMA,
         ),
+        ("research-graph.json", research_graph_json.as_str()),
+        ("research-graph.schema.json", graph::RESEARCH_GRAPH_SCHEMA),
         ("agent.json", include_str!("../../../website/agent.json")),
         (
             "bulletin-submit.schema.json",
@@ -1376,6 +1396,20 @@ pub(crate) fn build_with_resources(
                 .as_bytes(),
             )?;
         }
+        let graph_html = graph::render_graph_html(&research_graph)?;
+        write_file_atomic(
+            &output.join(format!("research/{}.html", graph::GRAPH_ROUTE_SLUG)),
+            graph_html.replace("\r\n", "\n").as_bytes(),
+        )?;
+        write_file_atomic(
+            &output.join(format!("research/{}.md", graph::GRAPH_ROUTE_SLUG)),
+            format!(
+                "{metadata}{}",
+                graph::render_graph_markdown(&research_graph)
+            )
+            .replace("\r\n", "\n")
+            .as_bytes(),
+        )?;
     }
     ensure_real_dir(&output.join("problems"))?;
     write_file_atomic(
@@ -1658,6 +1692,12 @@ pub fn run(args: &[String]) -> Result<String, String> {
         fs::File::open(format!("{ROOT}/invitations.json")).map_err(|error| error.to_string())?;
     let (invitations_bytes, invitations_catalog) =
         read_invitations(invitations_file, &research_library, &research_questions)?;
+    let research_graph = graph::build_research_graph(
+        &research_library,
+        &research_questions,
+        &research_sources,
+        &research_studies,
+    )?;
     let service = Path::new(ROOT).join("../services/bulletin");
     let config_file = fs::File::open(service.join("wrangler.toml"))
         .map_err(|_| "bulletin source configuration could not be read")?;
@@ -1688,7 +1728,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
         }
     } else {
         Ok(format!(
-            "{} directory listings, {} orientation guides, {} allowlisted research dossiers, {} canonical question records, {} research change entries, {} reviewed sources, {} study register entries, and {} optional invitations passed validation",
+            "{} directory listings, {} orientation guides, {} allowlisted research dossiers, {} canonical question records, {} research change entries, {} reviewed sources, {} study register entries, {} research graph nodes ({} edges), and {} optional invitations passed validation",
             directory.entries.len(),
             library.guides.len(),
             research_library.entries.len(),
@@ -1696,6 +1736,8 @@ pub fn run(args: &[String]) -> Result<String, String> {
             research_changes.entries.len(),
             research_sources.sources.len(),
             research_studies.studies.len(),
+            research_graph.nodes.len(),
+            research_graph.counts.edges,
             invitations_catalog.invitations.len()
         ))
     }

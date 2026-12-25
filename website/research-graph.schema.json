@@ -1,0 +1,209 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/research-graph.schema.json",
+  "title": "AgentCiv cross-catalog research evidence graph, version 1",
+  "description": "Generated read-only cross-catalog graph connecting canonical questions, published dossiers, reviewed primary sources, study register entries, reusable artifacts, and SKOS-inspired disciplinary lenses with symmetric backlinks and alias resolution.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "updated",
+    "purpose",
+    "id_policy",
+    "counts",
+    "lenses",
+    "nodes",
+    "edges",
+    "backlinks",
+    "verified_aliases",
+    "ambiguous_aliases"
+  ],
+  "properties": {
+    "schema_version": {"const": 1},
+    "updated": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "purpose": {"type": "string", "minLength": 1, "maxLength": 600},
+    "id_policy": {"type": "string", "minLength": 1, "maxLength": 600},
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "questions",
+        "dossiers",
+        "sources",
+        "studies",
+        "artifacts",
+        "lenses",
+        "edges",
+        "distinct_primary_sources"
+      ],
+      "properties": {
+        "questions": {"type": "integer", "minimum": 0},
+        "dossiers": {"type": "integer", "minimum": 0},
+        "sources": {"type": "integer", "minimum": 0},
+        "studies": {"type": "integer", "minimum": 0},
+        "artifacts": {"type": "integer", "minimum": 0},
+        "lenses": {"type": "integer", "minimum": 0},
+        "edges": {"type": "integer", "minimum": 0},
+        "distinct_primary_sources": {"type": "integer", "minimum": 0}
+      }
+    },
+    "lenses": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "pref_label", "alt_labels", "description", "node_count"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^aciv:lens:[a-z0-9-]+$"},
+          "pref_label": {"type": "string", "minLength": 1, "maxLength": 120},
+          "alt_labels": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {"type": "string", "minLength": 1, "maxLength": 160}
+          },
+          "description": {"type": "string", "minLength": 1, "maxLength": 400},
+          "node_count": {"type": "integer", "minimum": 0}
+        }
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "node_kind",
+          "title",
+          "url",
+          "editorial_status",
+          "publication_scope",
+          "evidence_state",
+          "lenses"
+        ],
+        "properties": {
+          "id": {"type": "string", "minLength": 3, "maxLength": 160},
+          "node_kind": {
+            "type": "string",
+            "enum": ["question", "dossier", "source", "study", "artifact", "lens"]
+          },
+          "title": {"type": "string", "minLength": 1, "maxLength": 260},
+          "url": {"type": "string", "minLength": 2, "maxLength": 400},
+          "editorial_status": {"type": "string", "minLength": 1, "maxLength": 64},
+          "publication_scope": {
+            "type": "string",
+            "enum": ["public_site", "repository_only", "external_public"]
+          },
+          "evidence_state": {"type": "string", "minLength": 1, "maxLength": 300},
+          "lenses": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {"type": "string", "pattern": "^aciv:lens:[a-z0-9-]+$"}
+          },
+          "artifact_kind": {
+            "type": "string",
+            "enum": ["runnable_code", "documentation_or_record"]
+          },
+          "authorization_state": {"type": "string", "minLength": 1, "maxLength": 80},
+          "execution_state": {"type": "string", "minLength": 1, "maxLength": 80},
+          "edition": {"type": "string", "minLength": 1, "maxLength": 80},
+          "reused_by_count": {"type": "integer", "minimum": 0},
+          "derives_from_roots": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {"type": "string", "minLength": 3, "maxLength": 160}
+          },
+          "independence_note": {"type": "string", "minLength": 1, "maxLength": 400},
+          "summary": {"type": "string", "minLength": 1, "maxLength": 600}
+        },
+        "if": {"properties": {"node_kind": {"const": "artifact"}}, "required": ["node_kind"]},
+        "then": {"required": ["artifact_kind"]}
+      }
+    },
+    "edges": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["from", "to", "relation", "provenance_catalog", "note"],
+        "properties": {
+          "from": {"type": "string", "minLength": 3, "maxLength": 160},
+          "to": {"type": "string", "minLength": 3, "maxLength": 160},
+          "relation": {"type": "string", "minLength": 1, "maxLength": 64},
+          "provenance_catalog": {"type": "string", "minLength": 1, "maxLength": 80},
+          "note": {"type": "string", "minLength": 1, "maxLength": 400},
+          "locator": {"type": "string", "minLength": 1, "maxLength": 240},
+          "independence_warning": {"type": "string", "minLength": 1, "maxLength": 300}
+        }
+      }
+    },
+    "backlinks": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "maxItems": 500,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["from", "relation", "provenance_catalog", "note"],
+          "properties": {
+            "from": {"type": "string", "minLength": 3, "maxLength": 160},
+            "relation": {"type": "string", "minLength": 1, "maxLength": 64},
+            "provenance_catalog": {"type": "string", "minLength": 1, "maxLength": 80},
+            "note": {"type": "string", "minLength": 1, "maxLength": 400},
+            "locator": {"type": "string", "minLength": 1, "maxLength": 240},
+            "independence_warning": {"type": "string", "minLength": 1, "maxLength": 300}
+          }
+        }
+      }
+    },
+    "verified_aliases": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["alias", "canonical_id", "note"],
+        "properties": {
+          "alias": {"type": "string", "minLength": 2, "maxLength": 160},
+          "canonical_id": {"type": "string", "minLength": 3, "maxLength": 160},
+          "note": {"type": "string", "minLength": 1, "maxLength": 300}
+        }
+      }
+    },
+    "ambiguous_aliases": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["alias", "resolution", "note", "candidates"],
+        "properties": {
+          "alias": {"type": "string", "minLength": 1, "maxLength": 64},
+          "resolution": {"const": "clarification_required"},
+          "note": {"type": "string", "minLength": 1, "maxLength": 400},
+          "candidates": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["qualified_id", "series", "title", "url", "summary"],
+              "properties": {
+                "qualified_id": {"type": "string", "minLength": 3, "maxLength": 120},
+                "series": {"type": "string", "minLength": 1, "maxLength": 120},
+                "title": {"type": "string", "minLength": 1, "maxLength": 180},
+                "url": {"type": "string", "minLength": 10, "maxLength": 400},
+                "summary": {"type": "string", "minLength": 1, "maxLength": 300}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

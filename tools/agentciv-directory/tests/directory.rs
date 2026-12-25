@@ -269,7 +269,9 @@ fn build_writes_only_public_assets_and_reports_filesystem_failures() {
     let output = temporary.path().join("site");
     let data = parse_value(&catalog()).unwrap();
     build(&data, &output).unwrap();
-    assert_eq!(fs::read_dir(&output).unwrap().count(), 50);
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 52);
+    assert!(output.join("research-graph.json").is_file());
+    assert!(output.join("research-graph.schema.json").is_file());
     let visitors = fs::read_to_string(output.join("visitors.svg")).unwrap();
     assert_eq!(
         visitors.replace("\r\n", "\n"),
@@ -1591,8 +1593,11 @@ fn build_emits_only_allowlisted_research_dossiers_and_no_unlisted_drafts() {
     .unwrap();
     assert_eq!(
         fs::read_dir(&article_dir).unwrap().count(),
-        2 * (allowlist.entries.len() + questions_catalog.questions.len() + 3)
+        2 * (allowlist.entries.len() + questions_catalog.questions.len() + 4)
     );
+    assert!(article_dir.join("graph.html").is_file());
+    assert!(article_dir.join("graph.md").is_file());
+    assert!(sitemap.contains("https://agentciv.io/research/graph</loc>"));
     for entry in &allowlist.entries {
         let slug = &entry.slug;
         let html = fs::read_to_string(article_dir.join(format!("{slug}.html"))).unwrap();
@@ -2265,6 +2270,14 @@ fn directory_first_experience_and_invitations_shelf_keep_parity_and_fail_closed(
     assert_eq!(
         manifest["interfaces"]["invitations_markdown"],
         "/invitations.md"
+    );
+    assert!(manifest["interfaces"].get("research_graph").is_none());
+    assert_eq!(manifest["research_graph"]["html"], "/research/graph");
+    assert_eq!(manifest["research_graph"]["markdown"], "/research/graph.md");
+    assert_eq!(manifest["research_graph"]["json"], "/research-graph.json");
+    assert_eq!(
+        manifest["research_graph"]["schema"],
+        "/research-graph.schema.json"
     );
     assert!(
         fs::read_to_string(temp.path().join("sitemap.xml"))

@@ -112,6 +112,8 @@ pub struct Perspective {
 #[serde(deny_unknown_fields)]
 pub struct SourceNote {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
     pub citation: String,
     pub primary_url: String,
     pub locator: String,
@@ -150,7 +152,7 @@ pub struct WithdrawnContribution {
 }
 
 /// Bare legacy identifier that collides across series and must prompt clarification.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AmbiguousAlias {
     pub alias: String,
@@ -160,7 +162,7 @@ pub struct AmbiguousAlias {
 }
 
 /// Qualified destination for an ambiguous legacy alias.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AliasCandidate {
     pub qualified_id: String,
@@ -331,6 +333,15 @@ fn validate_question(
     for note in &q.source_notes {
         if !seen_notes.insert(note.id.as_str()) {
             return Err(format!("{}: duplicate source_note id `{}`", q.id, note.id));
+        }
+        if let Some(source_id) = &note.source_id {
+            check_text(&q.id, source_id, 89)?;
+            if !source_id.starts_with("aciv:src:") {
+                return Err(format!(
+                    "{}: source_note `{}` source_id `{source_id}` must start with aciv:src:",
+                    q.id, note.id
+                ));
+            }
         }
         if !date(&note.checked_date) {
             return Err(format!("{}: invalid source note checked_date", q.id));
@@ -833,7 +844,7 @@ pub fn render_question_html(
     let disambiguation = render_disambiguation_html(catalog, false);
     let breadcrumb = format!(
         "<p class=\"eyebrow\">CANONICAL QUESTION / {id} / EDITION {edition}</p>\
-         <p class=\"catalog-note\"><a href=\"/research#question-records\">Research questions</a> / <a href=\"{markdown_href}\">Read Markdown twin</a> / <a href=\"/research-questions.json\">Questions JSON</a> / <a href=\"{disc_url}\">Open discussion</a></p>",
+         <p class=\"catalog-note\"><a href=\"/research#question-records\">Research questions</a> / <a href=\"/research/graph\">Evidence graph</a> / <a href=\"{markdown_href}\">Read Markdown twin</a> / <a href=\"/research-questions.json\">Questions JSON</a> / <a href=\"{disc_url}\">Open discussion</a></p>",
         id = escape(&q.id),
         edition = escape(&q.edition),
         disc_url = escape(&q.discussion.url),

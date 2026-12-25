@@ -56,6 +56,12 @@
 /research-studies.schema.json
   Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=300
+/research-graph.json
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=300
+/research-graph.schema.json
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=300
 
 /agent.json
   Access-Control-Allow-Origin: *

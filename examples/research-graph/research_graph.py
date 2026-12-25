@@ -1,0 +1,312 @@
+"""Pure-stdlib offline verifier and navigator for AgentCiv's cross-catalog research graph (#694)."""
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import sys
+from typing import Any
+
+REQUIRED_TOP_KEYS = (
+    "schema_version",
+    "updated",
+    "purpose",
+    "id_policy",
+    "counts",
+    "lenses",
+    "nodes",
+    "edges",
+    "backlinks",
+    "verified_aliases",
+    "ambiguous_aliases",
+)
+VALID_NODE_KINDS = frozenset({"question", "dossier", "source", "study", "artifact", "lens"})
+VALID_ARTIFACT_KINDS = frozenset({"runnable_code", "documentation_or_record"})
+
+
+class GraphVerificationError(Exception):
+    """Raised when a built research-graph.json violates structural or provenance invariants."""
+
+
+@dataclass(frozen=True)
+class ResolutionOutcome:
+    kind: str  # "exact", "ambiguous", "not_found"
+    canonical_id: str | None
+    payload: dict[str, Any] | None
+
+
+def load_graph(path: Path) -> dict[str, Any]:
+    """Load and parse a built research-graph.json file without duplicate JSON keys."""
+    def unique_pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for k, v in items:
+            if k in out:
+                raise GraphVerificationError(f"duplicate JSON member `{k}`")
+            out[k] = v
+        return out
+
+    raw = path.read_text(encoding="utf-8")
+    parsed: object = json.loads(raw, object_pairs_hook=unique_pairs)
+    if not isinstance(parsed, dict):
+        raise GraphVerificationError("graph root must be a JSON object")
+    return parsed
+
+
+def verify_graph(graph: dict[str, Any], allowlist_path: Path | None = None) -> dict[str, Any]:
+    """Verify schema shape, no draft-agent leakage, symmetric backlinks, and artifact classification."""
+    for key in REQUIRED_TOP_KEYS:
+        if key not in graph:
+            raise GraphVerificationError(f"missing required top-level key `{key}`")
+    if graph.get("schema_version") != 1:
+        raise GraphVerificationError("schema_version must equal 1")
+
+    nodes_list = graph["nodes"]
+    edges_list = graph["edges"]
+    backlinks_map = graph["backlinks"]
+    lenses_list = graph["lenses"]
+    if (
+        not isinstance(nodes_list, list)
+        or not isinstance(edges_list, list)
+        or not isinstance(backlinks_map, dict)
+        or not isinstance(lenses_list, list)
+    ):
+        raise GraphVerificationError("nodes, edges, lenses must be lists and backlinks a dict")
+
+    nodes_by_id: dict[str, dict[str, Any]] = {}
+    seen_source_urls: set[str] = set()
+    for node in nodes_list:
+        if not isinstance(node, dict):
+            raise GraphVerificationError("every node must be an object")
+        nid = node.get("id")
+        kind = node.get("node_kind")
+        if not isinstance(nid, str) or not nid:
+            raise GraphVerificationError("node missing string id")
+        if nid in nodes_by_id:
+            raise GraphVerificationError(f"duplicate node id `{nid}`")
+        if kind not in VALID_NODE_KINDS:
+            raise GraphVerificationError(f"{nid}: invalid node_kind `{kind}`")
+        if node.get("editorial_status") == "draft-agent":
+            raise GraphVerificationError(f"{nid}: draft-agent node must not appear in public graph")
+        if kind == "artifact":
+            akind = node.get("artifact_kind")
+            if akind not in VALID_ARTIFACT_KINDS:
+                raise GraphVerificationError(f"{nid}: artifact missing valid artifact_kind `{akind}`")
+        if kind == "source":
+            url = node.get("url")
+            if isinstance(url, str):
+                if url in seen_source_urls:
+                    raise GraphVerificationError(f"duplicate source URL in graph: {url}")
+                seen_source_urls.add(url)
+        nodes_by_id[nid] = node
+
+    if allowlist_path is not None:
+        allow_doc = json.loads(allowlist_path.read_text(encoding="utf-8"))
+        allowed_dossiers = {
+            f"dossier:{entry['slug']}" for entry in allow_doc.get("entries", []) if isinstance(entry, dict)
+        }
+        for nid, node in nodes_by_id.items():
+            if node.get("node_kind") == "dossier" and nid not in allowed_dossiers:
+                raise GraphVerificationError(f"{nid}: dossier not present on allowlist")
+
+    expected_backlinks: dict[str, set[tuple[str, str, str, str]]] = {nid: set() for nid in nodes_by_id}
+    for edge in edges_list:
+        if not isinstance(edge, dict):
+            raise GraphVerificationError("every edge must be an object")
+        src = edge.get("from")
+        dst = edge.get("to")
+        rel = edge.get("relation")
+        cat = edge.get("provenance_catalog")
+        note = edge.get("note")
+        if (
+            not isinstance(src, str)
+            or not isinstance(dst, str)
+            or not isinstance(rel, str)
+            or not isinstance(cat, str)
+            or not isinstance(note, str)
+        ):
+            raise GraphVerificationError("edge missing required string fields")
+        if src not in nodes_by_id or dst not in nodes_by_id:
+            raise GraphVerificationError(f"dangling edge `{src}` -> `{dst}`")
+        expected_backlinks[dst].add((src, rel, cat, note))
+
+    for target_id, blist in backlinks_map.items():
+        if target_id not in nodes_by_id or not isinstance(blist, list):
+            raise GraphVerificationError(f"invalid backlinks entry for `{target_id}`")
+        actual_set = {
+            (str(b.get("from")), str(b.get("relation")), str(b.get("provenance_catalog")), str(b.get("note")))
+            for b in blist
+            if isinstance(b, dict)
+        }
+        if actual_set != expected_backlinks[target_id]:
+            raise GraphVerificationError(f"asymmetric backlinks for `{target_id}`")
+    if set(backlinks_map.keys()) != set(nodes_by_id.keys()):
+        raise GraphVerificationError("backlinks map keys must match node IDs")
+
+    return {
+        "ok": True,
+        "counts": graph["counts"],
+        "nodes": len(nodes_by_id),
+        "edges": len(edges_list),
+        "lenses": len(lenses_list),
+    }
+
+
+def resolve_node_reference(graph: dict[str, Any], query: str) -> ResolutionOutcome:
+    """Resolve canonical ID or verified alias; refuse colliding bare aliases without guessing."""
+    needle = query.strip().lower()
+    if not needle:
+        return ResolutionOutcome("not_found", None, None)
+
+    for amb in graph.get("ambiguous_aliases", []):
+        if isinstance(amb, dict) and str(amb.get("alias", "")).lower() == needle:
+            return ResolutionOutcome("ambiguous", None, amb)
+
+    for node in graph.get("nodes", []):
+        if isinstance(node, dict) and str(node.get("id", "")).lower() == needle:
+            canon = str(node["id"])
+            return ResolutionOutcome("exact", canon, node)
+
+    nodes_by_id = {
+        str(n["id"]): n for n in graph.get("nodes", []) if isinstance(n, dict) and isinstance(n.get("id"), str)
+    }
+    for alias in graph.get("verified_aliases", []):
+        if isinstance(alias, dict) and str(alias.get("alias", "")).lower() == needle:
+            canon = str(alias["canonical_id"])
+            return ResolutionOutcome("exact", canon, nodes_by_id.get(canon))
+
+    return ResolutionOutcome("not_found", None, None)
+
+
+def collect_node_view(graph: dict[str, Any], canonical_id: str) -> dict[str, Any]:
+    """Return full node detail, outgoing links, and symmetric incoming backlinks."""
+    nodes = {str(n["id"]): n for n in graph.get("nodes", []) if isinstance(n, dict) and "id" in n}
+    node = nodes[canonical_id]
+    outgoing = [
+        e for e in graph.get("edges", []) if isinstance(e, dict) and e.get("from") == canonical_id
+    ]
+    incoming = list(graph.get("backlinks", {}).get(canonical_id, []))
+    return {
+        "node": node,
+        "outgoing": outgoing,
+        "backlinks": incoming,
+    }
+
+
+def collect_citation(graph: dict[str, Any], canonical_id: str) -> dict[str, Any]:
+    """Build formal pinned citation and provenance summary for a resolved node."""
+    view = collect_node_view(graph, canonical_id)
+    node = view["node"]
+    edition = node.get("edition")
+    pinned = f"{canonical_id}@{edition}" if isinstance(edition, str) and edition else canonical_id
+    return {
+        "canonical_id": canonical_id,
+        "pinned_citation": pinned,
+        "node_kind": node.get("node_kind"),
+        "title": node.get("title"),
+        "url": node.get("url"),
+        "editorial_status": node.get("editorial_status"),
+        "publication_scope": node.get("publication_scope"),
+        "reused_by_count": node.get("reused_by_count"),
+        "derives_from_roots": node.get("derives_from_roots"),
+        "independence_note": node.get("independence_note"),
+        "backlink_count": len(view["backlinks"]),
+    }
+
+
+def collect_gaps(graph: dict[str, Any]) -> dict[str, Any]:
+    """List unindexed question source notes, unauthorized proposals, and derived source collapses."""
+    unindexed = [
+        e for e in graph.get("edges", [])
+        if isinstance(e, dict) and e.get("relation") == "cites_unindexed_source"
+    ]
+    unauthorized_studies = [
+        n for n in graph.get("nodes", [])
+        if isinstance(n, dict)
+        and n.get("node_kind") == "study"
+        and n.get("authorization_state") == "unauthorized_proposal"
+    ]
+    derived_sources = [
+        n for n in graph.get("nodes", [])
+        if isinstance(n, dict)
+        and n.get("node_kind") == "source"
+        and n.get("derives_from_roots")
+    ]
+    return {
+        "unindexed_source_citations": unindexed,
+        "unauthorized_study_proposals": unauthorized_studies,
+        "derived_source_collapses": derived_sources,
+    }
+
+
+def _emit(payload: object, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(payload, indent=2))
+        return
+    if isinstance(payload, dict):
+        print(json.dumps(payload, indent=2))
+    else:
+        print(str(payload))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Verify and navigate research-graph.json offline.")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_verify = sub.add_parser("verify", help="Verify invariants of a built research-graph.json")
+    p_verify.add_argument("--graph", type=Path, required=True)
+    p_verify.add_argument("--allowlist", type=Path, default=None)
+    p_verify.add_argument("--json", action="store_true")
+
+    p_lenses = sub.add_parser("lenses", help="List disciplinary lenses and node counts")
+    p_lenses.add_argument("--graph", type=Path, required=True)
+    p_lenses.add_argument("--json", action="store_true")
+
+    p_node = sub.add_parser("node", help="Inspect one node and its bidirectional links")
+    p_node.add_argument("query")
+    p_node.add_argument("--graph", type=Path, required=True)
+    p_node.add_argument("--json", action="store_true")
+
+    p_cite = sub.add_parser("citation", help="Show pinned citation and provenance summary")
+    p_cite.add_argument("query")
+    p_cite.add_argument("--graph", type=Path, required=True)
+    p_cite.add_argument("--json", action="store_true")
+
+    p_gaps = sub.add_parser("gaps", help="Show unindexed source links, open proposals, and derived collapses")
+    p_gaps.add_argument("--graph", type=Path, required=True)
+    p_gaps.add_argument("--json", action="store_true")
+
+    args = parser.parse_args(argv)
+    try:
+        graph = load_graph(args.graph)
+        summary = verify_graph(graph, getattr(args, "allowlist", None))
+    except (OSError, json.JSONDecodeError, GraphVerificationError) as err:
+        _emit({"error": str(err)}, getattr(args, "json", False))
+        return 1
+
+    if args.command == "verify":
+        _emit(summary, args.json)
+        return 0
+    if args.command == "lenses":
+        _emit({"lenses": graph["lenses"]}, args.json)
+        return 0
+    if args.command == "gaps":
+        _emit(collect_gaps(graph), args.json)
+        return 0
+
+    outcome = resolve_node_reference(graph, args.query)
+    if outcome.kind == "ambiguous":
+        _emit({"error": "clarification_required", "ambiguous": outcome.payload}, args.json)
+        return 2
+    if outcome.kind != "exact" or outcome.canonical_id is None:
+        _emit({"error": "not_found", "query": args.query}, args.json)
+        return 1
+    if args.command == "node":
+        _emit(collect_node_view(graph, outcome.canonical_id), args.json)
+        return 0
+    _emit(collect_citation(graph, outcome.canonical_id), args.json)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
