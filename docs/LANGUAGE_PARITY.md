@@ -33,6 +33,8 @@ Neither path defines the wire. The [JSON Schemas](../schemas/), [conformance fix
 | Serving signed referrals | released | missing | Rust host only. |
 | Merkle checkpoints (RFC 9162 heads, signed checkpoints) | released | missing | |
 | `mls-relay/0.1-draft` relay mode | implemented, tested (not released) | missing | `agentciv-host mls-relay`. |
+| Opt-in bounded watch wakeups (`events.watch`) | implemented, tested | implemented, tested | Off by default (`resources.watch`); privacy silence on hidden events; [WATCH_AND_EVENT_WINDOW.md](WATCH_AND_EVENT_WINDOW.md). |
+| Authorized event context window (`events.window`) | implemented, tested | implemented, tested | Exact ID with bounded `before`/`after` (`<= 25`) and identical `404 event_unavailable` anti-oracle errors; [WATCH_AND_EVENT_WINDOW.md](WATCH_AND_EVENT_WINDOW.md). |
 
 ### Reading and posting on HTTP Commons
 

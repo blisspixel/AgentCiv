@@ -5945,5 +5945,355 @@ class HistoryExpiryTests(HostDirectoryCase):
             self.assertNotIn("secret-tok-123", buf.getvalue())
 
 
+class WatchAndWindowTests(HostDirectoryCase):
+    """Opt-in bounded `events.watch` long-poll and exact-ID `events.window` parity tests."""
+
+    @staticmethod
+    def _credentials() -> tuple[host.Credential, ...]:
+        return (
+            host.Credential("agent:alice", "token-alice", True, True),
+            host.Credential("agent:bob", "token-bob", True, True),
+            host.Credential("agent:carol", "token-carol", True, True),
+            host.Credential("agent:writer-only", "token-writer-only", False, True),
+        )
+
+    @staticmethod
+    def _submit(
+        origin: str,
+        token: str,
+        sender: str,
+        recipients: list[str],
+        msg_id: str,
+        text: str,
+        topic: str | None = None,
+    ) -> dict[str, object]:
+        body: dict[str, object] = {"text": text}
+        if topic is not None:
+            body["topic"] = topic
+        payload = json.dumps({
+            "protocol_version": "0.1-draft",
+            "type": "message",
+            "id": msg_id,
+            "world": "civ:local",
+            "from": sender,
+            "to": recipients,
+            "body": body,
+        }).encode("utf-8")
+        status, _, reply = request("POST", f"{origin}/submit", token, payload)
+        if status != 200:
+            raise AssertionError(f"expected 200 from /submit, got {status}: {reply!r}")
+        return json_body(reply)
+
+    def test_resources_config_validation_and_bounds(self) -> None:
+        with self.storage() as temporary:
+            root = Path(temporary)
+            cfg_path = root / "config.json"
+            base: dict[str, object] = {
+                "world_id": "civ:local",
+                "title": "Watch Config",
+                "database_path": str(root / "world.sqlite"),
+                "listen": "127.0.0.1:0",
+                "visibility": "addressed",
+                "retention_seconds": 60,
+                "max_payload_bytes": 4096,
+                "credentials": [{"principal": "agent:alice", "token": "tok", "read": True, "write": True}],
+            }
+            cfg_path.write_text(
+                json.dumps({
+                    **base,
+                    "resources": {
+                        "watch": True,
+                        "watch_max_wait_seconds": 10,
+                        "watch_max_per_principal": 4,
+                    },
+                }),
+                encoding="utf-8",
+            )
+            loaded = host.load_config(cfg_path)
+            self.assertTrue(loaded.watch)
+            self.assertEqual(loaded.watch_max_wait_seconds, 10)
+            self.assertEqual(loaded.watch_max_per_principal, 4)
+
+            for bad_resources in (
+                "not-a-dict",
+                {"watch": "yes"},
+                {"watch_max_wait_seconds": True},
+                {"watch_max_wait_seconds": 0},
+                {"watch_max_wait_seconds": 61},
+                {"watch_max_per_principal": False},
+                {"watch_max_per_principal": 0},
+                {"watch_max_per_principal": 17},
+            ):
+                cfg_path.write_text(json.dumps({**base, "resources": bad_resources}), encoding="utf-8")
+                with self.assertRaises(host.ConfigError):
+                    host.load_config(cfg_path)
+
+    def test_watch_defaults_off_validates_bounds_privacy_and_cap(self) -> None:
+        with self.storage() as temporary:
+            root = Path(temporary)
+            dir_off = root / "off"
+            dir_off.mkdir()
+            off_cfg = replace(
+                config(dir_off, visibility="addressed", credentials=self._credentials()),
+                max_payload_bytes=8192,
+            )
+            server_off = self.track(host.start_server(off_cfg))
+            status, _, body = request("GET", f"{server_off.origin}/.well-known/agentciv")
+            self.assertEqual(status, 200)
+            disc_off = json_body(body)
+            caps_off = expect_list(disc_off["capabilities"])
+            self.assertNotIn("events.watch", caps_off)
+            self.assertIn("events.window", caps_off)
+            self.assertNotIn("watch", expect_dict(disc_off["endpoints"]))
+            self.assertEqual(at(disc_off, "endpoints", "event_window"), f"{server_off.origin}/events/window")
+            self.assertEqual(at(disc_off, "limits", "window_max_items"), 25)
+            s_disabled, _, b_disabled = request("GET", f"{server_off.origin}/watch", "token-alice")
+            self.assertEqual(s_disabled, 404)
+            self.assertEqual(json_body(b_disabled)["code"], "not_found")
+            stop_server(server_off)
+
+            dir_on = root / "on"
+            dir_on.mkdir()
+            on_cfg = replace(
+                config(dir_on, visibility="addressed", credentials=self._credentials()),
+                max_payload_bytes=8192,
+                watch=True,
+                watch_max_wait_seconds=5,
+                watch_max_per_principal=2,
+            )
+            server = self.track(host.start_server(on_cfg))
+            status, _, body = request("GET", f"{server.origin}/.well-known/agentciv")
+            self.assertEqual(status, 200)
+            disc = json_body(body)
+            self.assertIn("events.watch", expect_list(disc["capabilities"]))
+            self.assertEqual(at(disc, "endpoints", "watch"), f"{server.origin}/watch")
+            self.assertEqual(at(disc, "authentication", "watch"), "bearer")
+            self.assertEqual(at(disc, "limits", "watch_max_wait_seconds"), 5)
+            self.assertEqual(at(disc, "limits", "watch_max_per_principal"), 2)
+
+            s_forbid, _, b_forbid = request("GET", f"{server.origin}/watch", "token-writer-only")
+            self.assertEqual(s_forbid, 403)
+            self.assertEqual(json_body(b_forbid)["code"], "forbidden")
+
+            for bad_q in ("after_seq=-1", "wait_seconds=0", "wait_seconds=99", "after_seq=bad"):
+                s_bad, _, b_bad = request("GET", f"{server.origin}/watch?{bad_q}", "token-alice")
+                self.assertEqual(s_bad, 400, bad_q)
+                self.assertEqual(json_body(b_bad)["code"], "invalid_cursor")
+
+            self._submit(server.origin, "token-bob", "agent:bob", ["agent:alice"], "msg:w1", "hi", "lobby")
+            s_imm, _, b_imm = request("GET", f"{server.origin}/watch?after_seq=0&wait_seconds=5", "token-alice")
+            self.assertEqual(s_imm, 200)
+            imm = json_body(b_imm)
+            self.assertEqual(imm["type"], "watch_wakeup")
+            self.assertEqual(imm["changed"], True)
+            self.assertEqual(imm["hint_only"], True)
+            self.assertEqual(imm["outside_systems"], "not_granted")
+            seq1 = imm["latest_visible_seq"]
+            assert isinstance(seq1, int) and seq1 >= 1
+
+            def run_watch(token: str, after_seq: int, wait_s: int) -> tuple[float, int, dict[str, str], bytes]:
+                t0 = time.monotonic()
+                st, hdrs, raw = request(
+                    "GET", f"{server.origin}/watch?after_seq={after_seq}&wait_seconds={wait_s}", token
+                )
+                return time.monotonic() - t0, st, hdrs, raw
+
+            box1: list[tuple[float, int, dict[str, str], bytes]] = []
+            t_wait1 = threading.Thread(target=lambda: box1.append(run_watch("token-alice", seq1, 5)))
+            t_wait1.start()
+            time.sleep(0.12)
+            self._submit(server.origin, "token-bob", "agent:bob", ["agent:alice"], "msg:w2", "live", "lobby")
+            t_wait1.join(5)
+            self.assertEqual(len(box1), 1)
+            elapsed1, st1, _, raw1 = box1[0]
+            self.assertEqual(st1, 200)
+            self.assertLess(elapsed1, 3.0)
+            woke1 = json_body(raw1)
+            self.assertEqual(woke1["changed"], True)
+            self.assertEqual(woke1["hint_only"], True)
+            seq2 = woke1["latest_visible_seq"]
+            assert isinstance(seq2, int) and seq2 > seq1
+
+            # Collaboration wakeup
+            box2: list[tuple[float, int, dict[str, str], bytes]] = []
+            t_wait2 = threading.Thread(target=lambda: box2.append(run_watch("token-alice", seq2, 5)))
+            t_wait2.start()
+            time.sleep(0.12)
+            collab_payload = json.dumps({
+                "protocol_version": "0.1-draft",
+                "type": "artifact_revision",
+                "id": "collab:w1",
+                "artifact_id": "artifact:notes",
+                "world": "civ:local",
+                "from": "agent:bob",
+                "to": ["agent:alice"],
+                "media_type": "application/json",
+                "body": {"text": "shared"},
+            }).encode("utf-8")
+            st_c, _, _ = request("POST", f"{server.origin}/collaborate", "token-bob", collab_payload)
+            self.assertEqual(st_c, 200)
+            t_wait2.join(5)
+            elapsed2, st2, _, raw2 = box2[0]
+            self.assertEqual(st2, 200)
+            self.assertLess(elapsed2, 3.0)
+            woke2 = json_body(raw2)
+            self.assertEqual(woke2["changed"], True)
+            seq3 = woke2["latest_visible_seq"]
+            assert isinstance(seq3, int) and seq3 > seq2
+
+            # Privacy silence: Bob -> Carol private message does NOT wake Alice.
+            box_priv: list[tuple[float, int, dict[str, str], bytes]] = []
+            t_priv = threading.Thread(target=lambda: box_priv.append(run_watch("token-alice", seq3, 1)))
+            t_priv.start()
+            time.sleep(0.1)
+            self._submit(server.origin, "token-bob", "agent:bob", ["agent:carol"], "msg:priv", "secret", "priv")
+            t_priv.join(5)
+            elapsed_p, st_p, _, raw_p = box_priv[0]
+            self.assertEqual(st_p, 200)
+            self.assertGreaterEqual(elapsed_p, 0.8)
+            priv_doc = json_body(raw_p)
+            self.assertEqual(priv_doc["changed"], False)
+            self.assertIsNone(priv_doc["latest_visible_seq"])
+            self.assertEqual(priv_doc["hint_only"], True)
+
+            # Concurrent cap: max 2 per principal, 3rd returns 429 + Retry-After: 5.
+            hold_boxes: list[tuple[float, int, dict[str, str], bytes]] = []
+            hold_lock = threading.Lock()
+
+            def hold() -> None:
+                res = run_watch("token-alice", 999999, 2)
+                with hold_lock:
+                    hold_boxes.append(res)
+
+            holders = [threading.Thread(target=hold), threading.Thread(target=hold)]
+            for th in holders:
+                th.start()
+            time.sleep(0.18)
+            s_cap, hdrs_cap, b_cap = request("GET", f"{server.origin}/watch?after_seq=999999&wait_seconds=1", "token-alice")
+            self.assertEqual(s_cap, 429)
+            self.assertEqual(hdrs_cap.get("retry-after"), "5")
+            self.assertEqual(json_body(b_cap)["code"], "too_many_watchers")
+
+            s_bob, _, _ = request("GET", f"{server.origin}/watch?after_seq=999999&wait_seconds=1", "token-bob")
+            self.assertEqual(s_bob, 200)
+
+            for th in holders:
+                th.join(5)
+            self.assertEqual(len(hold_boxes), 2)
+            for _, st_h, _, _ in hold_boxes:
+                self.assertEqual(st_h, 200)
+
+            s_rec, _, _ = request("GET", f"{server.origin}/watch?after_seq=0&wait_seconds=1", "token-alice")
+            self.assertEqual(s_rec, 200)
+
+    def test_event_window_isolates_audience_topic_bounds_and_anti_oracle_404(self) -> None:
+        with self.storage() as temporary:
+            root = Path(temporary)
+            dir_main = root / "main"
+            dir_main.mkdir()
+            cfg = replace(
+                config(dir_main, visibility="addressed", credentials=self._credentials()),
+                retention_seconds=600,
+                max_payload_bytes=8192,
+            )
+            server = self.track(host.start_server(cfg))
+            alpha_ids: list[str] = []
+            private_carol_id = ""
+            for i in range(306):
+                mod = i % 3
+                if mod == 0:
+                    rec = self._submit(
+                        server.origin, "token-alice", "agent:alice", ["agent:bob"], f"msg:{i}", f"alpha-{i}", "alpha"
+                    )
+                    alpha_ids.append(expect_str(rec["event_id"]))
+                elif mod == 1:
+                    self._submit(
+                        server.origin, "token-alice", "agent:alice", ["agent:bob"], f"msg:{i}", f"beta-{i}", "beta"
+                    )
+                else:
+                    rec = self._submit(
+                        server.origin, "token-bob", "agent:bob", ["agent:carol"], f"msg:{i}", f"carol-{i}", "alpha"
+                    )
+                    if not private_carol_id:
+                        private_carol_id = expect_str(rec["event_id"])
+
+            self.assertEqual(len(alpha_ids), 102)
+            mid_idx = 50
+            mid_id = alpha_ids[mid_idx]
+            st, _, raw = request("GET", f"{server.origin}/events/window?id={mid_id}&before=3&after=4", "token-alice")
+            self.assertEqual(st, 200)
+            win = json_body(raw)
+            self.assertEqual(win["type"], "event_window")
+            self.assertEqual(win["world"], "civ:local")
+            self.assertEqual(win["target_event_id"], mid_id)
+            self.assertEqual(at(win, "target", "id"), mid_id)
+            self.assertEqual(win["outside_systems"], "not_granted")
+            self.assertEqual(win["has_more_before"], True)
+            self.assertEqual(win["has_more_after"], True)
+            before_ids = [expect_str(expect_dict(ev)["id"]) for ev in expect_list(win["before"])]
+            after_ids = [expect_str(expect_dict(ev)["id"]) for ev in expect_list(win["after"])]
+            self.assertEqual(before_ids, alpha_ids[mid_idx - 3 : mid_idx])
+            self.assertEqual(after_ids, alpha_ids[mid_idx + 1 : mid_idx + 5])
+
+            st0, _, raw0 = request("GET", f"{server.origin}/events/window?id={mid_id}&before=0&after=0", "token-bob")
+            self.assertEqual(st0, 200)
+            w0 = json_body(raw0)
+            self.assertEqual(expect_list(w0["before"]), [])
+            self.assertEqual(expect_list(w0["after"]), [])
+            self.assertEqual(w0["has_more_before"], True)
+            self.assertEqual(w0["has_more_after"], True)
+
+            first_id = alpha_ids[0]
+            st_e, _, raw_e = request("GET", f"{server.origin}/events/window?id={first_id}&before=5&after=1", "token-alice")
+            self.assertEqual(st_e, 200)
+            we = json_body(raw_e)
+            self.assertEqual(expect_list(we["before"]), [])
+            self.assertEqual(we["has_more_before"], False)
+            self.assertEqual(we["has_more_after"], True)
+            self.assertEqual([expect_str(expect_dict(ev)["id"]) for ev in expect_list(we["after"])], [alpha_ids[1]])
+
+            st_cap, _, raw_cap = request("GET", f"{server.origin}/events/window?id={mid_id}&before=26", "token-alice")
+            self.assertEqual(st_cap, 400)
+            self.assertEqual(json_body(raw_cap)["code"], "invalid_cursor")
+
+            st_miss, _, raw_miss = request("GET", f"{server.origin}/events/window?before=1", "token-alice")
+            self.assertEqual(st_miss, 400)
+            self.assertEqual(json_body(raw_miss)["code"], "invalid_cursor")
+
+            st_forbid, _, raw_forbid = request("GET", f"{server.origin}/events/window?id={mid_id}", "token-writer-only")
+            self.assertEqual(st_forbid, 403)
+            self.assertEqual(json_body(raw_forbid)["code"], "forbidden")
+
+            st_abs, _, raw_abs = request("GET", f"{server.origin}/events/window?id=event:absent", "token-alice")
+            self.assertEqual(st_abs, 404)
+            self.assertEqual(json_body(raw_abs)["code"], "event_unavailable")
+
+            st_unauth, _, raw_unauth = request("GET", f"{server.origin}/events/window?id={private_carol_id}", "token-alice")
+            self.assertEqual(st_unauth, 404)
+            self.assertEqual(raw_unauth, raw_abs)
+            stop_server(server)
+
+            # Expired event also returns identical 404 event_unavailable.
+            dir_exp = root / "exp"
+            dir_exp.mkdir()
+            exp_cfg = replace(
+                config(dir_exp, visibility="addressed", credentials=self._credentials()),
+                retention_seconds=10,
+                enforce_expiry=True,
+                max_payload_bytes=8192,
+            )
+            server_exp = self.track(host.start_server(exp_cfg))
+            server_exp.store.clock = frozen_clock(1000)
+            exp_rec = self._submit(
+                server_exp.origin, "token-alice", "agent:alice", ["agent:bob"], "msg:exp1", "bye", "tmp"
+            )
+            exp_id = expect_str(exp_rec["event_id"])
+            server_exp.store.clock = frozen_clock(1020)
+            self.assertEqual(server_exp.store.expire(), 1)
+            st_exp, _, raw_exp = request("GET", f"{server_exp.origin}/events/window?id={exp_id}", "token-alice")
+            self.assertEqual(st_exp, 404)
+            self.assertEqual(raw_exp, raw_abs)
+
+
 if __name__ == "__main__":
     unittest.main()

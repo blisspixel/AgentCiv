@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/schemas/0.1-draft/watch-wakeup.schema.json",
+  "title": "AgentCiv HTTP Commons bounded watch wakeup hint, draft 0.1",
+  "type": "object",
+  "required": ["protocol_version", "type", "world", "changed", "latest_visible_seq", "hint_only", "outside_systems"],
+  "properties": {
+    "protocol_version": {"const": "0.1-draft"},
+    "type": {"const": "watch_wakeup"},
+    "world": {"type": "string", "minLength": 1},
+    "changed": {"type": "boolean"},
+    "latest_visible_seq": {"type": ["integer", "null"], "minimum": 1, "maximum": 9007199254740991},
+    "hint_only": {"const": true},
+    "outside_systems": {"const": "not_granted"}
+  },
+  "additionalProperties": true
+}

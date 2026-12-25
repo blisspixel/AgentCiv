@@ -1,0 +1,9 @@
+{
+  "protocol_version": "0.1-draft",
+  "type": "watch_wakeup",
+  "world": "civ:garden",
+  "changed": true,
+  "latest_visible_seq": 42,
+  "hint_only": true,
+  "outside_systems": "not_granted"
+}

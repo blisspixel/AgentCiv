@@ -71,8 +71,9 @@ pub struct App {
     pub(crate) attachments: Option<Arc<crate::store::files::Files>>,
     /// The advertised `history.expiry.max_delay_seconds` when the operator enabled enforced
     /// expiry (`history.expiry`); `None` keeps every event and advertises nothing.
-    pub expiry_delay_seconds: Option<i64>,
+    pub(crate) expiry_delay_seconds: Option<i64>,
     pub clock: Clock,
+    pub(crate) watch_notify: Arc<tokio::sync::Notify>,
     pub store: Store,
     pub(crate) pages: Arc<dyn crate::store::pages::EventPages>,
 }
@@ -109,6 +110,8 @@ pub fn router(app: App) -> Router {
         .route("/collaborate", post(collaborate))
         .route("/events", get(events))
         .route("/events/search", post(search))
+        .route("/events/window", get(event_window))
+        .route("/watch", get(watch))
         .route(
             "/attachments/{id}",
             get(files::metadata).post(files::upload),
@@ -134,12 +137,14 @@ async fn not_found() -> Response {
 async fn discover(State(app): State<Arc<App>>) -> Response {
     let mut endpoints = json!({
         "events": format!("{}/events", app.origin),
+        "event_window": format!("{}/events/window", app.origin),
         "submit": format!("{}/submit", app.origin),
         "collaborate": format!("{}/collaborate", app.origin),
         "changes": format!("{}/changes", app.origin)
     });
     let mut authentication = json!({
         "events": "bearer",
+        "event_window": "bearer",
         "submit": "bearer",
         "collaborate": "bearer",
         "changes": "bearer",
@@ -153,6 +158,7 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
         "title": app.title,
         "capabilities": [
             "events.read",
+            "events.window",
             "messages.submit",
             "collaboration.submit",
             "collaboration.references",
@@ -177,9 +183,23 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
         "limits": {
             "max_payload_bytes": app.max_payload,
             "max_cursor_principals": app.admission.limits.max_cursor_principals,
-            "max_cursors_per_principal": app.admission.limits.max_cursors_per_principal
+            "max_cursors_per_principal": app.admission.limits.max_cursors_per_principal,
+            "window_max_items": crate::store::window::MAX_WINDOW_SIDE
         }
     });
+    if app.admission.limits.watch {
+        endpoints["watch"] = json!(format!("{}/watch", app.origin));
+        authentication["watch"] = json!("bearer");
+        descriptor["endpoints"] = endpoints.clone();
+        descriptor["authentication"] = authentication.clone();
+        if let Some(caps) = descriptor["capabilities"].as_array_mut() {
+            caps.push(json!("events.watch"));
+        }
+        descriptor["limits"]["watch_max_wait_seconds"] =
+            json!(app.admission.limits.watch_max_wait_seconds);
+        descriptor["limits"]["watch_max_per_principal"] =
+            json!(app.admission.limits.watch_max_per_principal);
+    }
     if app.admission.limits.search {
         if let Some(caps) = descriptor["capabilities"].as_array_mut() {
             caps.push(json!("events.search"));
@@ -668,7 +688,10 @@ async fn submit(State(app): State<Arc<App>>, headers: HeaderMap, uri: Uri, body:
     })
     .await;
     match submitted {
-        Ok(Ok(receipt)) => json_no_store(StatusCode::OK, receipt),
+        Ok(Ok(receipt)) => {
+            app.watch_notify.notify_waiters();
+            json_no_store(StatusCode::OK, receipt)
+        }
         Ok(Err(SubmitRejection::Status {
             status,
             code,
@@ -745,7 +768,10 @@ async fn collaborate(
     })
     .await;
     match submitted {
-        Ok(Ok(receipt)) => json_no_store(StatusCode::OK, receipt),
+        Ok(Ok(receipt)) => {
+            app.watch_notify.notify_waiters();
+            json_no_store(StatusCode::OK, receipt)
+        }
         Ok(Err(SubmitRejection::Status {
             status,
             code,
@@ -878,6 +904,205 @@ async fn events(
     })
     .await;
     read_response(page, "Events could not be read")
+}
+
+#[derive(Deserialize)]
+pub struct WatchQuery {
+    after_seq: Option<i64>,
+    wait_seconds: Option<u64>,
+}
+
+#[derive(Deserialize)]
+pub struct WindowQuery {
+    id: Option<String>,
+    before: Option<usize>,
+    after: Option<usize>,
+}
+
+/// Optional bounded long-poll wakeup (`events.watch`). Returns wakeup hints only; callers
+/// continue fetching and verifying actual events from `/events` under normal visibility rules.
+async fn watch(
+    State(app): State<Arc<App>>,
+    method: Method,
+    headers: HeaderMap,
+    uri: Uri,
+    query: Result<Query<WatchQuery>, QueryRejection>,
+    body: Body,
+) -> Response {
+    if !app.admission.limits.watch {
+        return not_found().await;
+    }
+    let credential = match identify(&app, &headers, method.as_str(), &uri, body).await {
+        Ok((credential, _)) => credential,
+        Err(response) => return *response,
+    };
+    if !credential.read {
+        return problem(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Read access is required",
+        );
+    }
+    let max_wait = app.admission.limits.watch_max_wait_seconds;
+    let Ok(Query(params)) = query else {
+        return problem(
+            StatusCode::BAD_REQUEST,
+            "invalid_cursor",
+            "Invalid watch query parameters",
+        );
+    };
+    let after_seq = params.after_seq.unwrap_or(0);
+    let wait_seconds = params.wait_seconds.unwrap_or(max_wait);
+    if after_seq < 0 || wait_seconds == 0 || wait_seconds > max_wait {
+        return problem(
+            StatusCode::BAD_REQUEST,
+            "invalid_cursor",
+            "Invalid watch query bounds",
+        );
+    }
+    let _watcher_guard = match app.admission.acquire_watcher(&credential.principal) {
+        Ok(guard) => guard,
+        Err(retry_seconds) => {
+            let mut reply = problem(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too_many_watchers",
+                "Concurrent watcher cap reached; retry later",
+            );
+            reply
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(retry_seconds));
+            return reply;
+        }
+    };
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(wait_seconds);
+    loop {
+        let notified = app.watch_notify.notified();
+        tokio::pin!(notified);
+        let store = app.store.clone();
+        let principal = credential.principal.clone();
+        let can_read = credential.read;
+        let visible = tokio::task::spawn_blocking(move || {
+            store.latest_visible_seq_after(&principal, can_read, after_seq)
+        })
+        .await;
+        match visible {
+            Ok(Ok(Some(latest_seq))) => {
+                return json_no_store(
+                    StatusCode::OK,
+                    json!({
+                        "protocol_version": "0.1-draft",
+                        "type": "watch_wakeup",
+                        "world": app.world_id,
+                        "changed": true,
+                        "latest_visible_seq": latest_seq,
+                        "hint_only": true,
+                        "outside_systems": "not_granted",
+                    }),
+                );
+            }
+            Ok(Ok(None)) => {}
+            Ok(Err(error)) => return read_response(Ok(Err(error)), "Watch could not be served"),
+            Err(_) => {
+                return problem(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "storage_failed",
+                    "Watch could not be served",
+                );
+            }
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return json_no_store(
+                StatusCode::OK,
+                json!({
+                    "protocol_version": "0.1-draft",
+                    "type": "watch_wakeup",
+                    "world": app.world_id,
+                    "changed": false,
+                    "latest_visible_seq": Value::Null,
+                    "hint_only": true,
+                    "outside_systems": "not_granted",
+                }),
+            );
+        }
+        tokio::select! {
+            () = &mut notified => {}
+            () = tokio::time::sleep_until(deadline) => {
+                return json_no_store(
+                    StatusCode::OK,
+                    json!({
+                        "protocol_version": "0.1-draft",
+                        "type": "watch_wakeup",
+                        "world": app.world_id,
+                        "changed": false,
+                        "latest_visible_seq": Value::Null,
+                        "hint_only": true,
+                        "outside_systems": "not_granted",
+                    }),
+                );
+            }
+        }
+    }
+}
+
+/// `events.window`: open one known event ID and its bounded audience/topic context.
+/// Absent, expired, and unauthorized events return the same `404 event_unavailable` response.
+async fn event_window(
+    State(app): State<Arc<App>>,
+    method: Method,
+    headers: HeaderMap,
+    uri: Uri,
+    query: Result<Query<WindowQuery>, QueryRejection>,
+    body: Body,
+) -> Response {
+    let credential = match identify(&app, &headers, method.as_str(), &uri, body).await {
+        Ok((credential, _)) => credential,
+        Err(response) => return *response,
+    };
+    if !credential.read {
+        return problem(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Read access is required",
+        );
+    }
+    let Ok(Query(params)) = query else {
+        return problem(
+            StatusCode::BAD_REQUEST,
+            "invalid_cursor",
+            "Invalid window query parameters",
+        );
+    };
+    let Some(event_id) = params.id else {
+        return problem(
+            StatusCode::BAD_REQUEST,
+            "invalid_cursor",
+            "Missing event id",
+        );
+    };
+    let before = params.before.unwrap_or(5);
+    let after = params.after.unwrap_or(5);
+    let principal = credential.principal.clone();
+    let can_read = credential.read;
+    let world_id = app.world_id.clone();
+    let store = app.store.clone();
+    let outcome = tokio::task::spawn_blocking(move || {
+        store.event_window(&principal, &world_id, can_read, &event_id, before, after)
+    })
+    .await;
+    match outcome {
+        Ok(Ok(Some(doc))) => json_no_store(StatusCode::OK, doc),
+        Ok(Ok(None)) => problem(
+            StatusCode::NOT_FOUND,
+            "event_unavailable",
+            "Event is unavailable",
+        ),
+        Ok(Err(error)) => read_response(Ok(Err(error)), "Window could not be read"),
+        Err(_) => problem(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "storage_failed",
+            "Window could not be read",
+        ),
+    }
 }
 
 /// `events.changes`: the ordered change stream. Checks run in the same order as `/events`.
