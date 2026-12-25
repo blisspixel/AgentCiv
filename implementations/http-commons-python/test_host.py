@@ -12,6 +12,7 @@ import hashlib
 import http.client
 import json
 import os
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -26,7 +27,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -5943,6 +5944,171 @@ class HistoryExpiryTests(HostDirectoryCase):
                 rc = host.main(["check", "--config", str(cfg_path), "--json"])
             self.assertEqual(rc, 1)
             self.assertNotIn("secret-tok-123", buf.getvalue())
+
+    def test_snapshot_verify_and_restore_preserves_revocations_and_fails_closed(self) -> None:
+        with self.storage() as temporary:
+            root = Path(temporary)
+            att_dir = root / "att"
+            att_dir.mkdir(mode=0o700)
+            cfg_path = root / "host.json"
+            base: dict[str, object] = {
+                "world_id": "civ:py-snap",
+                "title": "Py Snap",
+                "database_path": str(root / "world.sqlite"),
+                "listen": "127.0.0.1:0",
+                "visibility": "addressed",
+                "retention_seconds": 60,
+                "max_payload_bytes": 4096,
+                "credentials": [
+                    {"principal": "agent:a", "token": "py-tok-alice-999", "read": True, "write": True},
+                    {"principal": "agent:b", "token": "py-tok-bob-888", "read": True, "write": False},
+                ],
+                "attachments": {
+                    "directory": str(att_dir),
+                    "max_file_bytes": 4096,
+                    "max_account_bytes": 8192,
+                    "max_total_bytes": 16384,
+                    "min_free_bytes": 0,
+                },
+            }
+            cfg_path.write_text(json.dumps(base), encoding="utf-8")
+
+            doc_bytes = b"# Python snapshot note\nPaired object.\n"
+            offer_text = (
+                "File offer v1 "
+                + json.dumps({
+                    "name": "note.md",
+                    "media_type": "text/markdown",
+                    "bytes": len(doc_bytes),
+                    "sha256": hashlib.sha256(doc_bytes).hexdigest(),
+                })
+            )
+            server = host.start_server(host.load_config(cfg_path))
+            try:
+                origin = server.listen_origin
+                def submit_msg(msg_id: str, body_text: str) -> str:
+                    raw = json.dumps({
+                        "protocol_version": "0.1-draft",
+                        "type": "message",
+                        "id": msg_id,
+                        "world": "civ:py-snap",
+                        "from": "agent:a",
+                        "to": ["agent:b"],
+                        "body": {"text": body_text},
+                    }).encode("utf-8")
+                    sub_req = urllib.request.Request(
+                        f"{origin}/submit",
+                        data=raw,
+                        method="POST",
+                        headers={
+                            "Authorization": "Bearer py-tok-alice-999",
+                            "Content-Type": "application/json",
+                        },
+                    )
+                    with urllib.request.urlopen(sub_req, timeout=REQUEST_TIMEOUT_SECONDS) as resp:
+                        self.assertEqual(resp.status, 200)
+                        return str(json.loads(resp.read())["event_id"])
+
+                submit_msg("msg:py-chat", "Py chat line")
+                ev_id = submit_msg("msg:py-off", offer_text)
+                obj_key = ev_id.split(":", 1)[1]
+                req = urllib.request.Request(
+                    f"{origin}/attachments/{obj_key}",
+                    data=doc_bytes,
+                    method="POST",
+                    headers={
+                        "Authorization": "Bearer py-tok-alice-999",
+                        "Content-Type": "application/octet-stream",
+                    },
+                )
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    self.assertEqual(resp.status, 200)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+            import io
+            from contextlib import redirect_stdout
+            backups = root / "backups"
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = host.main(["snapshot", "--config", str(cfg_path), "--out", str(backups), "--snapshot-id", "py-1", "--json"])
+            self.assertEqual(rc, 0)
+            self.assertNotIn("py-tok-alice-999", buf.getvalue())
+            snap_dir = backups / "py-1"
+            manifest_text = (snap_dir / "manifest.json").read_text(encoding="utf-8")
+            self.assertNotIn("py-tok-alice-999", manifest_text)
+            self.assertNotIn("py-tok-bob-888", manifest_text)
+
+            self.assertEqual(host.main(["verify-snapshot", "--snapshot", str(snap_dir)]), 0)
+
+            revoked_cfg = root / "revoked.json"
+            revoked_cfg.write_text(
+                json.dumps({**base, "credentials": [{"principal": "agent:a", "token": "py-tok-alice-999", "read": True, "write": True}]}),
+                encoding="utf-8",
+            )
+            restored_dir = root / "restored-py"
+            res = host.restore_snapshot(snap_dir, revoked_cfg, restored_dir)
+            self.assertEqual(res["attachments_state"], "ready")
+            self.assertEqual(res["revoked_since_snapshot"], ["agent:b:removed"])
+            self.assertEqual(host.check_readiness(Path(str(res["config_path"])))["attachments_state"], "ready")
+
+            # Tampered object refuses strict restore, allows degraded chat-only recovery.
+            saved = (snap_dir / "objects" / obj_key).read_bytes()
+            (snap_dir / "objects" / obj_key).write_bytes(b"tampered")
+            self.assertEqual(host.main(["verify-snapshot", "--snapshot", str(snap_dir), "--json"]), 1)
+            with self.assertRaises(ValueError):
+                host.restore_snapshot(snap_dir, revoked_cfg, root / "refused-py")
+            degraded = host.restore_snapshot(
+                snap_dir, revoked_cfg, root / "degraded-py", allow_chat_only_on_attachment_mismatch=True
+            )
+            self.assertEqual(degraded["attachments_state"], "degraded")
+
+            (snap_dir / "objects" / obj_key).write_bytes(saved)
+            (snap_dir / "world.sqlite").write_bytes(b"corrupt")
+            with self.assertRaises(ValueError):
+                host.restore_snapshot(
+                    snap_dir, revoked_cfg, root / "corrupt-db-py", allow_chat_only_on_attachment_mismatch=True
+                )
+
+    def test_verify_snapshot_requires_events_table_without_attachment_index(self) -> None:
+        with self.storage() as temporary:
+            root = Path(temporary)
+            cfg_path = root / "host.json"
+            cfg_doc: dict[str, object] = {
+                "world_id": "civ:py-no-att",
+                "title": "Py No Att",
+                "database_path": str(root / "world.sqlite"),
+                "listen": "127.0.0.1:0",
+                "visibility": "members",
+                "retention_seconds": 60,
+                "max_payload_bytes": 4096,
+                "credentials": [{"principal": "agent:a", "token": "py-tok-alice-999", "read": True, "write": True}],
+            }
+            cfg_path.write_text(json.dumps(cfg_doc), encoding="utf-8")
+            server = host.start_server(host.load_config(cfg_path))
+            server.shutdown()
+            server.server_close()
+
+            backups = root / "backups"
+            rc = host.main(["snapshot", "--config", str(cfg_path), "--out", str(backups), "--snapshot-id", "clean-no-att"])
+            self.assertEqual(rc, 0)
+            clean_snap = backups / "clean-no-att"
+            self.assertTrue(host.verify_snapshot(clean_snap)["ok"])
+
+            no_events_snap = backups / "no-events-no-att"
+            shutil.copytree(clean_snap, no_events_snap)
+            with closing(sqlite3.connect(no_events_snap / "world.sqlite")) as conn:
+                conn.execute("DROP TABLE events;")
+                conn.commit()
+            db_bytes = (no_events_snap / "world.sqlite").read_bytes()
+            manifest = json.loads((no_events_snap / "manifest.json").read_text(encoding="utf-8"))
+            manifest["database"]["bytes"] = len(db_bytes)
+            manifest["database"]["sha256"] = hashlib.sha256(db_bytes).hexdigest()
+            (no_events_snap / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            report = host.verify_snapshot(no_events_snap)
+            self.assertFalse(report["ok"], report)
+            self.assertFalse(report["database_ok"], report)
 
 
 class WatchAndWindowTests(HostDirectoryCase):

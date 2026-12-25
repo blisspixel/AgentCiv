@@ -13,6 +13,7 @@ files = [
     "implementations/http-commons-python",
     "reference/host/measure_scale.py",
     "examples/http-commons",
+    "examples/operations",
     "examples/homebrew",
     "examples/participants",
     "examples/inheritance",
@@ -40,7 +41,7 @@ files = [
 ]
 
 [tool.coverage.run]
-source = ["implementations/http-commons-python", "examples/http-commons", "examples/homebrew", "examples/participants", "examples/inheritance", "examples/town-square", "examples/mls-relay", "services/bulletin", "conformance/vectors", "conformance/clients", "release", "reference/mls-client/vectors"]
+source = ["implementations/http-commons-python", "examples/http-commons", "examples/operations", "examples/homebrew", "examples/participants", "examples/inheritance", "examples/town-square", "examples/mls-relay", "services/bulletin", "conformance/vectors", "conformance/clients", "release", "reference/mls-client/vectors"]
 omit = ["*/test_*.py"]
 patch = ["subprocess"]
 sigterm = true

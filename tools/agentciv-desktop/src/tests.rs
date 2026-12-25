@@ -1180,3 +1180,416 @@ fn desktop_review_renders_audience_delta_and_classification_basis() {
         .view["audience_delta"]["parent_available"] = serde_json::json!(false);
     frame(&mut app, 640.);
 }
+
+fn minimal_stripped_rgba_png() -> Vec<u8> {
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffffu32;
+        for &byte in data {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+            }
+        }
+        !crc
+    }
+    fn adler32(data: &[u8]) -> u32 {
+        let (mut a, mut b) = (1u32, 0u32);
+        for &byte in data {
+            a = (a + u32::from(byte)) % 65_521;
+            b = (b + a) % 65_521;
+        }
+        (b << 16) | a
+    }
+    fn push_chunk(out: &mut Vec<u8>, tag: &[u8; 4], payload: &[u8]) {
+        out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        out.extend_from_slice(tag);
+        out.extend_from_slice(payload);
+        let mut crc_in = Vec::with_capacity(4 + payload.len());
+        crc_in.extend_from_slice(tag);
+        crc_in.extend_from_slice(payload);
+        out.extend_from_slice(&crc32(&crc_in).to_be_bytes());
+    }
+
+    // 1x1 stripped RGBA PNG (IHDR + IDAT + IEND only).
+    let scanline = [0u8, 10, 20, 30, 255];
+    let len = scanline.len() as u16;
+    let mut zlib = Vec::with_capacity(2 + 5 + scanline.len() + 4);
+    zlib.extend_from_slice(&[0x78, 0x01, 0x01]);
+    zlib.extend_from_slice(&len.to_le_bytes());
+    zlib.extend_from_slice(&(!len).to_le_bytes());
+    zlib.extend_from_slice(&scanline);
+    zlib.extend_from_slice(&adler32(&scanline).to_be_bytes());
+
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&1u32.to_be_bytes());
+    ihdr.extend_from_slice(&1u32.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    push_chunk(&mut out, b"IHDR", &ihdr);
+    push_chunk(&mut out, b"IDAT", &zlib);
+    push_chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+fn minimal_pcm_wav() -> Vec<u8> {
+    let samples = [0u8; 800];
+    let data_len = samples.len() as u32;
+    let mut out = Vec::with_capacity(44 + samples.len());
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&1u16.to_le_bytes()); // mono
+    out.extend_from_slice(&8000u32.to_le_bytes()); // 8 kHz
+    out.extend_from_slice(&16000u32.to_le_bytes()); // byte rate
+    out.extend_from_slice(&2u16.to_le_bytes()); // block align
+    out.extend_from_slice(&16u16.to_le_bytes()); // bits/sample
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    out.extend_from_slice(&samples);
+    out
+}
+
+#[test]
+fn desktop_multiformat_attachments_and_disabled_feedback() {
+    use std::cell::{Cell, RefCell};
+    use std::collections::BTreeMap;
+
+    let png_bytes = minimal_stripped_rgba_png();
+    let md_bytes = b"# Studio Sketch\nLine two.\nLine three.\n".to_vec();
+    let wav_bytes = minimal_pcm_wav();
+    assert!(agentciv_board::attachments::picture(&png_bytes).is_some());
+    assert!(rodio::Decoder::try_from(std::io::Cursor::new(wav_bytes.clone())).is_ok());
+
+    fn sha256_hex(input: &[u8]) -> String {
+        const K: [u32; 64] = [
+            0x428a_2f98,
+            0x7137_4491,
+            0xb5c0_fbcf,
+            0xe9b5_dba5,
+            0x3956_c25b,
+            0x59f1_11f1,
+            0x923f_82a4,
+            0xab1c_5ed5,
+            0xd807_aa98,
+            0x1283_5b01,
+            0x2431_85be,
+            0x550c_7dc3,
+            0x72be_5d74,
+            0x80de_b1fe,
+            0x9bdc_06a7,
+            0xc19b_f174,
+            0xe49b_69c1,
+            0xefbe_4786,
+            0x0fc1_9dc6,
+            0x240c_a1cc,
+            0x2de9_2c6f,
+            0x4a74_84aa,
+            0x5cb0_a9dc,
+            0x76f9_88da,
+            0x983e_5152,
+            0xa831_c66d,
+            0xb003_27c8,
+            0xbf59_7fc7,
+            0xc6e0_0bf3,
+            0xd5a7_9147,
+            0x06ca_6351,
+            0x1429_2967,
+            0x27b7_0a85,
+            0x2e1b_2138,
+            0x4d2c_6dfc,
+            0x5338_0d13,
+            0x650a_7354,
+            0x766a_0abb,
+            0x81c2_c92e,
+            0x9272_2c85,
+            0xa2bf_e8a1,
+            0xa81a_664b,
+            0xc24b_8b70,
+            0xc76c_51a3,
+            0xd192_e819,
+            0xd699_0624,
+            0xf40e_3585,
+            0x106a_a070,
+            0x19a4_c116,
+            0x1e37_6c08,
+            0x2748_774c,
+            0x34b0_bcb5,
+            0x391c_0cb3,
+            0x4ed8_aa4a,
+            0x5b9c_ca4f,
+            0x682e_6ff3,
+            0x748f_82ee,
+            0x78a5_636f,
+            0x84c8_7814,
+            0x8cc7_0208,
+            0x90be_fffa,
+            0xa450_6ceb,
+            0xbef9_a3f7,
+            0xc671_78f2,
+        ];
+        let mut h: [u32; 8] = [
+            0x6a09_e667,
+            0xbb67_ae85,
+            0x3c6e_f372,
+            0xa54f_f53a,
+            0x510e_527f,
+            0x9b05_688c,
+            0x1f83_d9ab,
+            0x5be0_cd19,
+        ];
+        let mut msg = input.to_vec();
+        msg.push(0x80);
+        while msg.len() % 64 != 56 {
+            msg.push(0);
+        }
+        msg.extend_from_slice(&((input.len() as u64) * 8).to_be_bytes());
+        for chunk in msg.as_chunks::<64>().0 {
+            let mut w = [0u32; 64];
+            for i in 0..16 {
+                w[i] = u32::from_be_bytes(chunk[4 * i..4 * i + 4].try_into().unwrap());
+            }
+            for i in 16..64 {
+                let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+                let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+                w[i] = w[i - 16]
+                    .wrapping_add(s0)
+                    .wrapping_add(w[i - 7])
+                    .wrapping_add(s1);
+            }
+            let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+            for i in 0..64 {
+                let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+                let ch = (e & f) ^ ((!e) & g);
+                let t1 = hh
+                    .wrapping_add(s1)
+                    .wrapping_add(ch)
+                    .wrapping_add(K[i])
+                    .wrapping_add(w[i]);
+                let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+                let maj = (a & b) ^ (a & c) ^ (b & c);
+                let t2 = s0.wrapping_add(maj);
+                hh = g;
+                g = f;
+                f = e;
+                e = d.wrapping_add(t1);
+                d = c;
+                c = b;
+                b = a;
+                a = t1.wrapping_add(t2);
+            }
+            for (slot, delta) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
+                *slot = slot.wrapping_add(delta);
+            }
+        }
+        h.iter().map(|word| format!("{word:08x}")).collect()
+    }
+    assert_eq!(
+        sha256_hex(b""),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+
+    fn make_offer(name: &str, media_type: &str, bytes: &[u8]) -> serde_json::Value {
+        let digest = sha256_hex(bytes);
+        serde_json::json!({
+            "name": name,
+            "media_type": media_type,
+            "bytes": bytes.len(),
+            "sha256": digest,
+        })
+    }
+
+    let png_ev = "event:11111111111111111111111111111111";
+    let md_ev = "event:22222222222222222222222222222222";
+    let wav_ev = "event:33333333333333333333333333333333";
+
+    let mut payloads: BTreeMap<&'static str, (serde_json::Value, Vec<u8>)> = BTreeMap::new();
+    payloads.insert(
+        "11111111111111111111111111111111",
+        (
+            make_offer("sketch.png", "image/png", &png_bytes),
+            png_bytes.clone(),
+        ),
+    );
+    payloads.insert(
+        "22222222222222222222222222222222",
+        (
+            make_offer("notes.md", "text/markdown", &md_bytes),
+            md_bytes.clone(),
+        ),
+    );
+    payloads.insert(
+        "33333333333333333333333333333333",
+        (
+            make_offer("chime.wav", "audio/wav", &wav_bytes),
+            wav_bytes.clone(),
+        ),
+    );
+
+    #[derive(Default)]
+    struct MediaWire {
+        regular: Room,
+        att_calls: Cell<usize>,
+        enabled: Cell<bool>,
+        payloads: RefCell<BTreeMap<String, (serde_json::Value, Vec<u8>)>>,
+    }
+    impl Wire for MediaWire {
+        fn request(
+            &self,
+            method: Method,
+            url: &str,
+            token: Option<&str>,
+            body: Option<&[u8]>,
+            headers: &[(&str, &str)],
+        ) -> Result<(u16, Vec<u8>), WireError> {
+            if url.contains("/attachments/") {
+                self.att_calls.set(self.att_calls.get() + 1);
+                let map = self.payloads.borrow();
+                for (key, (offer, raw)) in map.iter() {
+                    if url.contains(&format!("/attachments/{key}/data")) {
+                        return Ok((206, raw.clone()));
+                    }
+                    if url.ends_with(&format!("/attachments/{key}")) {
+                        return Ok((
+                            200,
+                            serde_json::json!({
+                                "file": offer,
+                                "owner": "agent:b",
+                                "readers": ["agent:a", "agent:b"],
+                                "ready": true,
+                                "event_id": format!("event:{key}")
+                            })
+                            .to_string()
+                            .into_bytes(),
+                        ));
+                    }
+                }
+            }
+            let (status, data) = self.regular.request(method, url, token, body, headers)?;
+            let mut doc: serde_json::Value = serde_json::from_slice(&data).unwrap();
+            if url.ends_with("/.well-known/agentciv") {
+                if self.enabled.get() {
+                    doc["capabilities"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(serde_json::json!("attachments.v1"));
+                    doc["attachments"] = serde_json::json!({"max_file_bytes": 65536});
+                }
+            } else if url.ends_with("/events") {
+                let map = self.payloads.borrow();
+                let evs = doc["events"].as_array().unwrap().clone();
+                let tmpl = evs[0].clone();
+                let mut rebuilt = Vec::new();
+                for (idx, (key, (offer, _))) in map.iter().enumerate() {
+                    let mut item = tmpl.clone();
+                    item["sequence"] = serde_json::json!(idx + 1);
+                    item["id"] = serde_json::json!(format!("event:{key}"));
+                    item["body"]["message"]["id"] = serde_json::json!(format!("msg:media-{idx}"));
+                    item["body"]["message"]["to"] = if idx == 0 {
+                        serde_json::json!(["agent:a", "agent:b"])
+                    } else {
+                        serde_json::json!(["agent:a", "agent:b", "agent:c"])
+                    };
+                    item["body"]["message"]["body"]["text"] =
+                        serde_json::json!(format!("File offer v1 {offer}"));
+                    rebuilt.push(item);
+                }
+                doc["events"] = serde_json::Value::Array(rebuilt);
+            }
+            Ok((status, doc.to_string().into_bytes()))
+        }
+    }
+
+    let wire = MediaWire {
+        enabled: Cell::new(true),
+        payloads: RefCell::new(
+            payloads
+                .into_iter()
+                .map(|(k, v)| (k.to_owned(), v))
+                .collect(),
+        ),
+        ..Default::default()
+    };
+
+    let (dir, mut app, id) = fixture();
+    app.finish(board::run(dir.path(), &id, None, Action::Check, &wire));
+    let policy = app.visit.terms.clone().unwrap();
+    let run = |action| board::run(dir.path(), &id, Some(&policy), action, &wire);
+    app.finish(run(Action::Read));
+    assert_eq!(
+        wire.att_calls.get(),
+        0,
+        "reading posts must not auto-fetch attachments"
+    );
+
+    // Layout all 3 attachment panels (PNG direct, MD group, WAV group) with zero network fetch.
+    let posts = app.visit.board.as_ref().unwrap().posts.clone();
+    assert_eq!(posts.len(), 3);
+    for p in &posts {
+        app.visit.current = Some(p.area.clone());
+        app.visit.transfer = files::Panel::new(p);
+        assert!(app.visit.transfer.is_some());
+        frame(&mut app, 720.);
+    }
+    assert_eq!(
+        wire.att_calls.get(),
+        0,
+        "rendering panels must not fetch bytes"
+    );
+
+    // Explicit PNG retrieval & texture load.
+    app.visit.transfer = files::Panel::new(&posts[0]);
+    let pic_update = run(Action::File(files::Request::Picture(png_ev.into()))).unwrap();
+    app.finish(Ok(pic_update));
+    assert_eq!(wire.att_calls.get(), 2);
+    frame(&mut app, 720.);
+
+    // Explicit multi-line Markdown read & save with exact digest/byte parity.
+    app.visit.transfer = files::Panel::new(&posts[1]);
+    let saved_md = dir.path().join("retrieved.md");
+    let read_update = run(Action::File(files::Request::Command(vec![
+        "read".into(),
+        md_ev.into(),
+    ])))
+    .unwrap();
+    app.finish(Ok(read_update));
+    let save_update = run(Action::File(files::Request::Command(vec![
+        "save".into(),
+        md_ev.into(),
+        saved_md.to_string_lossy().into_owned(),
+    ])))
+    .unwrap();
+    app.finish(Ok(save_update));
+    assert_eq!(std::fs::read(&saved_md).unwrap(), md_bytes);
+
+    // Explicit WAV audio fetch returns exact bytes (without spawning external sink).
+    let audio_reply = run(Action::File(files::Request::Audio(wav_ev.into()))).unwrap();
+    let Update::File(files::Reply::Sound(got_wav)) = audio_reply else {
+        panic!("expected Sound reply");
+    };
+    assert_eq!(got_wav, wav_bytes);
+
+    // Missing attachments.v1 capability gives clear refusal without fetching /attachments/.
+    wire.enabled.set(false);
+    wire.att_calls.set(0);
+    let Update::Policy(no_att_policy) =
+        board::run(dir.path(), &id, None, Action::Check, &wire).unwrap()
+    else {
+        panic!("expected updated policy");
+    };
+    assert!(no_att_policy.file_limit.is_none());
+    let refused = board::run(
+        dir.path(),
+        &id,
+        Some(&no_att_policy),
+        Action::File(files::Request::Command(vec!["info".into(), md_ev.into()])),
+        &wire,
+    );
+    assert_eq!(
+        refused.err(),
+        Some("The profile or policy changed. Review the server again.")
+    );
+    assert_eq!(wire.att_calls.get(), 0);
+}

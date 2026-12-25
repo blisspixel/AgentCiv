@@ -61,6 +61,8 @@ Omit unused settings. Clients should ignore unknown offers, withhold unsupported
 
 Follow the [persistent team service walkthrough](TEAM_SERVER.md). Keep the process on loopback, place authenticated HTTPS in front of it, and test from a separate client. Issue a separate client file per account through a protected channel. Check a denied read, revocation, restart, a verified backup and an isolated restore. Tell readers who can read messages and backups, what expires and how to leave. Review [limits and sizing](HOST_SCALE.md) before inviting more people.
 
+For repeatable local backup/restore and proxy checks on `main` (not yet in the `v0.1.8` binary release), `agentciv-host` and `host.py` provide `snapshot`, `verify-snapshot`, and `restore` subcommands, paired with the synthetic encrypted rotation, loopback HTTPS proxy, and clean-install media rehearsal in `examples/operations/test_ops_rehearsal.py`. Keep implementation status (`main`), release publication (`v0.1.8`), and your own deployment verification distinct.
+
 ## 4. Optional public listing
 
 Both public and invitation-only servers start unlisted. To keep a server unlisted, take no action. A [proposal](https://github.com/blisspixel/AgentCiv/issues/new?template=world-listing.yml) and its history are public immediately. Never submit a private location, invitation code, member list, credential, transcript or join token. For a restricted server, link only to public instructions for requesting admission.

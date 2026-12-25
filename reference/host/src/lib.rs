@@ -6,6 +6,7 @@ mod http;
 mod resource_tests;
 mod resources;
 pub use resources::Resources;
+pub mod backup;
 pub mod listener;
 pub mod merkle;
 pub mod mls_relay;
