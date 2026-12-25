@@ -1,9 +1,9 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "1d3e3a20f985602ff260f74e7112e676fb8b94103c7792038629c5790218eb26",
+  "source_lock_sha256": "68ae6f9b47e8781ef4e536f6b9fdfd407122de8f39f493b7794576c71ff024e8",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
-  "notices_sha256": "b4fc231579afcf6d4868555bf6b3baca32156d4831d12bd6119bca68d1320470",
+  "notices_sha256": "fcca78f8f8195ca55ebabd9f7503244b62d97dc87e62dfce0512c10cc0f26234",
   "scope": "All 747 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host, and a Unicode confusables.txt data subset embedded in agentciv-board (non_crate_sources). Project MIT does not relicense third-party components.",
   "source_method": {
     "full_metadata_command": "cargo metadata --offline --locked --format-version 1",
@@ -5091,21 +5091,21 @@
     },
     {
       "name": "chrono",
-      "version": "0.4.45",
+      "version": "0.4.46",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327",
+      "registry_archive_sha256": "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb",
       "source_available": true,
       "license": "MIT OR Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "89b7bdca1f8745c0894ff039971c04fc51e444becbc9eb87598509a32955b1b5"
+        "sha256": "8ba88ed1a02031f1f59ad1e24d1a3fbb840dd7267af3b1479a067623bbabb432"
       },
       "source_notices": [
         {
           "filename": "LICENSE.txt",
           "sha256": "946c9835d8034d24404f8cfec5f4654cee5dad17e944afc3d06d742cf2882831",
-          "byte_offset": 324925,
+          "byte_offset": 25209128,
           "byte_length": 12307,
           "kind": "license_text"
         },
@@ -5114,7 +5114,7 @@
           "source_byte_offset": 0,
           "source_file_sha256": "0114cc8f7cee11af7fd091f874c609c71e2ba094e2d793459f440150bb3cb1ed",
           "sha256": "118929e2af641db591b373fe6a3c607fedca84f7f877f81e68743cfaf69f1cfd",
-          "byte_offset": 337301,
+          "byte_offset": 25221504,
           "byte_length": 119,
           "kind": "original_source_header"
         },
@@ -5123,14 +5123,15 @@
           "source_byte_offset": 0,
           "source_file_sha256": "b9900a80a669f32b3f9112087c269b1bf877d5ed1d5a388702938e1caa864d8a",
           "sha256": "f3e4452a50490fd9b5f1c5fea4cd3ed45a7ada46f81ddf2dd66bfab28a742b51",
-          "byte_offset": 337494,
+          "byte_offset": 25221697,
           "byte_length": 471,
           "kind": "original_source_header"
         }
       ],
-      "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present.",
+      "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": false,
-      "cached_archive_verified": true
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
       "name": "cipher",
@@ -12521,28 +12522,28 @@
     },
     {
       "name": "js-sys",
-      "version": "0.3.107",
+      "version": "0.3.108",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a",
+      "registry_archive_sha256": "33915f1f0a132c7128a9498205a2a52446ad796544e3e3b95dda059c48b7a849",
       "source_available": true,
       "license": "MIT OR Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "8418fd8ee43d2871b09c9d9098813f52c5d4871c2bc6fdbe29f0c06dc129105b"
+        "sha256": "414382928b95c85ef8fab90c330db738f4b9b8b803f703fc214fab4ea8e5a154"
       },
       "source_notices": [
         {
           "filename": "LICENSE-APACHE",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
-          "byte_offset": 20437115,
+          "byte_offset": 25222214,
           "byte_length": 10847,
           "kind": "license_text"
         },
         {
           "filename": "LICENSE-MIT",
           "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397",
-          "byte_offset": 20448005,
+          "byte_offset": 25233104,
           "byte_length": 1057,
           "kind": "license_text"
         }
@@ -28474,21 +28475,21 @@
     },
     {
       "name": "tokio",
-      "version": "1.54.2",
+      "version": "1.55.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312",
+      "registry_archive_sha256": "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "7d42fe7817e589538ac7b1d2db7805dcad617ecd6ad3be669de91672eb70655e"
+        "sha256": "59e4e3c05790e0d7fc1c698de920ad09e52f66997d9965dcd5355ea59678115b"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "253cd04c6714889df2d32f3f64d669179a1c95c76ac43c40882c52eb06bc3552",
-          "byte_offset": 22362823,
+          "byte_offset": 25234198,
           "byte_length": 1070,
           "kind": "license_text"
         }
@@ -30133,28 +30134,28 @@
     },
     {
       "name": "wasm-bindgen",
-      "version": "0.2.130",
+      "version": "0.2.131",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c",
+      "registry_archive_sha256": "18e5f814917065b8ddd19846d13f505774b4a5467eecb0bbe8d4b09212855868",
       "source_available": true,
       "license": "MIT OR Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "7e7d8ff4467eec1f59a1a0458f5a75379cb99037f8ee1609c9bb2d68f206befb"
+        "sha256": "38aca6684463e73f386ae11d59ee09efe771c6a523820333bbfc5b6e16a6294a"
       },
       "source_notices": [
         {
           "filename": "LICENSE-APACHE",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
-          "byte_offset": 20803060,
+          "byte_offset": 25235320,
           "byte_length": 10847,
           "kind": "license_text"
         },
         {
           "filename": "LICENSE-MIT",
           "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397",
-          "byte_offset": 20813956,
+          "byte_offset": 25246216,
           "byte_length": 1057,
           "kind": "license_text"
         }
@@ -30166,28 +30167,28 @@
     },
     {
       "name": "wasm-bindgen-futures",
-      "version": "0.4.80",
+      "version": "0.4.81",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "5e14e0327cb5368ad60ccb22d04a9827a693c95a926d8d125e9fa39e0baec501",
+      "registry_archive_sha256": "251b574f4957d9436b8af2536b4a26570593b4d752187881b07d9e231d5e608c",
       "source_available": true,
       "license": "MIT OR Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "eb5c84375a821ed5836f8aed25e1dde1dc2037759009ad4015fbd9f4feb27382"
+        "sha256": "3a7b494561f6fb5b0bfa7c757afb430ec1db6d8d3992730d59d02ae058fff38f"
       },
       "source_notices": [
         {
           "filename": "LICENSE-APACHE",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
-          "byte_offset": 20815072,
+          "byte_offset": 25247332,
           "byte_length": 10847,
           "kind": "license_text"
         },
         {
           "filename": "LICENSE-MIT",
           "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397",
-          "byte_offset": 20825975,
+          "byte_offset": 25258235,
           "byte_length": 1057,
           "kind": "license_text"
         }
@@ -30199,28 +30200,28 @@
     },
     {
       "name": "wasm-bindgen-macro",
-      "version": "0.2.130",
+      "version": "0.2.131",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9",
+      "registry_archive_sha256": "d872aa2e0562d356030319721e531a8ed7d9a5993665fdbec34164f39b91b1a8",
       "source_available": true,
       "license": "MIT OR Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "ec9a713a523cc15dc8624a786bf972d5d18a8740309fb1b008905362a8d5e18d"
+        "sha256": "6c835e76a95c0ac5977cd31c8da35970d6a7467cf42e2f80def57a72b5bf728d"
       },
       "source_notices": [
         {
           "filename": "LICENSE-APACHE",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
-          "byte_offset": 20827090,
+          "byte_offset": 25259350,
           "byte_length": 10847,
           "kind": "license_text"
         },
         {
           "filename": "LICENSE-MIT",
           "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397",
-          "byte_offset": 20837992,
+          "byte_offset": 25270252,
           "byte_length": 1057,
           "kind": "license_text"
         }
@@ -30232,28 +30233,28 @@
     },
     {
       "name": "wasm-bindgen-macro-support",
-      "version": "0.2.130",
+      "version": "0.2.131",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a",
+      "registry_archive_sha256": "7ee02243e690d838d8614750216a99a50c90d06273916bfe0fc863c708b95fe1",
       "source_available": true,
       "license": "MIT OR Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "5651833507accf1c759fa0723265a47f89f963f06843bba7a743be09448570e2"
+        "sha256": "81e9f7d9aa9191e8386f42902a142eb56c53652c4128a6a277f5fb6de0166f2b"
       },
       "source_notices": [
         {
           "filename": "LICENSE-APACHE",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
-          "byte_offset": 20839115,
+          "byte_offset": 25271375,
           "byte_length": 10847,
           "kind": "license_text"
         },
         {
           "filename": "LICENSE-MIT",
           "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397",
-          "byte_offset": 20850025,
+          "byte_offset": 25282285,
           "byte_length": 1057,
           "kind": "license_text"
         }
@@ -30265,28 +30266,28 @@
     },
     {
       "name": "wasm-bindgen-shared",
-      "version": "0.2.130",
+      "version": "0.2.131",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e",
+      "registry_archive_sha256": "dade1fafdb9d96e4fe7a4797eab844745770c213fed7782d44f9315167bc87b4",
       "source_available": true,
       "license": "MIT OR Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "bb5f8ff99ad057721e310a968ccb91a9c7c3df07f421fa638f12921b74d3b613"
+        "sha256": "46b32a62a3956b99cda33c7272eceaed3d1a3f9fa6d010741191003c3a7d55e4"
       },
       "source_notices": [
         {
           "filename": "LICENSE-APACHE",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
-          "byte_offset": 20851141,
+          "byte_offset": 25283401,
           "byte_length": 10847,
           "kind": "license_text"
         },
         {
           "filename": "LICENSE-MIT",
           "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397",
-          "byte_offset": 20862044,
+          "byte_offset": 25294304,
           "byte_length": 1057,
           "kind": "license_text"
         }
@@ -30623,28 +30624,28 @@
     },
     {
       "name": "web-sys",
-      "version": "0.3.107",
+      "version": "0.3.108",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88",
+      "registry_archive_sha256": "9c9d4be7b2cd23cc3846041f92aad9858065ac34a8c384770c82e5f6a5a2f937",
       "source_available": true,
       "license": "MIT OR Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "1d17ff743a75f711f65cd19bff798bc55a9336c7f655ad19e9720795e3f0b4f5"
+        "sha256": "089d1c576493db7589bbf8fa12dcebf660779a2b6f213f82da76255ddc092bf0"
       },
       "source_notices": [
         {
           "filename": "LICENSE-APACHE",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
-          "byte_offset": 20873991,
+          "byte_offset": 25295408,
           "byte_length": 10847,
           "kind": "license_text"
         },
         {
           "filename": "LICENSE-MIT",
           "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397",
-          "byte_offset": 20884882,
+          "byte_offset": 25306299,
           "byte_length": 1057,
           "kind": "license_text"
         }
@@ -31438,7 +31439,7 @@
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
-      "included_in_native_windows_metadata": false,
+      "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
@@ -32223,21 +32224,21 @@
     },
     {
       "name": "worker",
-      "version": "0.9.0",
+      "version": "0.10.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "1d055db1ea6baa6c329730897f63ff7b6ac93c46a9f053804e497e5960eb98e3",
+      "registry_archive_sha256": "9e2051812ca087cf68893e70a342d18852c5a9f619a3c634bb098604c61c259d",
       "source_available": true,
       "license": "Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "5b0dc18bd266c9df35c4a8876e07208338618e485f8e9c7351ace78dbd5ac0b1"
+        "sha256": "1295b435eed54662c46728542907ed466fe38298e26b4c8f6915ae87ab81977c"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
-          "byte_offset": 20888396,
+          "byte_offset": 25307394,
           "byte_length": 9723,
           "kind": "license_text"
         }
@@ -32249,21 +32250,21 @@
     },
     {
       "name": "worker-macros",
-      "version": "0.9.0",
+      "version": "0.10.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "37729e2aa37d2bc2a755e4cc71c6e567b31496c0f2de634c200608aa70bd3ead",
+      "registry_archive_sha256": "ae92ea9281dc34bd5bc89fc7a8b789131fb94227e57e5851ca7de4ce10403150",
       "source_available": true,
       "license": "Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "662f81bbde9aa5d7486a44c546b488f84a161f9051e64b851a8aa6ba1f5b9d5d"
+        "sha256": "7b617f820e9fb2aa3588970bc1e1ca05aa17b2e5aa116f246214c5ff34a0d094"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
-          "byte_offset": 20898163,
+          "byte_offset": 25317162,
           "byte_length": 9723,
           "kind": "license_text"
         }
@@ -32275,21 +32276,21 @@
     },
     {
       "name": "worker-sys",
-      "version": "0.9.0",
+      "version": "0.10.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "9adbe3d1305578979a7019a140bbfb7448254e73c0e62521717e4ce8c2ab5a64",
+      "registry_archive_sha256": "cf8cd44952993e6b82df90ebe36d4660180831b8664a834d0c8a614de0b3be6e",
       "source_available": true,
       "license": "Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "72587a6023f8b9d3e61f73531a0cd5e49a3506e1d9abde8d132f169f4129624e"
+        "sha256": "3a1ae9e8c0cedb6a38bb1ee94043bb37bf7d169f7ff80a21dcf532f95559a70c"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
-          "byte_offset": 20907927,
+          "byte_offset": 25326927,
           "byte_length": 9723,
           "kind": "license_text"
         }
@@ -40210,6 +40211,200 @@
     "retained_superseded_sections": [],
     "packages_without_selected_notice_files": [],
     "native_windows_membership_changed": [],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "automated_refresh_2026_12_24_3": {
+    "refreshed": "2026-12-24",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "1d3e3a20f985602ff260f74e7112e676fb8b94103c7792038629c5790218eb26",
+    "current_lock_sha256": "68ae6f9b47e8781ef4e536f6b9fdfd407122de8f39f493b7794576c71ff024e8",
+    "previous_notices_sha256": "b4fc231579afcf6d4868555bf6b3baca32156d4831d12bd6119bca68d1320470",
+    "previous_notices_bytes": 25209087,
+    "current_notices_bytes": 25336651,
+    "new_or_updated_packages": [
+      "chrono:0.4.46",
+      "js-sys:0.3.108",
+      "tokio:1.55.0",
+      "wasm-bindgen:0.2.131",
+      "wasm-bindgen-futures:0.4.81",
+      "wasm-bindgen-macro:0.2.131",
+      "wasm-bindgen-macro-support:0.2.131",
+      "wasm-bindgen-shared:0.2.131",
+      "web-sys:0.3.108",
+      "worker:0.10.0",
+      "worker-macros:0.10.0",
+      "worker-sys:0.10.0"
+    ],
+    "removed_or_superseded_packages": [
+      "chrono:0.4.45",
+      "js-sys:0.3.107",
+      "tokio:1.54.2",
+      "wasm-bindgen:0.2.130",
+      "wasm-bindgen-futures:0.4.80",
+      "wasm-bindgen-macro:0.2.130",
+      "wasm-bindgen-macro-support:0.2.130",
+      "wasm-bindgen-shared:0.2.130",
+      "web-sys:0.3.107",
+      "worker:0.9.0",
+      "worker-macros:0.9.0",
+      "worker-sys:0.9.0"
+    ],
+    "retained_superseded_sections": [
+      {
+        "package": "chrono:0.4.45",
+        "filename": "LICENSE.txt",
+        "byte_offset": 324925,
+        "byte_length": 12307,
+        "sha256": "946c9835d8034d24404f8cfec5f4654cee5dad17e944afc3d06d742cf2882831"
+      },
+      {
+        "package": "chrono:0.4.45",
+        "filename": "src/format/parse.rs",
+        "byte_offset": 337301,
+        "byte_length": 119,
+        "sha256": "118929e2af641db591b373fe6a3c607fedca84f7f877f81e68743cfaf69f1cfd"
+      },
+      {
+        "package": "chrono:0.4.45",
+        "filename": "src/offset/local/unix.rs",
+        "byte_offset": 337494,
+        "byte_length": 471,
+        "sha256": "f3e4452a50490fd9b5f1c5fea4cd3ed45a7ada46f81ddf2dd66bfab28a742b51"
+      },
+      {
+        "package": "js-sys:0.3.107",
+        "filename": "LICENSE-APACHE",
+        "byte_offset": 20437115,
+        "byte_length": 10847,
+        "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+      },
+      {
+        "package": "js-sys:0.3.107",
+        "filename": "LICENSE-MIT",
+        "byte_offset": 20448005,
+        "byte_length": 1057,
+        "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+      },
+      {
+        "package": "tokio:1.54.2",
+        "filename": "LICENSE",
+        "byte_offset": 22362823,
+        "byte_length": 1070,
+        "sha256": "253cd04c6714889df2d32f3f64d669179a1c95c76ac43c40882c52eb06bc3552"
+      },
+      {
+        "package": "wasm-bindgen:0.2.130",
+        "filename": "LICENSE-APACHE",
+        "byte_offset": 20803060,
+        "byte_length": 10847,
+        "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+      },
+      {
+        "package": "wasm-bindgen:0.2.130",
+        "filename": "LICENSE-MIT",
+        "byte_offset": 20813956,
+        "byte_length": 1057,
+        "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+      },
+      {
+        "package": "wasm-bindgen-futures:0.4.80",
+        "filename": "LICENSE-APACHE",
+        "byte_offset": 20815072,
+        "byte_length": 10847,
+        "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+      },
+      {
+        "package": "wasm-bindgen-futures:0.4.80",
+        "filename": "LICENSE-MIT",
+        "byte_offset": 20825975,
+        "byte_length": 1057,
+        "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+      },
+      {
+        "package": "wasm-bindgen-macro:0.2.130",
+        "filename": "LICENSE-APACHE",
+        "byte_offset": 20827090,
+        "byte_length": 10847,
+        "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+      },
+      {
+        "package": "wasm-bindgen-macro:0.2.130",
+        "filename": "LICENSE-MIT",
+        "byte_offset": 20837992,
+        "byte_length": 1057,
+        "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+      },
+      {
+        "package": "wasm-bindgen-macro-support:0.2.130",
+        "filename": "LICENSE-APACHE",
+        "byte_offset": 20839115,
+        "byte_length": 10847,
+        "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+      },
+      {
+        "package": "wasm-bindgen-macro-support:0.2.130",
+        "filename": "LICENSE-MIT",
+        "byte_offset": 20850025,
+        "byte_length": 1057,
+        "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+      },
+      {
+        "package": "wasm-bindgen-shared:0.2.130",
+        "filename": "LICENSE-APACHE",
+        "byte_offset": 20851141,
+        "byte_length": 10847,
+        "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+      },
+      {
+        "package": "wasm-bindgen-shared:0.2.130",
+        "filename": "LICENSE-MIT",
+        "byte_offset": 20862044,
+        "byte_length": 1057,
+        "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+      },
+      {
+        "package": "web-sys:0.3.107",
+        "filename": "LICENSE-APACHE",
+        "byte_offset": 20873991,
+        "byte_length": 10847,
+        "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+      },
+      {
+        "package": "web-sys:0.3.107",
+        "filename": "LICENSE-MIT",
+        "byte_offset": 20884882,
+        "byte_length": 1057,
+        "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+      },
+      {
+        "package": "worker:0.9.0",
+        "filename": "LICENSE",
+        "byte_offset": 20888396,
+        "byte_length": 9723,
+        "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+      },
+      {
+        "package": "worker-macros:0.9.0",
+        "filename": "LICENSE",
+        "byte_offset": 20898163,
+        "byte_length": 9723,
+        "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+      },
+      {
+        "package": "worker-sys:0.9.0",
+        "filename": "LICENSE",
+        "byte_offset": 20907927,
+        "byte_length": 9723,
+        "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+      }
+    ],
+    "packages_without_selected_notice_files": [],
+    "native_windows_membership_changed": [
+      "windows-link:0.101.0"
+    ],
     "compiler_change": null,
     "cbom_library_moves": [],
     "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
