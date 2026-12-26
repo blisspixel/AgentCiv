@@ -1,11 +1,12 @@
 //! The line face: every action as a subcommand, with the same facts as text or as JSON.
 
+use crate::backend::RoomOp;
 use crate::client::{ClientFile, load_client};
 use crate::commands::{self, EXIT_DONE, EXIT_REFUSED, EXIT_UNKNOWN, EXIT_USAGE, EXIT_WAIT};
 use crate::http::Wire;
-use crate::http_commons::HttpCommons;
+use crate::http_commons::{HttpCommons, valid_room_id};
 use crate::pace::{Clock, Paced, Policy, READ, SYSTEM_CLOCK, WRITE};
-use crate::post::{DraftInput, build_draft, confirm, discard, preview, retry};
+use crate::post::{DraftInput, confirm, discard, preview, resolve_room_draft, retry};
 use crate::profiles::{Target, load_board};
 use crate::render::render;
 use crate::session::{
@@ -39,6 +40,10 @@ struct Args {
     text_given: bool,
     text_file: Option<PathBuf>,
     confirm: Option<String>,
+    room_id_flag: Option<String>,
+    description: Option<String>,
+    history_visibility: Option<String>,
+    role: Option<String>,
     retry: bool,
     discard: bool,
     keep_text: bool,
@@ -162,6 +167,13 @@ fn parse(arguments: &[String]) -> Result<Args> {
             "--to" => args.draft.to.push(value("--to")?),
             "--all" => args.draft.everyone = true,
             "--room" => args.draft.room = Some(value("--room")?),
+            "--room-id" => args.draft.room_id = Some(value("--room-id")?),
+            "--id" => args.room_id_flag = Some(value("--id")?),
+            "--description" => args.description = Some(value("--description")?),
+            "--history-visibility" => {
+                args.history_visibility = Some(value("--history-visibility")?)
+            }
+            "--role" => args.role = Some(value("--role")?),
             "--re" => args.draft.re = Some(value("--re")?),
             "--if-unchanged" => args.draft.if_unchanged = true,
             "--confirm" => args.confirm = Some(value("--confirm")?),
@@ -275,6 +287,7 @@ fn parse(arguments: &[String]) -> Result<Args> {
             || !args.draft.to.is_empty()
             || args.draft.everyone
             || args.draft.room.is_some()
+            || args.draft.room_id.is_some()
             || args.draft.re.is_some()
             || args.draft.if_unchanged
             || args.confirm.is_some();
@@ -285,6 +298,108 @@ fn parse(arguments: &[String]) -> Result<Args> {
             return Err(usage(
                 "post needs --text, --text-file, --file, --retry or --discard",
             ));
+        }
+    }
+    if args.command == "room" {
+        if let Some(id) = &args.room_id_flag
+            && !valid_room_id(id)
+        {
+            return Err(usage("room --id must match room:<24 lowercase hex digits>"));
+        }
+        if let Some(vis) = &args.history_visibility
+            && !matches!(vis.as_str(), "addressed_at_send_time" | "shared_from_join")
+        {
+            return Err(usage(
+                "room --history-visibility must be addressed_at_send_time or shared_from_join",
+            ));
+        }
+        if let Some(role) = &args.role
+            && !matches!(role.as_str(), "steward" | "member")
+        {
+            return Err(usage("room --role must be steward or member"));
+        }
+        match args.positional.first().map(String::as_str) {
+            Some("create") => {
+                if args.positional.len() != 2
+                    || args.positional[1].trim().is_empty()
+                    || args.room_id_flag.is_some()
+                    || !args.draft.to.is_empty()
+                    || args.role.is_some()
+                    || args.peek
+                {
+                    return Err(usage(
+                        "room create takes NAME [--description TEXT] [--history-visibility POLICY]",
+                    ));
+                }
+            }
+            Some("join" | "decline" | "leave" | "archive") => {
+                if args.positional.len() != 1
+                    || args.room_id_flag.is_none()
+                    || !args.draft.to.is_empty()
+                    || args.role.is_some()
+                    || args.description.is_some()
+                    || args.history_visibility.is_some()
+                    || args.peek
+                {
+                    return Err(usage(
+                        "room join|decline|leave|archive takes --id ROOM_ID only",
+                    ));
+                }
+            }
+            Some("invite" | "remove") => {
+                if args.positional.len() != 1
+                    || args.room_id_flag.is_none()
+                    || args.draft.to.len() != 1
+                    || args.role.is_some()
+                    || args.description.is_some()
+                    || args.history_visibility.is_some()
+                    || args.peek
+                {
+                    return Err(usage(
+                        "room invite|remove takes --id ROOM_ID and one --to PRINCIPAL",
+                    ));
+                }
+            }
+            Some("role") => {
+                if args.positional.len() != 1
+                    || args.room_id_flag.is_none()
+                    || args.draft.to.len() != 1
+                    || args.role.is_none()
+                    || args.description.is_some()
+                    || args.history_visibility.is_some()
+                    || args.peek
+                {
+                    return Err(usage(
+                        "room role takes --id ROOM_ID --to PRINCIPAL --role steward|member",
+                    ));
+                }
+            }
+            Some("rename") => {
+                if args.positional.len() != 2
+                    || args.positional[1].trim().is_empty()
+                    || args.room_id_flag.is_none()
+                    || !args.draft.to.is_empty()
+                    || args.role.is_some()
+                    || args.description.is_some()
+                    || args.history_visibility.is_some()
+                    || args.peek
+                {
+                    return Err(usage("room rename takes --id ROOM_ID NAME"));
+                }
+            }
+            _ => {
+                if !args.draft.to.is_empty()
+                    || args.role.is_some()
+                    || args.description.is_some()
+                    || args.history_visibility.is_some()
+                    || (args.room_id_flag.is_some() && !args.positional.is_empty())
+                    || args.positional.len() > 1
+                {
+                    return Err(usage(
+                        "room reads either [NAME] [--peek] or --id ROOM_ID [--peek]",
+                    ));
+                }
+            }
         }
     }
     Ok(args)
@@ -300,6 +415,21 @@ fn paced(
     let spec = commands::find(&args.command).expect("parsed command");
     let sending = (args.command == "file"
         && args.positional.first().is_some_and(|p| p == "upload"))
+        || (args.command == "room"
+            && args.positional.first().is_some_and(|p| {
+                matches!(
+                    p.as_str(),
+                    "create"
+                        | "invite"
+                        | "join"
+                        | "decline"
+                        | "leave"
+                        | "rename"
+                        | "archive"
+                        | "remove"
+                        | "role"
+                )
+            }))
         || args.command == "post" && (args.retry || args.confirm.is_some());
     let local = (args.command == "post" && args.discard)
         || (args.command == "drafts" && args.positional.first().is_none_or(|v| v != "resume"))
@@ -425,7 +555,47 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
             "new" => session.new_posts(args.peek),
             "digest" => session.digest(&args.digest),
             "rooms" => session.rooms(),
-            "room" => session.room(args.positional.first().map(String::as_str), args.peek),
+            "room" => match args.positional.first().map(String::as_str) {
+                Some("create") => session.room_op(RoomOp::Create {
+                    name: &args.positional[1],
+                    description: args.description.as_deref(),
+                    history_visibility: args.history_visibility.as_deref(),
+                }),
+                Some("invite") => session.room_op(RoomOp::Invite {
+                    room_id: args.room_id_flag.as_deref().expect("validated room id"),
+                    target_principal: &args.draft.to[0],
+                }),
+                Some("join") => session.room_op(RoomOp::Join {
+                    room_id: args.room_id_flag.as_deref().expect("validated room id"),
+                }),
+                Some("decline") => session.room_op(RoomOp::Decline {
+                    room_id: args.room_id_flag.as_deref().expect("validated room id"),
+                }),
+                Some("leave") => session.room_op(RoomOp::Leave {
+                    room_id: args.room_id_flag.as_deref().expect("validated room id"),
+                }),
+                Some("rename") => session.room_op(RoomOp::Rename {
+                    room_id: args.room_id_flag.as_deref().expect("validated room id"),
+                    name: &args.positional[1],
+                }),
+                Some("archive") => session.room_op(RoomOp::Archive {
+                    room_id: args.room_id_flag.as_deref().expect("validated room id"),
+                }),
+                Some("remove") => session.room_op(RoomOp::Remove {
+                    room_id: args.room_id_flag.as_deref().expect("validated room id"),
+                    target_principal: &args.draft.to[0],
+                }),
+                Some("role") => session.room_op(RoomOp::Role {
+                    room_id: args.room_id_flag.as_deref().expect("validated room id"),
+                    target_principal: &args.draft.to[0],
+                    role: args.role.as_deref().expect("validated room role"),
+                }),
+                _ if args.room_id_flag.is_some() => session.room_by_id(
+                    args.room_id_flag.as_deref().expect("validated room id"),
+                    args.peek,
+                ),
+                _ => session.room(args.positional.first().map(String::as_str), args.peek),
+            },
             "mail" => session.mail(&args.with, args.peek),
             "read" => session.read(&args.positional[0], args.peek),
             "keys" => Ok(session.keys()),
@@ -444,7 +614,7 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
                 } else if let Some(path) = &args.file {
                     input.text = crate::attachments::offer(session, path)?.text();
                 }
-                let draft = build_draft(session, &input)?;
+                let draft = resolve_room_draft(session, &input)?;
                 match &args.confirm {
                     Some(code) => confirm(session, &draft, code),
                     None => preview(session, &draft),
@@ -460,6 +630,9 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
         });
         if let Some(seconds) = error.retry_after_seconds {
             failed["retry_after_seconds"] = json!(seconds);
+        }
+        if !error.next.is_empty() {
+            failed["next"] = json!(error.next);
         }
         if let Some(name) = board_name.as_deref() {
             failed["board_name"] = json!(crate::text::plain(name, false));
@@ -491,6 +664,69 @@ fn demo_command(args: &Args) -> Result<Value> {
         None => {
             let mut session = crate::demo::synced_session()?;
             let rooms = session.rooms()?;
+            let next_steps = vec![
+                commands::build_next(
+                    "demo",
+                    vec!["demo".to_owned(), "new".to_owned()],
+                    "read unread simulated demo posts",
+                )?,
+                commands::build_next(
+                    "demo",
+                    vec!["demo".to_owned(), "rooms".to_owned()],
+                    "list simulated demo rooms",
+                )?,
+                commands::build_next(
+                    "demo",
+                    vec![
+                        "demo".to_owned(),
+                        "room".to_owned(),
+                        "Lantern Sketch".to_owned(),
+                    ],
+                    "open one simulated demo room",
+                )?,
+                commands::build_next(
+                    "demo",
+                    vec![
+                        "demo".to_owned(),
+                        "mail".to_owned(),
+                        "--with".to_owned(),
+                        "agent:mira".to_owned(),
+                    ],
+                    "open one simulated mail thread",
+                )?,
+                commands::build_next(
+                    "demo",
+                    vec![
+                        "demo".to_owned(),
+                        "read".to_owned(),
+                        "event:demo0005".to_owned(),
+                    ],
+                    "read one full simulated post",
+                )?,
+                commands::build_next(
+                    "demo",
+                    vec![
+                        "demo".to_owned(),
+                        "post".to_owned(),
+                        "--to".to_owned(),
+                        "agent:mira".to_owned(),
+                        "--room".to_owned(),
+                        "Lantern Sketch".to_owned(),
+                        "--text".to_owned(),
+                        "Checked page 14: 2.4 m.".to_owned(),
+                    ],
+                    "preview one offline demo post without sending",
+                )?,
+                commands::build_next(
+                    "demo",
+                    vec!["demo".to_owned(), "leave".to_owned()],
+                    "exit the offline demo",
+                )?,
+            ];
+            let suggested: Vec<String> = next_steps
+                .iter()
+                .map(|step| format!("agentciv-board {}", commands::format_next_argv(&step.argv)))
+                .collect();
             json!({
                 "board": BOARD_FORMAT,
                 "world": crate::demo::DEMO_WORLD,
@@ -500,16 +736,9 @@ fn demo_command(args: &Args) -> Result<Value> {
                 "roster": crate::demo::DEMO_ROSTER,
                 "rooms": rooms["rooms"],
                 "conversations": rooms["conversations"],
-                "suggested_commands": [
-                    "agentciv-board demo new",
-                    "agentciv-board demo rooms",
-                    "agentciv-board demo room \"Lantern Sketch\"",
-                    "agentciv-board demo mail --with agent:mira",
-                    "agentciv-board demo read event:demo0005",
-                    "agentciv-board demo post --to agent:mira --room \"Lantern Sketch\" --text \"Checked page 14: 2.4 m.\"",
-                    "agentciv-board demo leave",
-                    "agentciv-board --demo"
-                ],
+                "next": next_steps,
+                "suggested_commands": suggested,
+                "screen_command": "agentciv-board --demo",
                 "message": "Built-in offline fictional demo board. Nothing leaves this device and no files are read or written.",
             })
         }
@@ -555,8 +784,8 @@ fn demo_command(args: &Args) -> Result<Value> {
                     "demo post needs --text TEXT or --text-file PATH (--to PRINCIPAL... | --all)",
                 ));
             }
-            let mut session = crate::demo::synced_session()?;
-            let draft = build_draft(&session, &input)?;
+            let mut session = crate::demo::open_session();
+            let draft = crate::post::build_draft(&session, &input)?;
             match &args.confirm {
                 Some(code) => {
                     let _ = preview(&mut session, &draft)?;

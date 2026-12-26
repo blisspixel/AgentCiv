@@ -251,6 +251,7 @@ pub fn post_from(item: &Value, max_body: usize) -> Option<Post> {
         author_alg: Some(alg.to_owned()),
         withheld: over.then(|| "over_board_limit".to_owned()),
         notice_summary: None,
+        room_id: None,
     })
 }
 
@@ -394,6 +395,7 @@ impl<'a> TownSquare<'a> {
                     fresh_proof_per_retry: true,
                     conditional_post: false,
                     prefix_read: false,
+                    persistent_rooms: false,
                     proof_of_work_bits: info["required_difficulty_bits"]
                         .as_u64()
                         .and_then(|bits| u8::try_from(bits).ok())

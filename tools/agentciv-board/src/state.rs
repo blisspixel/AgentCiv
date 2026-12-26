@@ -62,6 +62,9 @@ pub struct Post {
     /// Short non-message summary for operator notices (`oversight.changed`, `ending.noticed`, `charter.changed`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice_summary: Option<String>,
+    /// Explicit persistent room id (`rooms.v1`) carried on message body, if present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_id: Option<String>,
 }
 
 /// One author key this client has seen, on a board with signed authorship. It holds no
@@ -476,7 +479,11 @@ impl State {
         let failed = || unusable("it could not be written");
         let mut value = serde_json::to_value(self).map_err(|_| failed())?;
         if !self.drafts.is_empty() {
-            value["format"] = serde_json::json!(if self.drafts.values().any(|d| d.re.is_some()) {
+            value["format"] = serde_json::json!(if self
+                .drafts
+                .values()
+                .any(|d| d.re.is_some() || d.room_id.is_some())
+            {
                 WITH_REPLIES
             } else {
                 WITH_DRAFTS

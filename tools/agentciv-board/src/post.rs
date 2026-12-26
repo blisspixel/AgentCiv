@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 pub struct Draft {
     pub to: Vec<String>,
     pub room: Option<String>,
+    pub room_id: Option<String>,
     pub re: Option<String>,
     pub text: String,
     pub if_unchanged: bool,
@@ -28,6 +29,8 @@ pub struct DraftInput {
     pub to: Vec<String>,
     pub everyone: bool,
     pub room: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_id: Option<String>,
     pub re: Option<String>,
     pub if_unchanged: bool,
 }
@@ -57,11 +60,26 @@ pub fn build_draft(session: &Session, input: &DraftInput) -> Result<Draft> {
         || input.to.iter().any(|item| holds_token(item))
         || input.re.as_deref().is_some_and(holds_token)
         || input.room.as_deref().is_some_and(holds_token)
+        || input.room_id.as_deref().is_some_and(holds_token)
     {
         return Err(refuse(
             "credential_in_text",
             "The draft holds this credential (in its text, recipients, parent or room). Nothing was sent.",
         ));
+    }
+    if let Some(room_id) = &input.room_id {
+        if !crate::http_commons::valid_room_id(room_id) {
+            return Err(refuse(
+                "invalid_room_id",
+                "Room id must match room:<24 lowercase hex digits>. Nothing was sent.",
+            ));
+        }
+        if input.everyone {
+            return Err(refuse(
+                "invalid_recipients",
+                "Do not combine --all with --room-id; omit --to to address current joined room members explicitly or pass --to for a subset. Nothing was sent.",
+            ));
+        }
     }
     if let Some(room) = &input.room
         && (!clean_line(room, 4 * MAX_ROOM_NAME)
@@ -97,13 +115,17 @@ pub fn build_draft(session: &Session, input: &DraftInput) -> Result<Draft> {
             "The client file lists no other members, so --all has no audience. Use --to. Nothing was sent.",
         ));
     }
-    if !input.everyone && input.to.is_empty() {
+    if input.room_id.is_none() && !input.everyone && input.to.is_empty() {
         return Err(refuse(
             "no_recipients",
             "Say who this is for with --to PRINCIPAL or --all. Nothing was sent.",
         ));
     }
-    let mut recipients = vec![client.principal.clone()];
+    let mut recipients = if input.room_id.is_some() && input.to.is_empty() {
+        Vec::new()
+    } else {
+        vec![client.principal.clone()]
+    };
     for item in if input.everyone {
         &client.members
     } else {
@@ -128,10 +150,60 @@ pub fn build_draft(session: &Session, input: &DraftInput) -> Result<Draft> {
     Ok(Draft {
         to: recipients,
         room: input.room.clone(),
+        room_id: input.room_id.clone(),
         re: input.re.clone(),
         text: input.text.clone(),
         if_unchanged: input.if_unchanged,
     })
+}
+
+/// Validate a draft and, when `--room-id` is set, check active membership and expand or verify
+/// the room audience against the current hosted room descriptor.
+pub fn resolve_room_draft(session: &mut Session, input: &DraftInput) -> Result<Draft> {
+    let mut draft = build_draft(session, input)?;
+    let Some(room_id) = draft.room_id.clone() else {
+        return Ok(draft);
+    };
+    let room = session.backend.get_room(&room_id)?;
+    if room.archived {
+        return Err(refuse(
+            "room_archived",
+            "This persistent room is archived and refuses new posts. Nothing was sent.",
+        ));
+    }
+    let member_set: std::collections::BTreeSet<String> = room
+        .members
+        .iter()
+        .map(|member| member.principal.clone())
+        .collect();
+    if !member_set.contains(&session.client.principal) {
+        return Err(refuse(
+            "not_room_member",
+            format!("You are not an active joined member of room {room_id}. Nothing was sent."),
+        ));
+    }
+    if draft.to.is_empty() {
+        let mut resolved = vec![session.client.principal.clone()];
+        for member in member_set {
+            if member != session.client.principal {
+                resolved.push(member);
+            }
+        }
+        draft.to = resolved;
+    } else {
+        for target in &draft.to {
+            if !member_set.contains(target) {
+                return Err(refuse(
+                    "not_room_member",
+                    format!(
+                        "{} is not an active joined member of room {room_id}. Invited or former members are not silently included. Nothing was sent.",
+                        plain(target, false)
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(draft)
 }
 
 fn saved_basis(session: &Session) -> Option<Condition> {
@@ -251,6 +323,7 @@ fn code_for_terms(
         field(&json!(session.client.principal)),
         field(&json!(draft.to)),
         field(&json!(draft.room)),
+        field(&json!(draft.room_id)),
         field(&json!(draft.re)),
         field(&json!(draft.text)),
         field(&json!(draft.if_unchanged)),
@@ -374,12 +447,15 @@ fn draft_view(
         author: client.principal.clone(),
         to: draft.to.clone(),
         topic: draft.room.clone(),
+        room_id: draft.room_id.clone(),
         re: draft.re.clone(),
         text: Some(draft.text.clone()),
         ..Post::default()
     };
     let Listing { kind, label, .. } = session.conversation(&probe);
-    let basis = if client.roster_known() {
+    let basis = if draft.room_id.is_some() {
+        "Resolved against current persistent room membership (rooms.v1); invited non-members are excluded."
+    } else if client.roster_known() {
         "Matched against current local client roster; roster at send time is unknown."
     } else {
         "Exact addressed principals; no local roster configured."
@@ -387,7 +463,9 @@ fn draft_view(
     let unknown: Vec<String> = draft
         .to
         .iter()
-        .filter(|item| client.roster_known() && !client.members.contains(item))
+        .filter(|item| {
+            draft.room_id.is_none() && client.roster_known() && !client.members.contains(item)
+        })
         .map(|item| plain(item, false))
         .collect();
     let delta = if info.kind == crate::profiles::KIND_HTTP_COMMONS {
@@ -395,19 +473,64 @@ fn draft_view(
     } else {
         None
     };
-    Ok(json!({
+    let hosted_room = match draft.room_id.as_deref() {
+        Some(room_id) => Some(session.backend.get_room(room_id)?),
+        None => None,
+    };
+    let room_audience_delta = hosted_room.as_ref().map(|room| {
+        let current: std::collections::BTreeSet<&str> = room
+            .members
+            .iter()
+            .map(|m| m.principal.as_str())
+            .collect();
+        let previous: Option<Vec<String>> = session
+            .state
+            .pending
+            .as_ref()
+            .filter(|p| p.view["room_id"].as_str() == Some(room.room_id.as_str()))
+            .and_then(|p| p.view["to"].as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            });
+        let prior_set: std::collections::BTreeSet<String> =
+            previous.unwrap_or_default().into_iter().collect();
+        let added: Vec<String> = current
+            .iter()
+            .filter(|m| !prior_set.is_empty() && !prior_set.contains(**m))
+            .map(|m| plain(m, false))
+            .collect();
+        let removed: Vec<String> = prior_set
+            .iter()
+            .filter(|m| !current.contains(m.as_str()))
+            .map(|m| plain(m, false))
+            .collect();
+        json!({
+            "added_members": added,
+            "removed_members": removed,
+            "invited_excluded": room.invited.iter().map(|i| plain(&i.principal, false)).collect::<Vec<_>>(),
+            "room_revision": room.revision,
+        })
+    });
+    let mut view = json!({
         "author": plain(&client.principal, false),
         "to": draft.to.iter().map(|item| plain(item, false)).collect::<Vec<_>>(),
         "who_can_read": info.who_can_read,
         "terms_revision": session.backend.terms_revision(),
         "room": draft.room.as_ref().map(|room| plain(room, false)),
-        "room_note": "The room is a label only. It does not change who can read this post.",
+        "room_id": draft.room_id,
+        "room_note": if hosted_room.is_some() {
+            "Persistent room scope (rooms.v1): addressed only to explicit recipients at send time; invited non-members do not receive posts."
+        } else {
+            "The room is a label only. It does not change who can read this post."
+        },
         "listed_under": {
             "kind": kind,
             "label": plain(&label, false),
         },
         "classification_basis": basis,
-        "roster_at_send_time_known": false,
+        "roster_at_send_time_known": hosted_room.is_some(),
         "parent": draft.re.as_ref().map(|parent| session.parent(parent)),
         "audience_delta": delta,
         "text": plain(&draft.text, true),
@@ -415,13 +538,32 @@ fn draft_view(
         "condition_note": condition.map(|_| "It is recorded only if nothing in your view changed since your last read."),
         "recipients_not_in_roster": unknown,
         "sensitive_warnings":crate::sensitive::warnings(&client.origin,
-            [&draft.text].into_iter().chain(&draft.room).chain(&draft.re).chain(&draft.to).map(String::as_str)),
+            [&draft.text].into_iter().chain(&draft.room).chain(&draft.room_id).chain(&draft.re).chain(&draft.to).map(String::as_str)),
         "audience_warnings": if info.kind == crate::profiles::KIND_HTTP_COMMONS {
             audience_warnings(session, draft)
         } else {
             Vec::new()
         },
-    }))
+    });
+    if let Some(room) = hosted_room {
+        view["room_name"] = json!(plain(&room.name, false));
+        view["room_revision"] = json!(room.revision);
+        view["history_visibility"] = json!(room.history_visibility);
+        view["room_archived"] = json!(room.archived);
+        view["invited_excluded"] = json!(
+            room.invited
+                .iter()
+                .map(|i| plain(&i.principal, false))
+                .collect::<Vec<_>>()
+        );
+        view["room_history_notice"] = json!(if room.history_visibility == "shared_from_join" {
+            "Room policy advertises shared_from_join; clients only read addressed events delivered to their grant."
+        } else {
+            "Only recipients addressed at send time will see this post; later room joiners will not see retroactive history."
+        });
+        view["room_audience_delta"] = json!(room_audience_delta);
+    }
+    Ok(view)
 }
 
 fn post_result(session: &Session, outcome: &str) -> Value {
@@ -463,7 +605,8 @@ fn review(session: &mut Session, draft: &Draft, fresh: bool) -> Result<Value> {
             "earlier_post_uncertain",
             "An earlier post has an unknown outcome. Run post --retry to send the same bytes again, \
              or post --discard to give it up. Nothing was sent.",
-        ));
+        )
+        .with_next(uncertain_next_steps()?));
     }
     // A changed revision requires new approval, never a new message id.
     let pending = match current.filter(|_| !fresh).filter(|p| {
@@ -491,11 +634,10 @@ fn review(session: &mut Session, draft: &Draft, fresh: bool) -> Result<Value> {
         None => {
             let Prepared { id, request_utf8 } = session.backend.prepare(draft)?;
             let renewed = fresh
-                || session.state.drafts.contains_key(&crate::drafts::key(
-                    &draft.to,
-                    draft.room.as_deref(),
-                    draft.re.as_deref(),
-                ));
+                || session
+                    .state
+                    .drafts
+                    .contains_key(&crate::drafts::slot_for_draft(draft));
             code = code_for_terms(
                 session,
                 draft,
@@ -534,6 +676,10 @@ fn review(session: &mut Session, draft: &Draft, fresh: bool) -> Result<Value> {
         if let Some(room) = &draft.room {
             argv.push("--room".to_owned());
             argv.push(room.clone());
+        }
+        if let Some(room_id) = &draft.room_id {
+            argv.push("--room-id".to_owned());
+            argv.push(room_id.clone());
         }
         if let Some(parent) = &draft.re {
             argv.push("--re".to_owned());
@@ -626,6 +772,11 @@ fn conflict(session: &mut Session, pending: &Pending, mut result: Value) -> Resu
                  that id is in your view. This draft was not recorded and no new id was chosen. Use \
                  post --discard to drop the draft."
             );
+            result["next"] = json!([crate::commands::build_next(
+                "post",
+                vec!["post".to_owned(), "--discard".to_owned()],
+                "drop the conflicted draft locally",
+            )?]);
         }
         Some(earlier) => {
             let same = session.backend.matches(&prepared, &earlier);
@@ -655,8 +806,8 @@ fn prepared(pending: &Pending) -> Prepared {
     }
 }
 
-fn attach_uncertain_next(result: &mut Value) -> Result<()> {
-    result["next"] = json!([
+pub(crate) fn uncertain_next_steps() -> Result<Vec<crate::commands::NextStep>> {
+    Ok(vec![
         crate::commands::build_next(
             "post",
             vec!["post".to_owned(), "--retry".to_owned()],
@@ -667,7 +818,11 @@ fn attach_uncertain_next(result: &mut Value) -> Result<()> {
             vec!["post".to_owned(), "--discard".to_owned()],
             "drop the pending post locally",
         )?,
-    ]);
+    ])
+}
+
+fn attach_uncertain_next(result: &mut Value) -> Result<()> {
+    result["next"] = json!(uncertain_next_steps()?);
     Ok(())
 }
 
@@ -713,6 +868,31 @@ pub fn send_pending(session: &mut Session) -> Result<Value> {
                 warnings.join(" ")
             ),
         ));
+    }
+    if pending.status == "draft"
+        && let Some(room_id) = view["room_id"].as_str()
+    {
+        let room = session.backend.get_room(room_id)?;
+        if room.archived {
+            return Err(refuse(
+                "room_archived",
+                "This persistent room was archived after preview. Nothing was sent.",
+            ));
+        }
+        let member_set: std::collections::BTreeSet<&str> =
+            room.members.iter().map(|m| m.principal.as_str()).collect();
+        let recipient_left = view["to"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .any(|p| !member_set.contains(p));
+        if recipient_left || view["room_revision"].as_u64() != Some(room.revision) {
+            return Err(refuse(
+                "room_audience_changed",
+                "Room membership or state changed after preview. Preview this post again (it was not sent).",
+            ));
+        }
     }
     let prepared = prepared(&pending);
     let mut result = post_result(session, "uncertain");
@@ -800,8 +980,18 @@ pub fn send_pending(session: &mut Session) -> Result<Value> {
         SubmitOutcome::NotRecorded { code, message } => {
             if code == "terms_changed" && terms.is_some() {
                 session.state.pending.as_mut().expect("pending post").status = "draft".to_owned();
+                result["next"] = json!([crate::commands::build_next(
+                    "post",
+                    vec!["post".to_owned(), "--discard".to_owned()],
+                    "discard the unrecorded preview",
+                )?]);
             } else {
                 session.state.pending = None;
+                result["next"] = json!([crate::commands::build_next(
+                    "digest",
+                    vec!["digest".to_owned()],
+                    "refresh unread posts and reading cursor before retrying",
+                )?]);
             }
             session.state.save()?;
             result["outcome"] = json!("not_recorded");

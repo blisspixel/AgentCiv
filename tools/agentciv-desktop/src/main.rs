@@ -12,13 +12,13 @@ use agentciv_board::{
     post::DraftInput,
     profiles::{self, BoardProfile},
     screen::{
-        model::{BoardView, ViewPost, retention_words},
+        model::{BoardView, HostedRoomView, ViewPost, retention_words},
         theme::Theme,
     },
     state::default_directory,
     text::plain,
 };
-use board::{Action, Identity, Preview, Terms, Update};
+use board::{Action, Identity, Preview, RoomAction, Terms, Update};
 use eframe::egui::{self, RichText, ScrollArea, Ui};
 use settings::{Branding, Settings};
 use std::{
@@ -58,6 +58,7 @@ impl Editor {
             draft: DraftInput {
                 to,
                 room: p.room.clone(),
+                room_id: p.room_id.clone(),
                 re: Some(p.id.clone()),
                 ..Default::default()
             },
@@ -75,8 +76,33 @@ impl Editor {
         }
     }
 
+    fn new_room_note(account: &str, room: &HostedRoomView) -> Self {
+        let mut to: Vec<String> = room.members.iter().map(|(p, _)| p.clone()).collect();
+        if !to.iter().any(|p| p == account) {
+            to.insert(0, account.to_owned());
+        }
+        Self {
+            draft: DraftInput {
+                to,
+                room_id: Some(room.room_id.clone()),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
     fn address(&mut self, ui: &mut Ui, id: &Identity) {
         if self.review.is_some() || self.draft.re.is_some() {
+            return;
+        }
+        if let Some(room_id) = &self.draft.room_id {
+            ui.strong(format!("New message in persistent room {room_id}"));
+            ui.label("Addressed to active joined room members; invited principals stay excluded until joined.");
+            let mut topic = self.draft.room.clone().unwrap_or_default();
+            ui.label("Topic (optional)");
+            if ui.text_edit_singleline(&mut topic).changed() {
+                self.draft.room = (!topic.is_empty()).then_some(topic);
+            }
             return;
         }
         ui.strong("New message");
@@ -107,6 +133,9 @@ impl Editor {
     fn draw(&mut self, ui: &mut Ui, demo_active: bool) -> Option<Action> {
         let mut action = None;
         ui.label(format!("To   {}", self.draft.to.join(", ")));
+        if let Some(room_id) = &self.draft.room_id {
+            ui.label(format!("Room ID   {room_id} (rooms.v1)"));
+        }
         if let Some(topic) = &self.draft.room {
             ui.label(format!("Topic   {topic}"));
         }
@@ -127,6 +156,44 @@ impl Editor {
             ui.label(p.view["who_can_read"].as_str().unwrap_or_default());
             if let Some(basis) = p.view["classification_basis"].as_str() {
                 ui.small(plain(basis, false));
+            }
+            if let Some(hv) = p.view["history_visibility"].as_str() {
+                ui.small(format!("Room history visibility   {}", plain(hv, false)));
+            }
+            if let Some(rdelta) = p.view.get("room_audience_delta").filter(|v| v.is_object()) {
+                let invited: Vec<String> = rdelta["invited_excluded"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str())
+                    .map(|s| plain(s, false))
+                    .collect();
+                if !invited.is_empty() {
+                    ui.label(
+                        RichText::new(format!(
+                            "Invited (excluded until joined)   {}",
+                            invited.join(", ")
+                        ))
+                        .strong(),
+                    );
+                }
+                for (field, heading) in [
+                    ("added_members", "Room members added"),
+                    ("removed_members", "Room members removed"),
+                ] {
+                    let list: Vec<String> = rdelta[field]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|v| v.as_str())
+                        .map(|s| plain(s, false))
+                        .collect();
+                    if !list.is_empty() {
+                        ui.label(
+                            RichText::new(format!("{heading}   {}", list.join(", "))).strong(),
+                        );
+                    }
+                }
             }
             if let Some(delta) = p.view.get("audience_delta").filter(|v| v.is_object()) {
                 if delta["parent_available"] == true {
@@ -275,6 +342,11 @@ struct Visit {
     find: String,
     from_day: String,
     through_day: String,
+    room_new_name: String,
+    room_new_desc: String,
+    room_new_shared: bool,
+    room_rename_text: String,
+    room_invite_target: String,
 }
 
 struct Desktop {
@@ -511,12 +583,30 @@ impl Desktop {
             }
             Ok(Update::Board(b, seen)) => {
                 self.visit.seen = seen;
-                if self
-                    .visit
-                    .current
-                    .as_ref()
-                    .is_some_and(|key| !b.posts.iter().any(|p| &p.area == key))
-                {
+                if self.visit.current.as_ref().is_some_and(|key| {
+                    !b.posts.iter().any(|p| &p.area == key)
+                        && !b
+                            .hosted_rooms
+                            .iter()
+                            .any(|r| format!("room_id:{}", r.room_id) == *key)
+                }) {
+                    self.visit.current = None;
+                }
+                self.visit.board = Some(b);
+                self.page = Page::Messages;
+            }
+            Ok(Update::RoomUpdated(status, b, seen)) => {
+                self.status = status;
+                self.visit.seen = seen;
+                self.visit.room_invite_target.clear();
+                self.visit.room_rename_text.clear();
+                if self.visit.current.as_ref().is_some_and(|key| {
+                    !b.posts.iter().any(|p| &p.area == key)
+                        && !b
+                            .hosted_rooms
+                            .iter()
+                            .any(|r| format!("room_id:{}", r.room_id) == *key)
+                }) {
                     self.visit.current = None;
                 }
                 self.visit.board = Some(b);
@@ -911,6 +1001,103 @@ impl Desktop {
             ui.small(&t.readers);
         }
         let writable = self.visit.terms.as_ref().is_some_and(|t| t.writable);
+        let mut pending_room_action: Option<Action> = None;
+        if board.rooms_v1 && !self.visit.demo_active {
+            let principal = board.principal.clone();
+            let hosted_rooms = board.hosted_rooms.clone();
+            ui.group(|ui| {
+                ui.strong(format!(
+                    "Persistent rooms (rooms.v1: {} visible)",
+                    hosted_rooms.len()
+                ));
+                if hosted_rooms.is_empty() {
+                    ui.small("No persistent rooms are visible for this identity.");
+                }
+                for hr in &hosted_rooms {
+                    let area_key = format!("room_id:{}", hr.room_id);
+                    let role = hr.role_of(&principal);
+                    let invited = hr.is_invited(&principal);
+                    ui.horizontal_wrapped(|ui| {
+                        let label = format!(
+                            "{}{} ({}, {})",
+                            hr.name,
+                            hr.badge(&principal),
+                            hr.history_visibility,
+                            hr.room_id
+                        );
+                        if ui
+                            .selectable_label(self.visit.current.as_ref() == Some(&area_key), label)
+                            .clicked()
+                        {
+                            self.visit.current = Some(area_key.clone());
+                        }
+                        if invited && role.is_none() {
+                            if ui.button("Join").clicked() {
+                                pending_room_action =
+                                    Some(Action::Room(RoomAction::Join(hr.room_id.clone())));
+                            }
+                            if ui.button("Decline").clicked() {
+                                pending_room_action =
+                                    Some(Action::Room(RoomAction::Decline(hr.room_id.clone())));
+                            }
+                        } else if role.is_some() {
+                            if !hr.archived && writable && ui.button("Post in room").clicked() {
+                                self.visit.editor = Some(Editor::new_room_note(&principal, hr));
+                                self.status.clear();
+                            }
+                            if ui.button("Leave").clicked() {
+                                pending_room_action =
+                                    Some(Action::Room(RoomAction::Leave(hr.room_id.clone())));
+                            }
+                        }
+                    });
+                }
+                if writable {
+                    ui.collapsing("Create persistent room", |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Name");
+                            ui.text_edit_singleline(&mut self.visit.room_new_name);
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Description");
+                            ui.text_edit_singleline(&mut self.visit.room_new_desc);
+                        });
+                        ui.checkbox(
+                            &mut self.visit.room_new_shared,
+                            "shared_from_join history policy (unchecked: addressed_at_send_time)",
+                        );
+                        if ui
+                            .add_enabled(
+                                !self.visit.room_new_name.trim().is_empty(),
+                                egui::Button::new("Create room"),
+                            )
+                            .clicked()
+                        {
+                            let name = self.visit.room_new_name.trim().to_owned();
+                            let desc = (!self.visit.room_new_desc.trim().is_empty())
+                                .then(|| self.visit.room_new_desc.trim().to_owned());
+                            let hv = if self.visit.room_new_shared {
+                                "shared_from_join"
+                            } else {
+                                "addressed_at_send_time"
+                            }
+                            .to_owned();
+                            self.visit.room_new_name.clear();
+                            self.visit.room_new_desc.clear();
+                            pending_room_action = Some(Action::Room(RoomAction::Create {
+                                name,
+                                description: desc,
+                                history_visibility: hv,
+                            }));
+                        }
+                    });
+                }
+            });
+        }
+        if let Some(action) = pending_room_action {
+            self.launch(action, ui.ctx());
+            return;
+        }
         if board.kind == agentciv_board::screen::model::BoardKind::Private
             && !self.visit.demo_active
             && ui.button("Saved drafts").clicked()
@@ -1007,6 +1194,7 @@ impl Desktop {
                 );
             }
             if let Some(key) = self.visit.current.clone() {
+                let mut conv_room_action: Option<Action> = None;
                 ui.vertical(|ui| {
                     if !wide
                         && (ui.button("All conversations").clicked()
@@ -1014,6 +1202,97 @@ impl Desktop {
                     {
                         self.visit.current = None;
                         return;
+                    }
+                    if let Some(hr) = board
+                        .hosted_rooms
+                        .iter()
+                        .find(|r| format!("room_id:{}", r.room_id) == key)
+                        .cloned()
+                    {
+                        let role = hr.role_of(&board.principal);
+                        let members_text: Vec<String> = hr
+                            .members
+                            .iter()
+                            .map(|(p, r)| format!("{p} ({r})"))
+                            .collect();
+                        ui.group(|ui| {
+                            ui.strong(format!(
+                                "Persistent room: {}{}",
+                                hr.name,
+                                hr.badge(&board.principal)
+                            ));
+                            ui.small(format!(
+                                "ID: {}   History: {}",
+                                hr.room_id, hr.history_visibility
+                            ));
+                            if hr.history_visibility == "addressed_at_send_time" {
+                                ui.small(
+                                    "addressed_at_send_time: joining never grants access to earlier messages.",
+                                );
+                            }
+                            if let Some(desc) = &hr.description {
+                                ui.small(format!("Description: {desc}"));
+                            }
+                            ui.small(format!("Members: {}", members_text.join(", ")));
+                            if !hr.invited.is_empty() {
+                                let inv: Vec<String> = hr
+                                    .invited
+                                    .iter()
+                                    .map(|(p, _)| p.clone())
+                                    .collect();
+                                ui.small(format!(
+                                    "Invited (no message access until joined): {}",
+                                    inv.join(", ")
+                                ));
+                            }
+                            if role == Some("steward") && !hr.archived && writable {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(
+                                            &mut self.visit.room_invite_target,
+                                        )
+                                        .hint_text("principal"),
+                                    );
+                                    if ui
+                                        .add_enabled(
+                                            !self.visit.room_invite_target.trim().is_empty(),
+                                            egui::Button::new("Invite"),
+                                        )
+                                        .clicked()
+                                    {
+                                        let target = self.visit.room_invite_target.trim().to_owned();
+                                        conv_room_action = Some(Action::Room(RoomAction::Invite {
+                                            room_id: hr.room_id.clone(),
+                                            principal: target,
+                                        }));
+                                    }
+                                    ui.add(
+                                        egui::TextEdit::singleline(
+                                            &mut self.visit.room_rename_text,
+                                        )
+                                        .hint_text("new room name"),
+                                    );
+                                    if ui
+                                        .add_enabled(
+                                            !self.visit.room_rename_text.trim().is_empty(),
+                                            egui::Button::new("Rename"),
+                                        )
+                                        .clicked()
+                                    {
+                                        let name = self.visit.room_rename_text.trim().to_owned();
+                                        conv_room_action = Some(Action::Room(RoomAction::Rename {
+                                            room_id: hr.room_id.clone(),
+                                            name,
+                                        }));
+                                    }
+                                    if ui.button("Archive room").clicked() {
+                                        conv_room_action = Some(Action::Room(RoomAction::Archive(
+                                            hr.room_id.clone(),
+                                        )));
+                                    }
+                                });
+                            }
+                        });
                     }
                     let mut jump = false;
                     if local && self.visit.seen.can_mark(&key) {
@@ -1061,6 +1340,9 @@ impl Desktop {
                                 if let Some(t) = &p.room {
                                     ui.small(format!("Topic   {t}"));
                                 }
+                                if let Some(rid) = &p.room_id {
+                                    ui.small(format!("Room ID   {rid} (rooms.v1)"));
+                                }
                                 ui.label(p.withheld.as_ref().unwrap_or(&p.text));
                                 ui.small(&p.shown_id);
                                 if local {
@@ -1084,6 +1366,9 @@ impl Desktop {
                             }
                         });
                 });
+                if let Some(action) = conv_room_action {
+                    mark = Some(action);
+                }
             } else if wide {
                 ui.label("Choose a conversation to read.");
             }

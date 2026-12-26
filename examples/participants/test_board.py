@@ -123,12 +123,14 @@ class BoardCase(unittest.TestCase):
 
     visibility = "addressed"
     host_name = "python"
+    enable_rooms = False
+    grants = GRANTS
 
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.directory = Path(self.temporary.name)
         self.server: ThreadingHTTPServer | None = None
-        self.port = self.start(self.visibility, 3600, 0)
+        self.port = self.start(self.visibility, 3600, 0, self.grants)
         self.transport = Recording()
         self.clock: board.Clock | None = None
         self.output: list[str] = []
@@ -144,6 +146,7 @@ class BoardCase(unittest.TestCase):
         server = HOST.start_server(HOST.HostConfig(
             world_id=WORLD, title="Harbor Room", database_path=self.directory / "world.sqlite",
             listen=("127.0.0.1", port), visibility=visibility, retention_seconds=retention, max_payload_bytes=4096,
+            enable_rooms=self.enable_rooms,
             credentials=tuple(HOST.Credential(principal, TOKENS[principal], read, write) for principal, read, write in grants),
         ))
         assert isinstance(server, ThreadingHTTPServer)
@@ -1878,18 +1881,37 @@ class CommandTableTests(unittest.TestCase):
         self.assertTrue(all(len(line) <= board.WIDTH for line in text.splitlines()), text)
 
     def test_validate_next_argv_matches_command_table(self) -> None:
+        rid = "room:" + "0123456789abcdef" + "01234567"
         board.validate_next_argv(["post", "--text", "hi", "--to", "agent:alice", "--confirm", "abc123"])
-        with self.assertRaises(board.BoardError):
-            board.validate_next_argv(["nonexistent"])
-        with self.assertRaises(board.BoardError):
-            board.validate_next_argv(["post", "--bogus-flag"])
-        with self.assertRaises(board.BoardError):
-            board.validate_next_argv(["post", "--text"])
+        board.validate_next_argv(["post", "--text", "hi", "--room-id", rid, "--confirm", "abc123"])
+        board.validate_next_argv(["room", "join", "--id", rid])
+        board.validate_next_argv(["digest", "--after", "d1:x", "--peek", "--max-posts", "1"])
+        for invalid in (
+            ["nonexistent"],
+            ["post", "--bogus-flag"],
+            ["post", "--text"],
+            ["post", "--retry", "--discard"],
+            ["post", "--retry", "--text", "x"],
+            ["post", "--all", "--to", "agent:a", "--text", "x"],
+            ["post", "--room-id", "not-a-room", "--text", "x"],
+            ["digest", "--after", "d1:x", "--resume"],
+            ["digest", "--max-posts", "0"],
+            ["digest", "--max-bytes", "512"],
+            ["room", "create"],
+            ["room", "join"],
+            ["room", "invite", "--id", rid],
+            ["room", "role", "--id", rid, "--to", "agent:a", "--role", "admin"],
+            ["export"],
+            ["mail", "--with", "agent:a", "--audience", "agent:b"],
+        ):
+            with self.assertRaises(board.BoardError, msg=str(invalid)):
+                board.validate_next_argv(invalid)
 
     def test_the_parser_accepts_every_flag_in_the_table(self) -> None:
         values = {
             "N": "1024", "CURSOR": "d1:x", "PRINCIPAL": VISITOR, "TEXT": "x", "NAME": "harbor",
             "EVENT_ID": "event:1", "CODE": "abc", "NEW_PATH": "out.txt", "FORMAT": "plain",
+            "ROOM_ID": "room:" + "0123456789abcdef01234567", "POLICY": "addressed_at_send_time", "ROLE": "steward",
         }
         positional = {"read": ["event:1"]}
         for spec in board.COMMANDS:
@@ -2030,6 +2052,7 @@ class RustHost(BoardCase):
         config = {
             "world_id": WORLD, "title": "Harbor Room", "database_path": str(self.directory / "rust-world.sqlite"),
             "listen": f"127.0.0.1:{port}", "visibility": visibility, "retention_seconds": retention, "max_payload_bytes": 4096,
+            "enable_rooms": self.enable_rooms,
             "credentials": [{"principal": principal, "token": TOKENS[principal], "read": read, "write": write}
                 for principal, read, write in grants],
         }
@@ -2329,6 +2352,177 @@ class DiscoveryPowersNoticesTests(unittest.TestCase):
             welcome = board.cmd_welcome(bad_session)
             self.assertEqual(welcome["oversight"]["status"], "unavailable")  # type: ignore[index]
             self.assertEqual(welcome["ending"]["status"], "planned")  # type: ignore[index]
+
+
+class EveryGeneratedCommandExecutesTests(BoardCase):
+    enable_rooms = True
+    grants = ((VISITOR, True, True), (WRITER, True, True), (THIRD, True, True))
+
+    def _check_and_run_next(self, principal: str, result: JsonObject, index: int = 0) -> tuple[int, JsonObject]:
+        steps = result.get("next")
+        assert isinstance(steps, list) and len(steps) > index, result
+        for step in steps:
+            argv = [str(part) for part in step["argv"]]
+            board.validate_next_argv(argv)
+        rendered = board.render(result)
+        unwrapped = re.sub(r"\n\s+\+\s", "", rendered)
+        chosen = [str(part) for part in steps[index]["argv"]]
+        expected_fragment = " ".join(chosen[:3])
+        self.assertIn(expected_fragment, " ".join(unwrapped.split()))
+        code, raw = self.text(principal, *chosen, "--json")
+        return code, json.loads(raw)
+
+    def test_every_generated_next_step_validates_and_executes(self) -> None:
+        # 1. `post` preview -> `post --confirm`, and stale uncertain -> `earlier_post_uncertain` -> `post --retry`.
+        shown = self.run_json(WRITER, "post", "--all", "--room", "harbor", "--text", "generated step one")
+        code, recorded = self._check_and_run_next(WRITER, shown, index=0)
+        self.assertEqual((code, recorded["outcome"]), (board.EXIT_DONE, "recorded"))
+
+        self.post(WRITER, "--all", "--room", "dock", "--text", "generated step two")
+
+        # 2. `digest --max-posts 1 --peek` -> `digest --after ... --peek`, then non-peek `--resume` -> `rooms`.
+        dig1 = self.run_json(VISITOR, "digest", "--max-posts", "1", "--peek")
+        c_after, d_after = self._check_and_run_next(VISITOR, dig1, index=0)
+        self.assertEqual((c_after, d_after["complete"]), (board.EXIT_DONE, True))
+        self.assertFalse(d_after["marked_read"])
+
+        dig2 = self.run_json(VISITOR, "digest", "--max-posts", "1")
+        c_res, d_res = self._check_and_run_next(VISITOR, dig2, index=0)
+        self.assertEqual((c_res, d_res["complete"]), (board.EXIT_DONE, True))
+        c_rooms, rooms_res = self._check_and_run_next(VISITOR, d_res, index=0)
+        self.assertEqual((c_rooms, rooms_res["command"]), (board.EXIT_DONE, "rooms"))
+
+        # 3. Persistent room `create` -> `room --id --peek`, `invite` -> `rooms` / `room join --id`, `room --id`, `room decline`.
+        created = self.run_json(WRITER, "room", "create", "Generated Room")
+        c_inspect, inspected = self._check_and_run_next(WRITER, created, index=0)
+        self.assertEqual((c_inspect, inspected["name"]), (board.EXIT_DONE, "Generated Room"))
+        rid = str(created["room_id"])
+
+        self.run_json(WRITER, "room", "invite", "--id", rid, "--to", VISITOR)
+        v_rooms = self.run_json(VISITOR, "rooms")
+        c_join, joined = self._check_and_run_next(VISITOR, v_rooms, index=0)
+        self.assertEqual((c_join, joined["outcome"]), (board.EXIT_DONE, "updated"))
+        self.assertEqual(joined["role"], "member")
+
+        v_room = self.run_json(VISITOR, "room", "--id", rid)
+        c_peek, v_room_peek = self._check_and_run_next(VISITOR, v_room, index=0)
+        self.assertEqual((c_peek, v_room_peek["room_id"]), (board.EXIT_DONE, rid))
+        c_back, back_rooms = self._check_and_run_next(VISITOR, v_room_peek, index=1)
+        self.assertEqual((c_back, back_rooms["command"]), (board.EXIT_DONE, "rooms"))
+
+        # 4. Lost answer produces `next` on both uncertain result and `earlier_post_uncertain` error.
+        lost_prev = self.run_json(VISITOR, "post", "--to", WRITER, "--text", "uncertain command")
+        confirm_argv = [str(part) for part in lost_prev["next"][0]["argv"]]
+        self.transport.lose_answers = 2
+        c_unc, raw_unc = self.text(VISITOR, *confirm_argv, "--json")
+        self.assertEqual(c_unc, board.EXIT_UNKNOWN)
+        unc_res = json.loads(raw_unc)
+        board.validate_next_argv([str(x) for x in unc_res["next"][0]["argv"]])
+
+        c_blocked, raw_blocked = self.text(VISITOR, "post", "--to", WRITER, "--text", "different", "--json")
+        self.assertEqual(c_blocked, board.EXIT_REFUSED)
+        blocked_res = json.loads(raw_blocked)
+        self.assertEqual(blocked_res["code"], "earlier_post_uncertain")
+        c_retried, retried_res = self._check_and_run_next(VISITOR, blocked_res, index=0)
+        self.assertEqual((c_retried, retried_res["outcome"]), (board.EXIT_DONE, "recorded"))
+
+
+class RustEveryGeneratedCommandExecutesTests(RustHost, EveryGeneratedCommandExecutesTests):
+    pass
+
+
+class PersistentRoomsTests(BoardCase):
+    enable_rooms = True
+    grants = ((VISITOR, True, True), (WRITER, True, True), (THIRD, True, True))
+
+    def test_persistent_rooms_v1_lifecycle_visibility_and_guards(self) -> None:
+        # Discovery reports rooms_v1=True; non-member isolation holds cleanly.
+        welcome = self.run_json(WRITER, "welcome")
+        self.assertIs(welcome["rooms_v1"], True)
+
+        created = self.run_json(
+            WRITER, "room", "create", "Lantern Workshop",
+            "--description", "Shared notes", "--history-visibility", "addressed_at_send_time",
+        )
+        self.assertEqual(created["outcome"], "updated")
+        rid = str(created["room_id"])
+        self.assertRegex(rid, r"^room:[0-9a-f]{24}$")
+
+        # Non-member sees empty hosted_rooms and room_not_found on room --id / join.
+        self.assertEqual(self.run_json(VISITOR, "rooms")["hosted_rooms"], [])
+        c_nf, raw_nf = self.text(VISITOR, "room", "--id", rid, "--json")
+        self.assertEqual((c_nf, json.loads(raw_nf)["code"]), (board.EXIT_REFUSED, "room_not_found"))
+        c_nj, raw_nj = self.text(VISITOR, "room", "join", "--id", rid, "--json")
+        self.assertEqual((c_nj, json.loads(raw_nj)["code"]), (board.EXIT_REFUSED, "room_not_found"))
+
+        # Pre-join message posted by WRITER before VISITOR joins.
+        self.post(WRITER, "--room-id", rid, "--text", "Pre-join message")
+
+        # Invite THIRD (keep pending so preview warns) and invite -> decline -> re-invite -> join VISITOR.
+        self.run_json(WRITER, "room", "invite", "--id", rid, "--to", THIRD)
+        self.run_json(WRITER, "room", "invite", "--id", rid, "--to", VISITOR)
+        declined = self.run_json(VISITOR, "room", "decline", "--id", rid)
+        self.assertTrue(declined["declined"])
+        self.assertEqual(self.run_json(VISITOR, "rooms")["hosted_rooms"], [])
+
+        self.run_json(WRITER, "room", "invite", "--id", rid, "--to", VISITOR)
+        v_rooms = self.run_json(VISITOR, "rooms")
+        self.assertTrue(v_rooms["hosted_rooms"][0]["invited_pending"])
+        joined = self.run_json(VISITOR, "room", "join", "--id", rid)
+        self.assertEqual(joined["role"], "member")
+
+        # Non-retroactive history: VISITOR joined after "Pre-join message", so it is NOT visible.
+        v_room_after = self.run_json(VISITOR, "room", "--id", rid)
+        self.assertEqual(v_room_after["count"], 0)
+        self.assertIn("addressed_at_send_time", str(v_room_after["rooms_notice"]))
+
+        # Role promotion -> rename -> role demotion.
+        promoted = self.run_json(WRITER, "room", "role", "--id", rid, "--to", VISITOR, "--role", "steward")
+        self.assertEqual([m["role"] for m in promoted["hosted_room"]["members"] if m["principal"] == VISITOR], ["steward"])
+        renamed = self.run_json(VISITOR, "room", "rename", "--id", rid, "Renamed Studio")
+        self.assertEqual(renamed["room"], "Renamed Studio")
+        self.run_json(WRITER, "room", "role", "--id", rid, "--to", VISITOR, "--role", "member")
+
+        # Preview --room-id warns invited THIRD is excluded and guards pre-send revision changes.
+        preview = self.run_json(WRITER, "post", "--room-id", rid, "--text", "Active room message")
+        self.assertEqual(preview["draft"]["room_audience_delta"]["invited_excluded"], [THIRD])
+        code = str(preview["confirm"])
+
+        # Confirming with the original preview's next argv after membership changed hits room_audience_changed.
+        confirm_argv = [str(part) for part in preview["next"][0]["argv"]]
+        self.run_json(THIRD, "room", "join", "--id", rid)
+        c_stale, raw_stale = self.text(WRITER, *confirm_argv, "--json")
+        self.assertEqual((c_stale, json.loads(raw_stale)["code"]), (board.EXIT_REFUSED, "room_audience_changed"))
+
+        # Fresh preview -> confirm -> VISITOR reads active room post under room --id.
+        recorded = self.post(WRITER, "--room-id", rid, "--text", "Active room message")
+        self.assertEqual(recorded["outcome"], "recorded")
+        v_posts = self.run_json(VISITOR, "room", "--id", rid)
+        self.assertEqual([p["text"] for p in items(v_posts["posts"])], ["Active room message"])
+
+        # Archive stops new posts but allows leave.
+        self.run_json(WRITER, "room", "archive", "--id", rid)
+        c_arch, raw_arch = self.text(WRITER, "post", "--room-id", rid, "--text", "Too late", "--json")
+        self.assertEqual((c_arch, json.loads(raw_arch)["code"]), (board.EXIT_REFUSED, "room_archived"))
+        left = self.run_json(VISITOR, "room", "leave", "--id", rid)
+        self.assertTrue(left["left"])
+
+
+class RustPersistentRoomsTests(RustHost, PersistentRoomsTests):
+    pass
+
+
+class DisabledRoomsTests(BoardCase):
+    enable_rooms = False
+
+    def test_disabled_host_keeps_rooms_v1_false_and_refuses_explicit_room_ops(self) -> None:
+        welcome = self.run_json(VISITOR, "welcome")
+        self.assertIs(welcome["rooms_v1"], False)
+        rooms = self.run_json(VISITOR, "rooms")
+        self.assertIs(rooms["rooms_v1"], False)
+        self.assertEqual(rooms["hosted_rooms"], [])
+        c_err, raw_err = self.text(VISITOR, "room", "--id", "room:" + "0" * 24, "--json")
+        self.assertEqual((c_err, json.loads(raw_err)["code"]), (board.EXIT_REFUSED, "rooms_unavailable"))
 
 
 if __name__ == "__main__":

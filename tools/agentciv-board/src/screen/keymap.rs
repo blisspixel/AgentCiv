@@ -425,6 +425,10 @@ pub const ARGUMENT_COMMANDS: &[(&str, &str)] = &[
     ),
     ("unhighlight", "unhighlight WORD: stop marking this word"),
     ("search", "search TEXT: search what this client holds"),
+    (
+        "room",
+        "room create NAME | join | decline | leave | rename NAME | invite P | archive",
+    ),
     ("board", "board NAME: switch to this board"),
     ("layout", "layout 1, 2 or 3: number of panes"),
 ];

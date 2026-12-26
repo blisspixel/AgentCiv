@@ -9,13 +9,39 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-pub(crate) fn key(to: &[String], room: Option<&str>, parent: Option<&str>) -> String {
+fn normalized_readers(to: &[String]) -> Vec<String> {
     let mut readers = to.to_vec();
     readers.sort();
     readers.dedup();
+    readers
+}
+
+pub(crate) fn key(to: &[String], room: Option<&str>, parent: Option<&str>) -> String {
+    let readers = normalized_readers(to);
     match parent {
         None => tag(&json!([readers, room])),
         Some(id) => tag(&json!([readers, room, id])),
+    }
+}
+
+pub(crate) fn slot_for_draft(d: &Draft) -> String {
+    key_with_room_id(
+        &d.to,
+        d.room.as_deref(),
+        d.room_id.as_deref(),
+        d.re.as_deref(),
+    )
+}
+
+fn key_with_room_id(
+    to: &[String],
+    room: Option<&str>,
+    room_id: Option<&str>,
+    parent: Option<&str>,
+) -> String {
+    match room_id {
+        Some(rid) => tag(&json!([normalized_readers(to), room, rid, parent])),
+        None => key(to, room, parent),
     }
 }
 
@@ -40,14 +66,19 @@ fn choice(s: &Session, d: &DraftInput) -> String {
 }
 
 fn slot(d: &DraftInput) -> String {
-    key(&d.to, d.room.as_deref(), d.re.as_deref())
+    key_with_room_id(
+        &d.to,
+        d.room.as_deref(),
+        d.room_id.as_deref(),
+        d.re.as_deref(),
+    )
 }
 
 // Versions before threaded drafts used the same slot for replies and notes.
 // Only convert an exact old key. Never trust the parent to change the audience.
 pub(crate) fn upgrade_replies(state: &mut crate::state::State) -> Result<()> {
     for (old, input) in std::mem::take(&mut state.drafts) {
-        if old != key(&input.to, input.room.as_deref(), None)
+        if (input.room_id.is_none() && old != key(&input.to, input.room.as_deref(), None))
             || state.drafts.insert(slot(&input), input).is_some()
         {
             return Err(missing());
@@ -71,6 +102,9 @@ pub(crate) fn locked() -> crate::BoardError {
 }
 
 fn checked(s: &Session, d: DraftInput) -> Result<DraftInput> {
+    if d.room_id.is_some() && d.to.is_empty() {
+        return Ok(d);
+    }
     let exact = build_draft(s, &d)?;
     if d.everyone || d.to != exact.to {
         return Err(missing());
@@ -95,6 +129,7 @@ fn active(s: &Session, p: &Pending) -> Result<DraftInput> {
             text: v["body"]["text"].as_str().ok_or_else(missing)?.into(),
             to: serde_json::from_value(v["to"].clone()).map_err(|_| missing())?,
             room: v["body"]["topic"].as_str().map(String::from),
+            room_id: v["body"]["room_id"].as_str().map(String::from),
             re: v["body"]["re"].as_str().map(String::from),
             everyone: false,
             if_unchanged: p.condition.is_some(),
@@ -107,6 +142,8 @@ pub struct Summary {
     pub id: String,
     pub readers: Vec<String>,
     pub topic: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room_id: Option<String>,
     pub parent: Option<String>,
     pub excerpt: String,
     pub active: bool,
@@ -119,6 +156,7 @@ pub fn list(s: &Session) -> Result<Vec<Summary>> {
             id: choice(s, &d),
             readers: d.to,
             topic: d.room,
+            room_id: d.room_id,
             parent: d.re,
             excerpt: shorten(&plain(&d.text.replace(['\n', '\t'], " "), false), 72),
             active,
@@ -221,6 +259,14 @@ pub fn command(s: &mut Session, args: &[String]) -> Result<Value> {
         [] => {
             let entries = list(s)?;
             let mut next_steps = Vec::new();
+            let unresolved = s
+                .state
+                .pending
+                .as_ref()
+                .is_some_and(|p| p.status != "draft");
+            if unresolved {
+                next_steps.extend(crate::post::uncertain_next_steps()?);
+            }
             for item in entries.iter().take(10) {
                 let id = item.id.clone();
                 next_steps.push(crate::commands::build_next(
@@ -236,16 +282,11 @@ pub fn command(s: &mut Session, args: &[String]) -> Result<Value> {
             }
             v["drafts"] = json!(entries);
             v["next"] = json!(next_steps);
-            v["delivery_unresolved"] = json!(
-                s.state
-                    .pending
-                    .as_ref()
-                    .is_some_and(|p| p.status != "draft")
-            );
+            v["delivery_unresolved"] = json!(unresolved);
         }
         [op, id] if op == "resume" => {
             let (d, _) = lookup(s, id)?;
-            let draft = build_draft(s, &d)?;
+            let draft = crate::post::resolve_room_draft(s, &d)?;
             return crate::post::review_again(s, &draft);
         }
         [op, id] if op == "discard" => {

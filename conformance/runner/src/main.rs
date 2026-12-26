@@ -1,7 +1,7 @@
 use std::env;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: agentciv-conformance --discovery URL [--principal ID] [--reader ID] [--peer ID] [--retention-window-test] [--peers-expiry-test] [--lifecycle prepare|verify|policy|rotate|revoke|restore|remove|race-prepare|race-verify|crash-prepare|crash-verify --checkpoint PATH]\n       agentciv-conformance serve-scenario MANIFEST [--listen 127.0.0.1:0] [--report FILE] [--timeout-seconds N]\n       agentciv-conformance --signing-public-keys";
+const USAGE: &str = "usage: agentciv-conformance --discovery URL [--principal ID] [--reader ID] [--peer ID] [--retention-window-test] [--peers-expiry-test] [--rooms-test] [--lifecycle prepare|verify|policy|rotate|revoke|restore|remove|race-prepare|race-verify|crash-prepare|crash-verify --checkpoint PATH]\n       agentciv-conformance serve-scenario MANIFEST [--listen 127.0.0.1:0] [--report FILE] [--timeout-seconds N]\n       agentciv-conformance --signing-public-keys";
 const CREDENTIAL_HELP: &str = "Environment variables. Values are read only from the environment and never printed.\nCredentials (bearer tokens):\n  AGENTCIV_CONFORMANCE_TOKEN             token of --principal, the writer (required with --principal)\n  AGENTCIV_CONFORMANCE_READER_TOKEN      token of --reader, a read-only principal (required with --reader)\n  AGENTCIV_CONFORMANCE_PEER_TOKEN        token of --peer, a second writer (required with --peer)\n  AGENTCIV_CONFORMANCE_OLD_READER_TOKEN  replaced reader token (required by --lifecycle rotate)\nWhen the host advertises collaboration.submit, pass --peer and its token; without them the cases that need a second writer are reported as required skips, not tested, and the run does not pass.\nSigning seeds (optional):\n  AGENTCIV_CONFORMANCE_ED25519_SEED\n  AGENTCIV_CONFORMANCE_ML_DSA_SEED\n  AGENTCIV_CONFORMANCE_EXPIRED_ED25519_SEED\n  AGENTCIV_CONFORMANCE_HYBRID_SEED";
 const SIGNING_HELP: &str = "Signed-request cases: set AGENTCIV_CONFORMANCE_ED25519_SEED (64 hex characters) to the seed of an Ed25519 key registered to --principal, and optionally AGENTCIV_CONFORMANCE_ML_DSA_SEED for an ML-DSA-65 key registered to the same principal. AGENTCIV_CONFORMANCE_EXPIRED_ED25519_SEED optionally names an Ed25519 key registered to that principal with a past not_after, for signature.key_expired. AGENTCIV_CONFORMANCE_HYBRID_SEED optionally names an RFC 10073 ed25519+ml-dsa-65 key (128 hex characters: the ML-DSA-65 seed, then the Ed25519 secret) registered to that principal, for the signature.hybrid_* cases. --signing-public-keys prints their public keys in the host credential form.";
 
@@ -103,6 +103,7 @@ fn main() -> ExitCode {
     let mut checkpoint = None;
     let mut retention = false;
     let mut peers_expiry = false;
+    let mut rooms = false;
     let mut index = 0;
     while index < args.len() {
         let value = args.get(index + 1).map(String::as_str);
@@ -114,6 +115,11 @@ fn main() -> ExitCode {
             }
             "--peers-expiry-test" => {
                 peers_expiry = true;
+                index += 1;
+                continue;
+            }
+            "--rooms-test" => {
+                rooms = true;
                 index += 1;
                 continue;
             }
@@ -139,6 +145,7 @@ fn main() -> ExitCode {
             || reader.is_some()
             || peer.is_some()
             || retention
+            || rooms
             || lifecycle.is_some()
             || checkpoint.is_some()
         {
@@ -150,6 +157,18 @@ fn main() -> ExitCode {
     }
     if peer.is_some() && reader.is_none() {
         eprintln!("--peer requires --reader");
+        return ExitCode::FAILURE;
+    }
+    if rooms
+        && (principal.is_none()
+            || reader.is_none()
+            || retention
+            || lifecycle.is_some()
+            || checkpoint.is_some())
+    {
+        eprintln!(
+            "rooms testing requires writer and reader, without retention or lifecycle options"
+        );
         return ExitCode::FAILURE;
     }
     if retention
@@ -229,6 +248,13 @@ fn main() -> ExitCode {
                     discovery.expect("discovery"),
                     (principal, token),
                     (reader, reader_token),
+                )
+            } else if rooms {
+                agentciv_conformance::run_rooms(
+                    discovery.expect("discovery"),
+                    (principal, token),
+                    (reader, reader_token),
+                    peer.zip(peer_token),
                 )
             } else {
                 let seeds = match signing_seeds() {

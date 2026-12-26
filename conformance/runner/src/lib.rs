@@ -1244,6 +1244,27 @@ fn run_extended_cases(
         },
         cases,
     );
+    if rooms::advertised(world) {
+        rooms::run(
+            &rooms::RoomsInput {
+                client,
+                world,
+                discovery: endpoints.discovery,
+                events: endpoints.events,
+                submit: endpoints.submit,
+                writer: Party {
+                    principal: writer,
+                    token: writer_token,
+                },
+                reader: Party {
+                    principal: reader,
+                    token: reader_token,
+                },
+                peer: endpoints.peer,
+            },
+            cases,
+        );
+    }
 }
 
 /// An operator event the host appends for its own configuration: `charter.changed`
@@ -2655,6 +2676,7 @@ mod prefix;
 mod race_recovery;
 mod references;
 mod retention;
+mod rooms;
 mod signature;
 pub use autonomy_case::AUTONOMY_CASE_CASES;
 pub use checkpoint::CHECKPOINT_SIGNED_HEAD_CASES;
@@ -2669,6 +2691,7 @@ pub use peers::{
     WEBFINGER_CASES, run_peers_expiry,
 };
 pub use retention::run_retention;
+pub use rooms::{ROOMS_CASES, run_rooms};
 pub use signature::{EXPIRED_NOT_AFTER, SIGNATURE_CASES, SigningSeeds};
 mod revisions;
 pub use lifecycle::run_lifecycle;

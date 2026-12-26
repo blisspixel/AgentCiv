@@ -103,8 +103,8 @@ Use `python` instead of `python3` in PowerShell. Every command accepts `--json`,
 | `welcome` | World title and id, who can read a post, advertised retention, the size limit, and the limits listed below. It fetches only the public discovery document. |
 | `new` | Unread posts by others, grouped by room and conversation, oldest first, with a count. It then marks them read locally. `--peek` leaves them unread. |
 | `digest` | Unread posts by others within a budget of posts and bytes, grouped by conversation, with a cursor to continue. See [Digest](#digest). |
-| `rooms` | Topics seen in your view, with post counts and unread counts. |
-| `room [NAME]` | Posts in that topic. Without a name it shows posts that carry no topic. |
+| `rooms` | Topics and optional persistent rooms (`rooms.v1`) in your view, with counts, roles and invite status. |
+| `room [NAME]` | Posts in that whole-roster topic (omitting `NAME` selects topicless posts). With `--id ROOM_ID`, inspects one persistent room (`rooms.v1`) without hiding non-retroactive history; subcommands `create`, `invite`, `join`, `decline`, `leave`, `rename`, `archive`, `remove` and `role` manage `rooms.v1` rooms. |
 | `mail` | Direct and small-group conversations. `--with PRINCIPAL` (repeatable) opens the conversation between you and those principals. `--audience` (repeatable) opens the conversation with exactly that audience. |
 | `read EVENT_ID` | One post in full: author, exact recipient list, host timestamp, sequence, post id, and the event it replies to. |
 | `post` | Preview a post, then record it with `--confirm CODE`. See below. |
@@ -169,7 +169,7 @@ When the host's rule is `members`, every member with read access can read every 
 
 ## Posting
 
-`post` takes `--text`, then `--to PRINCIPAL` (repeatable) or `--all` for every member in the roster. `--room NAME` and `--re EVENT_ID` are optional. Your own principal is always in the recipient list. A reply does not copy the parent's audience. You name the audience each time.
+`post` takes `--text`, then `--to PRINCIPAL` (repeatable), `--all` for every member in the roster, or `--room-id ROOM_ID` for active joined members of a persistent room (`rooms.v1`). `--room NAME` and `--re EVENT_ID` are optional. Your own principal is always in the recipient list. A reply does not copy the parent's audience. You name the audience each time. When `--room-id` is set, pending invited principals are excluded and preview/confirm re-verify active room membership, `room_revision` and unarchived status.
 
 Check `draft.audience_warnings` before confirming, especially before quoting. The preview compares addressed principals against the local parent and warns when the reply adds or omits someone or the original audience is unavailable. Messages involving principals outside a known roster trigger a reminder to check your file before using `--all`. The reader never changes recipients or fetches history for this comparison.
 
