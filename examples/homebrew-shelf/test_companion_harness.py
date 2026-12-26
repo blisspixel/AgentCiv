@@ -76,6 +76,19 @@ class HomebrewShelfCompanionTests(unittest.TestCase):
         with self.assertRaises(harness.ShelfValidationError):
             harness.validate_shelf_entry(bad_perm)
 
+        nested_bad = dict(valid, metadata={"nested": {"paywall": True}})
+        with self.assertRaises(harness.ShelfValidationError):
+            harness.validate_shelf_entry(nested_bad)
+
+        agent_run = valid["opt_in_agent_playthrough"]
+        assert isinstance(agent_run, dict)
+        same_observer = dict(
+            valid,
+            opt_in_agent_playthrough={**agent_run, "observer": " human-player-1 "},
+        )
+        with self.assertRaises(harness.ShelfValidationError):
+            harness.validate_shelf_entry(same_observer)
+
     def test_three_lanes_bounded_pad_and_voluntary_stop_semantics(self) -> None:
         raw_sess = harness.BoundedControllerSession(
             lane="raw_av_controller",
@@ -120,6 +133,33 @@ class HomebrewShelfCompanionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             raw_sess.wait_frames(harness.MAX_WAIT_FRAMES + 1)
 
+        with self.assertRaises(ValueError):
+            harness.BoundedControllerSession(
+                lane="unknown_lane",
+                participation_mode="opt_in",
+                model_or_harness="test-a",
+            )
+        with self.assertRaises(ValueError):
+            harness.BoundedControllerSession(
+                lane="raw_av_controller",
+                participation_mode="forced",
+                model_or_harness="test-a",
+            )
+
+        # Paused and disconnected presses record uncertainty and missed inputs safely.
+        paused_sess = harness.BoundedControllerSession(
+            lane="raw_av_controller",
+            participation_mode="opt_in",
+            model_or_harness="test-p",
+        )
+        paused_sess.pause()
+        paused_sess.press("START")
+        self.assertEqual(paused_sess.metrics.state_uncertainty_count, 1)
+        paused_sess.disconnect()
+        paused_sess.press("START")
+        self.assertEqual(paused_sess.metrics.missed_inputs, 1)
+        paused_sess.wait_frames(1)
+
         # Calm listening and leaving are complete unscored outcomes.
         quiet_sess = harness.BoundedControllerSession(
             lane="spoiler_free_companion",
@@ -162,6 +202,31 @@ class HomebrewShelfCompanionTests(unittest.TestCase):
         with self.assertRaises(harness.CompanionIntegrityError) as ctrl_exc:
             harness.verify_companion_observation(newer_rendered, spoiled_controls)
         self.assertEqual(ctrl_exc.exception.code, "spoiler_leak")
+
+        # Lane leakage, build mismatch, and caption/focus mismatches fail closed.
+        raw_with_comp = fixture.observe("raw_av_controller", newer_rendered)
+        raw_with_comp["companion"] = {"focus": "PIER LANTERN UNLIT"}
+        with self.assertRaises(harness.CompanionIntegrityError) as raw_leak:
+            harness.verify_companion_observation(newer_rendered, raw_with_comp)
+        self.assertEqual(raw_leak.exception.code, "spoiler_leak")
+
+        sf_with_paced = fixture.observe("spoiler_free_companion", newer_rendered)
+        sf_with_paced["paced_help"] = {"paused_for_decision": True}
+        with self.assertRaises(harness.CompanionIntegrityError) as paced_leak:
+            harness.verify_companion_observation(newer_rendered, sf_with_paced)
+        self.assertEqual(paced_leak.exception.code, "spoiler_leak")
+
+        wrong_build = fixture.observe("spoiler_free_companion", newer_rendered)
+        wrong_build["build_sha256"] = "0" * 64
+        with self.assertRaises(harness.CompanionIntegrityError) as build_exc:
+            harness.verify_companion_observation(newer_rendered, wrong_build)
+        self.assertEqual(build_exc.exception.code, "stale_observation")
+
+        bad_caption = fixture.observe("spoiler_free_companion", newer_rendered)
+        bad_caption["companion"]["captions"] = ["UNRENDERED AUDIO"]  # type: ignore[index]
+        with self.assertRaises(harness.CompanionIntegrityError) as cap_exc:
+            harness.verify_companion_observation(newer_rendered, bad_caption)
+        self.assertEqual(cap_exc.exception.code, "spoiler_leak")
 
     def test_rehearsal_comparison_report_and_cli(self) -> None:
         report = harness.run_self_rehearsal()
