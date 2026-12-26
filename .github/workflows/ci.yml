@@ -318,7 +318,7 @@ jobs:
       - name: Require the notice records to match the lock
         run: python -m coverage run release/refresh_notices.py --check --no-compiler
       - name: Test the thin Python SDK and local stdio MCP server
-        run: python -m coverage run -a -m unittest discover -s sdk/python -p "test_*.py" -v
+        run: python -m coverage run -m unittest discover -s sdk/python -p "test_*.py" -v
       - name: Check Python coverage
         run: |
           python -m coverage combine
