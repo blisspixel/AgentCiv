@@ -3,11 +3,17 @@
 use std::process::Command;
 
 use agentciv_room::{
-    ExportMode, ExportScope, ObjectScope, OperationRequest, PrimitiveKind, RoomError,
+    ExportMode, ExportScope, ObjectScope, OperationRequest, PrimitiveKind, RenderFormat, RoomError,
     RoomOperation, RoomState, RoomStore, ThemeId, compare_thread_vs_room,
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tempfile::tempdir;
+
+fn file_sha256(path: &std::path::Path) -> Vec<u8> {
+    let bytes = std::fs::read(path).expect("read state file");
+    Sha256::digest(&bytes).to_vec()
+}
 
 fn req(
     op_id: &str,
@@ -685,4 +691,296 @@ fn cli_end_to_end_and_usage_errors() {
         .output()
         .expect("compare");
     assert_eq!(cmp.status.code(), Some(0));
+
+    // Render CLI (raw ascii, raw svg, json mode, and usage errors)
+    let render_ascii = Command::new(bin)
+        .args([
+            "render",
+            "--state",
+            state_str,
+            "--principal",
+            "agent:bob",
+            "--format",
+            "ascii",
+        ])
+        .output()
+        .expect("render ascii");
+    assert_eq!(render_ascii.status.code(), Some(0));
+    let ascii_text = String::from_utf8(render_ascii.stdout).expect("utf8 ascii");
+    assert!(ascii_text.contains("AGENTCIV ROOM STILL (ASCII)"));
+    assert!(ascii_text.contains("theme=quiet-observatory"));
+    assert!(ascii_text.contains("surface:worktable"));
+
+    let render_svg = Command::new(bin)
+        .args([
+            "render",
+            "--state",
+            state_str,
+            "--principal",
+            "agent:bob",
+            "--format",
+            "svg",
+            "--json",
+        ])
+        .output()
+        .expect("render svg json");
+    assert_eq!(render_svg.status.code(), Some(0));
+    let render_json: Value = serde_json::from_slice(&render_svg.stdout).expect("render json");
+    assert_eq!(render_json["outcome"], "ok");
+    assert_eq!(render_json["render"]["format"], "svg");
+    assert_eq!(
+        render_json["render"]["descriptions_are_content_not_authority"],
+        true
+    );
+    assert_eq!(render_json["render"]["self_contained"], true);
+
+    let bad_fmt = Command::new(bin)
+        .args([
+            "render",
+            "--state",
+            state_str,
+            "--principal",
+            "agent:bob",
+            "--format",
+            "html",
+            "--json",
+        ])
+        .output()
+        .expect("bad format");
+    assert_eq!(bad_fmt.status.code(), Some(2));
+}
+
+#[test]
+fn wave4_render_two_looks_svg_escaping_and_draft_omission() {
+    let mut station = RoomState::new(ThemeId::RainLitStation);
+    let mut obs_room = RoomState::new(ThemeId::QuietObservatory);
+
+    assert_eq!(
+        RenderFormat::from_str_id("ascii"),
+        Some(RenderFormat::Ascii)
+    );
+    assert_eq!(RenderFormat::from_str_id("svg"), Some(RenderFormat::Svg));
+    assert_eq!(RenderFormat::from_str_id("webp"), None);
+    assert_eq!(RenderFormat::Ascii.as_str(), "ascii");
+    assert_eq!(RenderFormat::Svg.as_str(), "svg");
+
+    let place_tricky = req(
+        "op-tricky-label",
+        "agent:alice",
+        Some(1),
+        RoomOperation::PlaceProp {
+            id: "prop:lantern-1".into(),
+            label: "Lantern <script>alert(1)</script> & \"Amber\" 'A'".into(),
+            primitive: PrimitiveKind::Lantern,
+            position: [10.0, 10.0, 1.2],
+            size: [0.5, 0.5, 1.0],
+            tint: "#FFD166".into(),
+            copy_permitted: true,
+            export_scope: ExportScope::RoomOnly,
+        },
+    );
+    station.apply(&place_tricky).expect("station place");
+    obs_room.apply(&place_tricky).expect("obs place");
+
+    let create_secret_draft = req(
+        "op-secret-draft",
+        "agent:alice",
+        Some(2),
+        RoomOperation::CreateDraft {
+            id: "draft:alice-secret".into(),
+            label: "Hidden Midnight Sketch".into(),
+            primitive: PrimitiveKind::Plinth,
+            position: [12.0, 12.0, 0.5],
+            size: [0.6, 0.6, 0.6],
+            tint: "#8ECAE6".into(),
+            audience: vec!["agent:alice".into()],
+        },
+    );
+    station.apply(&create_secret_draft).expect("station draft");
+    obs_room.apply(&create_secret_draft).expect("obs draft");
+
+    // Same scene rendered in two looks: identical geometry/IDs, distinct visual palettes.
+    let s_svg_bob = station
+        .render("agent:bob", RenderFormat::Svg)
+        .expect("station svg bob");
+    let o_svg_bob = obs_room
+        .render("agent:bob", RenderFormat::Svg)
+        .expect("obs svg bob");
+    assert_eq!(s_svg_bob.scene_version, 3);
+    assert_eq!(o_svg_bob.scene_version, 3);
+    assert_eq!(s_svg_bob.visible_object_ids, o_svg_bob.visible_object_ids);
+    assert!(
+        !s_svg_bob
+            .visible_object_ids
+            .contains(&"draft:alice-secret".to_owned())
+    );
+    assert!(!s_svg_bob.content.contains("draft:alice-secret"));
+    assert!(!s_svg_bob.content.contains("Hidden Midnight Sketch"));
+    assert_ne!(s_svg_bob.content, o_svg_bob.content);
+    assert!(s_svg_bob.content.contains("#0B132B"));
+    assert!(o_svg_bob.content.contains("#1C1917"));
+
+    // Authorized owner sees the draft in both SVG and ASCII.
+    let s_svg_alice = station
+        .render("agent:alice", RenderFormat::Svg)
+        .expect("station svg alice");
+    let s_ascii_alice = station
+        .render("agent:alice", RenderFormat::Ascii)
+        .expect("station ascii alice");
+    assert!(
+        s_svg_alice
+            .visible_object_ids
+            .contains(&"draft:alice-secret".to_owned())
+    );
+    assert!(s_svg_alice.content.contains("draft:alice-secret"));
+    assert!(s_ascii_alice.content.contains("draft:alice-secret"));
+    assert!(s_ascii_alice.content.contains("[D] draft:alice-secret"));
+
+    // Deterministic output across repeated renders.
+    assert_eq!(
+        station.render("agent:bob", RenderFormat::Svg).unwrap(),
+        s_svg_bob
+    );
+
+    // Accessible, escaped, self-contained SVG (zero <script>, zero external URLs).
+    let svg = &s_svg_bob.content;
+    assert!(svg.contains("role=\"img\""));
+    assert!(svg.contains("aria-labelledby=\"title desc\""));
+    assert!(svg.contains("<title id=\"title\">"));
+    assert!(svg.contains("<desc id=\"desc\">"));
+    assert!(svg.contains("id=\"exit-clearance\""));
+    assert!(svg.contains("surface:worktable"));
+    assert!(svg.contains("landmark:departures-board"));
+    assert!(svg.contains("landmark:quiet-seat"));
+    assert!(svg.contains("exit:concourse-gate"));
+    assert!(
+        svg.contains("&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;Amber&quot; &#39;A&#39;")
+    );
+    assert!(!svg.to_ascii_lowercase().contains("<script"));
+    assert!(!svg.to_ascii_lowercase().contains("onload="));
+    assert!(!svg.to_ascii_lowercase().contains("href="));
+    assert!(!svg.to_ascii_lowercase().contains("url("));
+    let stripped_ns = svg.replace("xmlns=\"http://www.w3.org/2000/svg\"", "");
+    for scheme in ["http://", "https://", "ftp://", "data:", "file://"] {
+        assert!(!stripped_ns.to_ascii_lowercase().contains(scheme));
+    }
+
+    // Tampered state with external URL in label is refused cleanly by render.
+    let mut tampered = station.clone();
+    tampered.objects.get_mut("prop:lantern-1").unwrap().label =
+        "https://remote.invalid/asset".into();
+    assert!(matches!(
+        tampered.render("agent:bob", RenderFormat::Svg),
+        Err(RoomError::ExternalUrlRefused { .. })
+    ));
+}
+
+#[test]
+fn wave4_preview_never_mutates_state_file_sha256() {
+    let bin = env!("CARGO_BIN_EXE_agentciv-room");
+    let dir = tempdir().expect("tempdir");
+    let state_path = dir.path().join("preview-check.json");
+    let state_str = state_path.to_str().expect("utf8 path");
+
+    let mut store = RoomStore::create(&state_path, ThemeId::RainLitStation).expect("create");
+    let place = place_lantern("op-prev-1", "agent:alice", "prop:table-lamp", true);
+    store.state_mut().apply(&place).expect("place");
+    store.save().expect("save");
+    let baseline_sha = file_sha256(&state_path);
+
+    // Valid preview + already-committed replay preview + refused previews via CLI must leave file byte-identical.
+    let valid_move = json!({
+        "op_id": "op-prev-move",
+        "principal": "agent:alice",
+        "expected_scene_version": 2,
+        "operation": {
+            "kind": "move_prop",
+            "id": "prop:table-lamp",
+            "expected_object_revision": 1,
+            "position": [11.0, 10.0, 1.2]
+        }
+    })
+    .to_string();
+    let out = Command::new(bin)
+        .args([
+            "preview",
+            "--state",
+            state_str,
+            "--request-json",
+            &valid_move,
+            "--json",
+        ])
+        .output()
+        .expect("preview valid");
+    assert_eq!(out.status.code(), Some(0));
+    let parsed: Value = serde_json::from_slice(&out.stdout).expect("parse preview");
+    assert_eq!(parsed["preview"]["mutated"], false);
+    assert_eq!(parsed["preview"]["already_committed"], false);
+    assert_eq!(parsed["preview"]["next_scene_version"], 3);
+    assert_eq!(file_sha256(&state_path), baseline_sha);
+
+    // Replay preview of already-committed op-prev-1 returns already_committed: true cleanly.
+    let replay_prev = store.state().preview(&place).expect("replay preview");
+    assert!(!replay_prev.mutated);
+    assert!(replay_prev.already_committed);
+    assert_eq!(replay_prev.next_scene_version, 2);
+
+    // Conflicting op_id on preview returns OpIdConflict without mutating disk.
+    let conflict_req = json!({
+        "op_id": "op-prev-1",
+        "principal": "agent:alice",
+        "operation": {
+            "kind": "move_prop",
+            "id": "prop:table-lamp",
+            "expected_object_revision": 1,
+            "position": [12.0, 12.0, 1.2]
+        }
+    })
+    .to_string();
+    let out_conflict = Command::new(bin)
+        .args([
+            "preview",
+            "--state",
+            state_str,
+            "--request-json",
+            &conflict_req,
+            "--json",
+        ])
+        .output()
+        .expect("preview conflict");
+    assert_eq!(out_conflict.status.code(), Some(1));
+    let conflict_json: Value = serde_json::from_slice(&out_conflict.stdout).expect("conflict json");
+    assert_eq!(conflict_json["error"]["code"], "op_id_conflict");
+    assert_eq!(file_sha256(&state_path), baseline_sha);
+
+    // Refused exit block preview leaves state file byte-identical.
+    let exit_req = json!({
+        "op_id": "op-prev-exit",
+        "principal": "agent:alice",
+        "operation": {
+            "kind": "place_prop",
+            "id": "prop:blocker",
+            "label": "Blocker",
+            "primitive": "box",
+            "position": [1.5, 1.5, 0.5],
+            "size": [0.5, 0.5, 0.5],
+            "tint": "#112233",
+            "copy_permitted": false,
+            "export_scope": "room_only"
+        }
+    })
+    .to_string();
+    let out_exit = Command::new(bin)
+        .args([
+            "preview",
+            "--state",
+            state_str,
+            "--request-json",
+            &exit_req,
+            "--json",
+        ])
+        .output()
+        .expect("preview exit");
+    assert_eq!(out_exit.status.code(), Some(1));
+    assert_eq!(file_sha256(&state_path), baseline_sha);
 }

@@ -4,7 +4,7 @@ Status: unreviewed `working-draft` research series, added 2026-12-14 against `ma
 
 ## What this directory is, and is not
 
-[Compare the first seventeen arguments](COMPARISONS.md) against rival explanations, cases that could change the conclusion and limits on what to collect.
+[Compare all thirty-two arguments](COMPARISONS.md) across Rounds 1 to 7 against rival explanations, cases that could change the conclusion and limits on what to collect.
 
 This directory holds thirty-two working papers, thirty-one long-form and one shorter seed paper, exploring open research questions about long-lived digital beings (persistent memory across months or years, autonomous action, substrate swaps, continuity across copies and forks, and non-centralized governance).
 

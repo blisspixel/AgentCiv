@@ -49,8 +49,49 @@ VALID_THEMES = {
 
 VALID_PRIMITIVES = {"box", "lantern", "plinth", "frame", "sign", "bench", "table", "archway"}
 VALID_EXPORT_SCOPES = {"room_only", "public_cleared"}
+VALID_RENDER_FORMATS = {"ascii", "svg"}
 URL_SCHEMES = ("http://", "https://", "ftp://", "data:", "file://")
 DISALLOWED_CONTROL_CHARS = {0x061C, 0xFEFF}
+SVG_WIDTH = 860
+SVG_BASE_HEIGHT = 620
+MAP_X = 40.0
+MAP_Y = 70.0
+MAP_PX_PER_M = 24.0
+
+THEME_PALETTES: dict[str, dict[str, str]] = {
+    "rain-lit-station": {
+        "bg": "#0B132B",
+        "floor": "#1C2541",
+        "grid": "#2A3B63",
+        "panel": "#111C38",
+        "border": "#3A506B",
+        "text": "#F8FAFC",
+        "muted": "#CBD5E1",
+        "exit_fill": "#1E3A8A",
+        "exit_stroke": "#60A5FA",
+        "object_stroke": "#E2E8F0",
+        "ascii_floor": ".",
+    },
+    "quiet-observatory": {
+        "bg": "#1C1917",
+        "floor": "#292524",
+        "grid": "#44403C",
+        "panel": "#231F1D",
+        "border": "#57534E",
+        "text": "#FAF5F0",
+        "muted": "#D6D3D1",
+        "exit_fill": "#365314",
+        "exit_stroke": "#A3E635",
+        "object_stroke": "#F5F5F4",
+        "ascii_floor": " ",
+    },
+}
+
+SCOPE_SHORT = {
+    "civic_fabric": "civic",
+    "common_workshop": "workshop",
+    "personal_draft": "draft",
+}
 
 
 @dataclass(frozen=True)
@@ -259,6 +300,108 @@ def _request_hash(req: dict[str, Any]) -> str:
     return hashlib.sha256(canonical).hexdigest()
 
 
+def _fmt1(val: float) -> str:
+    rounded = math.floor(val * 10.0 + 0.5) / 10.0 if val >= 0.0 else math.ceil(val * 10.0 - 0.5) / 10.0
+    clean = 0.0 if rounded == 0.0 else rounded
+    return f"{clean:.1f}"
+
+
+def _xml_escape(raw: str) -> str:
+    return (
+        raw.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+        .replace("'", "&#39;")
+    )
+
+
+def _validate_render_object(obj: dict[str, Any]) -> None:
+    validate_identifier(str(obj["id"]), "object_id")
+    validate_identifier(str(obj["author"]), "author")
+    validate_tint(str(obj["tint"]))
+    label = str(obj["label"])
+    if not label.strip():
+        raise RoomError("unsafe_text_refused", {"field": "label"})
+    lower = label.lower()
+    if any(scheme in lower for scheme in URL_SCHEMES):
+        raise RoomError("external_url_refused", {"field": "label"})
+    if any(_is_disallowed_text_char(ch) for ch in label):
+        raise RoomError("unsafe_text_refused", {"field": "label"})
+
+
+def _ascii_marker(obj: dict[str, Any]) -> str:
+    obj_id = str(obj["id"])
+    if obj_id == "exit:concourse-gate":
+        return "E"
+    if obj_id == "landmark:departures-board":
+        return "B"
+    if obj_id == "landmark:quiet-seat":
+        return "S"
+    if obj_id == "surface:worktable":
+        return "T"
+    scope = str(obj["scope"])
+    if scope == "civic_fabric":
+        return "L"
+    if scope == "common_workshop":
+        return "W"
+    return "D"
+
+
+def _cell_coord(val: float) -> int:
+    return int(max(0.0, min(19.0, math.floor(val))))
+
+
+def _footprint_range(center: float, size: float) -> tuple[int, int]:
+    min_c = _cell_coord(center - size * 0.5)
+    max_c = max(min_c, _cell_coord(center + size * 0.5 - 1e-9))
+    return min_c, max_c
+
+
+def _validate_request_shape(req: Any) -> dict[str, Any]:
+    if not isinstance(req, dict):
+        raise RoomError("invalid_identifier", {"detail": "request must be an object"})
+    op_id = req.get("op_id")
+    principal = req.get("principal")
+    if not isinstance(op_id, str) or not isinstance(principal, str):
+        raise RoomError("invalid_identifier", {"detail": "op_id and principal must be strings"})
+    validate_identifier(op_id, "op_id")
+    validate_identifier(principal, "principal")
+    expected_ver = req.get("expected_scene_version")
+    if expected_ver is not None and (type(expected_ver) is not int or expected_ver < 0):
+        raise RoomError("invalid_identifier", {"detail": "expected_scene_version must be an integer"})
+    op = req.get("operation")
+    if not isinstance(op, dict) or not isinstance(op.get("kind"), str):
+        raise RoomError("invalid_identifier", {"detail": "operation.kind must be a string"})
+    return req
+
+
+def _require_str_field(op: dict[str, Any], key: str) -> str:
+    val = op.get(key)
+    if not isinstance(val, str):
+        raise RoomError("invalid_identifier", {"detail": f"missing or invalid {key}"})
+    return val
+
+
+def _require_int_field(op: dict[str, Any], key: str) -> int:
+    val = op.get(key)
+    if type(val) is not int:
+        raise RoomError("invalid_identifier", {"detail": f"missing or invalid integer {key}"})
+    return val
+
+
+def _require_vec3_field(op: dict[str, Any], key: str) -> list[float]:
+    val = op.get(key)
+    if not isinstance(val, list) or len(val) != 3:
+        raise RoomError("out_of_bounds_refused", {"detail": f"expected 3D coordinates for {key}"})
+    out: list[float] = []
+    for item in val:
+        if not isinstance(item, (int, float)) or isinstance(item, bool):
+            raise RoomError("out_of_bounds_refused", {"detail": f"non-numeric coordinate in {key}"})
+        out.append(float(item))
+    return out
+
+
 class RoomState:
     """Headless authoritative spatial room state matching ``agentciv-room``."""
 
@@ -338,29 +481,35 @@ class RoomState:
         kind = op["kind"]
 
         if kind == "place_prop":
-            obj_id = str(op["id"])
+            obj_id = _require_str_field(op, "id")
             self._ensure_new_slot(obj_id)
-            validate_safe_label("label", str(op["label"]))
-            if op["primitive"] not in VALID_PRIMITIVES:
+            label = _require_str_field(op, "label")
+            validate_safe_label("label", label)
+            primitive = _require_str_field(op, "primitive")
+            if primitive not in VALID_PRIMITIVES:
                 raise RoomError("invalid_identifier", {"detail": "invalid primitive"})
-            if op["export_scope"] not in VALID_EXPORT_SCOPES:
+            export_scope = _require_str_field(op, "export_scope")
+            if export_scope not in VALID_EXPORT_SCOPES:
                 raise RoomError("invalid_identifier", {"detail": "invalid export_scope"})
-            validate_tint(str(op["tint"]))
-            pos = [float(x) for x in op["position"]]
-            size = [float(x) for x in op["size"]]
+            tint = _require_str_field(op, "tint")
+            validate_tint(tint)
+            pos = _require_vec3_field(op, "position")
+            size = _require_vec3_field(op, "size")
             validate_geometry(pos, size)
+            if type(op.get("copy_permitted")) is not bool:
+                raise RoomError("invalid_identifier", {"detail": "copy_permitted must be a boolean"})
             after = {
                 "id": obj_id,
-                "label": str(op["label"]),
+                "label": label,
                 "scope": "common_workshop",
-                "primitive": op["primitive"],
+                "primitive": primitive,
                 "position": pos,
                 "size": size,
-                "tint": str(op["tint"]),
+                "tint": tint,
                 "author": principal,
                 "revision": 1,
                 "copy_permitted": bool(op["copy_permitted"]),
-                "export_scope": op["export_scope"],
+                "export_scope": export_scope,
                 "audience": [],
                 "affordances": ["move", "tint", "inspect"],
                 "history": [
@@ -384,9 +533,10 @@ class RoomState:
             }
 
         if kind == "move_prop":
-            obj_id = str(op["id"])
-            existing = self._require_mutable(obj_id, principal, int(op["expected_object_revision"]))
-            pos = [float(x) for x in op["position"]]
+            obj_id = _require_str_field(op, "id")
+            expected_rev = _require_int_field(op, "expected_object_revision")
+            existing = self._require_mutable(obj_id, principal, expected_rev)
+            pos = _require_vec3_field(op, "position")
             validate_geometry(pos, existing["size"])
             next_rev = int(existing["revision"]) + 1
             updated = copy.deepcopy(existing)
@@ -413,9 +563,10 @@ class RoomState:
             }
 
         if kind == "tint_prop":
-            obj_id = str(op["id"])
-            existing = self._require_mutable(obj_id, principal, int(op["expected_object_revision"]))
-            tint = str(op["tint"])
+            obj_id = _require_str_field(op, "id")
+            expected_rev = _require_int_field(op, "expected_object_revision")
+            existing = self._require_mutable(obj_id, principal, expected_rev)
+            tint = _require_str_field(op, "tint")
             validate_tint(tint)
             next_rev = int(existing["revision"]) + 1
             updated = copy.deepcopy(existing)
@@ -442,8 +593,9 @@ class RoomState:
             }
 
         if kind == "copy_prop":
-            source_id = str(op["source_id"])
-            new_id = str(op["new_id"])
+            source_id = _require_str_field(op, "source_id")
+            new_id = _require_str_field(op, "new_id")
+            validate_identifier(source_id, "source_id")
             src = self.objects.get(source_id)
             if src is None:
                 raise RoomError("object_not_found", {"object_id": source_id})
@@ -454,7 +606,7 @@ class RoomState:
             if not src["copy_permitted"]:
                 raise RoomError("copy_not_permitted", {"object_id": source_id})
             self._ensure_new_slot(new_id)
-            pos = [float(x) for x in op["position"]]
+            pos = _require_vec3_field(op, "position")
             validate_geometry(pos, src["size"])
             copied = {
                 "id": new_id,
@@ -491,26 +643,36 @@ class RoomState:
             }
 
         if kind == "create_draft":
-            draft_id = str(op["id"])
+            draft_id = _require_str_field(op, "id")
             self._ensure_new_slot(draft_id)
-            validate_safe_label("label", str(op["label"]))
-            validate_tint(str(op["tint"]))
-            pos = [float(x) for x in op["position"]]
-            size = [float(x) for x in op["size"]]
+            label = _require_str_field(op, "label")
+            validate_safe_label("label", label)
+            primitive = _require_str_field(op, "primitive")
+            if primitive not in VALID_PRIMITIVES:
+                raise RoomError("invalid_identifier", {"detail": "invalid primitive"})
+            tint = _require_str_field(op, "tint")
+            validate_tint(tint)
+            pos = _require_vec3_field(op, "position")
+            size = _require_vec3_field(op, "size")
             validate_geometry(pos, size)
+            raw_audience = op.get("audience")
+            if not isinstance(raw_audience, list):
+                raise RoomError("invalid_identifier", {"detail": "audience must be a list"})
             members = {principal}
-            for member in op["audience"]:
-                validate_identifier(str(member), "audience")
-                members.add(str(member))
+            for member in raw_audience:
+                if not isinstance(member, str):
+                    raise RoomError("invalid_identifier", {"detail": "invalid audience"})
+                validate_identifier(member, "audience")
+                members.add(member)
             audience_sorted = sorted(members)
             draft = {
                 "id": draft_id,
-                "label": str(op["label"]),
+                "label": label,
                 "scope": "personal_draft",
-                "primitive": op["primitive"],
+                "primitive": primitive,
                 "position": pos,
                 "size": size,
-                "tint": str(op["tint"]),
+                "tint": tint,
                 "author": principal,
                 "revision": 1,
                 "copy_permitted": False,
@@ -538,7 +700,8 @@ class RoomState:
             }
 
         if kind == "promote_draft":
-            draft_id = str(op["draft_id"])
+            draft_id = _require_str_field(op, "draft_id")
+            validate_identifier(draft_id, "draft_id")
             draft_existing = self.objects.get(draft_id)
             if draft_existing is None:
                 raise RoomError("object_not_found", {"object_id": draft_id})
@@ -546,7 +709,7 @@ class RoomState:
                 raise RoomError("invalid_identifier", {"detail": "object is not a personal draft"})
             if not _can_access_draft(draft_existing, principal) or draft_existing["author"] != principal:
                 raise RoomError("draft_audience_forbidden", {"object_id": draft_id})
-            expected_rev = int(op["expected_object_revision"])
+            expected_rev = _require_int_field(op, "expected_object_revision")
             if int(draft_existing["revision"]) != expected_rev:
                 raise RoomError(
                     "revision_conflict",
@@ -556,12 +719,13 @@ class RoomState:
                         "actual": draft_existing["revision"],
                     },
                 )
-            if op["export_scope"] not in VALID_EXPORT_SCOPES:
+            export_scope = _require_str_field(op, "export_scope")
+            if export_scope not in VALID_EXPORT_SCOPES:
                 raise RoomError("invalid_identifier", {"detail": "invalid export_scope"})
             next_rev = int(draft_existing["revision"]) + 1
             promoted = copy.deepcopy(draft_existing)
             promoted["scope"] = "common_workshop"
-            promoted["export_scope"] = op["export_scope"]
+            promoted["export_scope"] = export_scope
             promoted["audience"] = []
             promoted["revision"] = next_rev
             promoted["history"].append(
@@ -584,7 +748,8 @@ class RoomState:
             }
 
         if kind == "undo_operation":
-            target_op_id = str(op["target_op_id"])
+            target_op_id = _require_str_field(op, "target_op_id")
+            validate_identifier(target_op_id, "target_op_id")
             target = next((d for d in self.deltas if d["op_id"] == target_op_id), None)
             if target is None or target["action"] == "undo_operation" or target["reverted"]:
                 raise RoomError("unknown_operation", {"op_id": target_op_id})
@@ -643,31 +808,47 @@ class RoomState:
 
     def preview(self, req: dict[str, Any]) -> dict[str, Any]:
         """Validate operation and return exact diff without mutating state."""
-        validate_identifier(str(req["op_id"]), "op_id")
-        validate_identifier(str(req["principal"]), "principal")
-        expected_ver = req.get("expected_scene_version")
+        validated = _validate_request_shape(req)
+        op_id = str(validated["op_id"])
+        req_hash = _request_hash(validated)
+        existing = self.receipts.get(op_id)
+        if existing is not None:
+            if existing["request_sha256"] != req_hash:
+                raise RoomError("op_id_conflict", {"op_id": op_id})
+            return {
+                "action": existing["action"],
+                "target_id": existing["target_id"],
+                "scene_version": self.scene_version,
+                "next_scene_version": self.scene_version,
+                "mutated": False,
+                "already_committed": True,
+                "before": None,
+                "after": copy.deepcopy(self.objects.get(existing["target_id"])),
+            }
+        expected_ver = validated.get("expected_scene_version")
         if expected_ver is not None and int(expected_ver) != self.scene_version:
             raise RoomError(
                 "scene_version_conflict",
                 {"expected": int(expected_ver), "actual": self.scene_version},
             )
-        t = self._plan_transition(req)
+        t = self._plan_transition(validated)
         return {
             "action": t["action"],
             "target_id": t["target_id"],
             "scene_version": self.scene_version,
             "next_scene_version": self.scene_version + 1,
+            "mutated": False,
+            "already_committed": False,
             "before": t["before"],
             "after": t["after"],
         }
 
     def apply(self, req: dict[str, Any]) -> dict[str, Any]:
         """Execute operation transactionally with idempotency on ``op_id``."""
-        op_id = str(req["op_id"])
-        principal = str(req["principal"])
-        validate_identifier(op_id, "op_id")
-        validate_identifier(principal, "principal")
-        req_hash = _request_hash(req)
+        validated = _validate_request_shape(req)
+        op_id = str(validated["op_id"])
+        principal = str(validated["principal"])
+        req_hash = _request_hash(validated)
 
         existing = self.receipts.get(op_id)
         if existing is not None:
@@ -677,14 +858,14 @@ class RoomState:
             replay["replayed"] = True
             return replay
 
-        expected_ver = req.get("expected_scene_version")
+        expected_ver = validated.get("expected_scene_version")
         if expected_ver is not None and int(expected_ver) != self.scene_version:
             raise RoomError(
                 "scene_version_conflict",
                 {"expected": int(expected_ver), "actual": self.scene_version},
             )
 
-        t = self._plan_transition(req)
+        t = self._plan_transition(validated)
         next_version = self.scene_version + 1
         if t["mark_reverted"] is not None:
             for d in self.deltas:
@@ -830,6 +1011,209 @@ class RoomState:
             "objects": objects,
         }
 
+    def render(self, principal: str, fmt: str) -> dict[str, Any]:
+        """Render a deterministic, self-contained ASCII or SVG still at exact scene_version."""
+        validate_identifier(principal, "principal")
+        if fmt not in VALID_RENDER_FORMATS:
+            raise RoomError("invalid_identifier", {"detail": f"unknown render format: {fmt}"})
+        visible: list[dict[str, Any]] = []
+        for obj_id in sorted(self.objects):
+            obj = self.objects[obj_id]
+            if obj["scope"] == "personal_draft" and not _can_access_draft(obj, principal):
+                continue
+            _validate_render_object(obj)
+            visible.append(obj)
+        visible_ids = [str(obj["id"]) for obj in visible]
+        content = (
+            self._render_ascii(principal, visible)
+            if fmt == "ascii"
+            else self._render_svg(principal, visible)
+        )
+        return {
+            "format": fmt,
+            "room_format": ROOM_FORMAT,
+            "theme": self.theme,
+            "scene_version": self.scene_version,
+            "principal": principal,
+            "descriptions_are_content_not_authority": True,
+            "self_contained": True,
+            "visible_object_ids": visible_ids,
+            "content": content,
+        }
+
+    def _ordered_for_draw(self, visible: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        tier_map = {"civic_fabric": 0, "common_workshop": 1, "personal_draft": 2}
+        return sorted(
+            visible,
+            key=lambda obj: (
+                tier_map[str(obj["scope"])],
+                int(math.floor(float(obj["position"][2]) * 1000.0 + 0.5)),
+                str(obj["id"]),
+            ),
+        )
+
+    def _render_ascii(self, principal: str, visible: list[dict[str, Any]]) -> str:
+        palette = THEME_PALETTES[self.theme]
+        look = VALID_THEMES[self.theme]
+        grid = [[palette["ascii_floor"] for _ in range(20)] for _ in range(20)]
+        for row_idx in range(3):
+            for col_idx in range(3):
+                grid[row_idx][col_idx] = ":"
+        for obj in self._ordered_for_draw(visible):
+            marker = _ascii_marker(obj)
+            if obj["scope"] == "civic_fabric" and obj["id"] != "exit:concourse-gate":
+                c0, c1 = _footprint_range(float(obj["position"][0]), float(obj["size"][0]))
+                r0, r1 = _footprint_range(float(obj["position"][1]), float(obj["size"][1]))
+                for r in range(r0, r1 + 1):
+                    for c in range(c0, c1 + 1):
+                        grid[r][c] = marker
+            else:
+                cx = _cell_coord(float(obj["position"][0]))
+                cy = _cell_coord(float(obj["position"][1]))
+                grid[cy][cx] = marker
+
+        lines = [
+            "AGENTCIV ROOM STILL (ASCII)",
+            f"format={ROOM_FORMAT} theme={self.theme} scene_version={self.scene_version} principal={principal}",
+            f"look={look['lighting']} contrast={look['contrast_note']}",
+            f"summary={look['summary']}",
+            "policy: descriptions_are_content_not_authority=true self_contained=true",
+            f"exit_clearance=x:{_fmt1(EXIT_CLEARANCE_X[0])}..{_fmt1(EXIT_CLEARANCE_X[1])} y:{_fmt1(EXIT_CLEARANCE_Y[0])}..{_fmt1(EXIT_CLEARANCE_Y[1])}",
+            "     0 0 0 0 0 0 0 0 0 0 1 1 1 1 1 1 1 1 1 1",
+            "     0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9",
+            "    +-----------------------------------------+",
+        ]
+        for row_idx, row in enumerate(grid):
+            lines.append(f"{row_idx:02d}  |" + "".join(f" {ch}" for ch in row) + " |")
+        lines.append("    +-----------------------------------------+")
+        lines.append(
+            "legend: E=exit B=departures_board S=quiet_seat T=worktable W=workshop_prop D=authorized_draft :=exit_clearance"
+        )
+        lines.append(f"objects ({len(visible)}):")
+        for obj in visible:
+            pos = obj["position"]
+            size = obj["size"]
+            lines.append(
+                f"  - [{_ascii_marker(obj)}] {obj['id']} | scope={obj['scope']} | primitive={obj['primitive']} | "
+                f"rev={obj['revision']} | pos=({_fmt1(float(pos[0]))},{_fmt1(float(pos[1]))},{_fmt1(float(pos[2]))}) | "
+                f"size=({_fmt1(float(size[0]))},{_fmt1(float(size[1]))},{_fmt1(float(size[2]))}) | "
+                f"tint={obj['tint']} | author={obj['author']} | label={obj['label']}"
+            )
+        return "\n".join(lines) + "\n"
+
+    def _render_svg(self, principal: str, visible: list[dict[str, Any]]) -> str:
+        palette = THEME_PALETTES[self.theme]
+        look = VALID_THEMES[self.theme]
+        svg_height = max(SVG_BASE_HEIGHT, 120 + len(visible) * 34)
+        panel_height = svg_height - 120
+        esc_theme = _xml_escape(self.theme)
+        esc_principal = _xml_escape(principal)
+        esc_lighting = _xml_escape(look["lighting"])
+        esc_contrast = _xml_escape(look["contrast_note"])
+        esc_summary = _xml_escape(look["summary"])
+
+        lines = [
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {SVG_WIDTH} {svg_height}" width="{SVG_WIDTH}" height="{svg_height}" role="img" aria-labelledby="title desc">',
+            f'  <title id="title">AgentCiv Room Still - {esc_theme} (scene_version {self.scene_version})</title>',
+            f'  <desc id="desc">{esc_summary} Lighting: {esc_lighting}. Contrast: {esc_contrast}. Exit clearance zone: x 0.0..3.0m, y 0.0..3.0m. Visible objects at scene_version {self.scene_version} for {esc_principal}: {len(visible)}. Descriptions and visual labels are content, never authority.</desc>',
+            f'  <rect x="0" y="0" width="{SVG_WIDTH}" height="{svg_height}" fill="{palette["bg"]}"/>',
+            f'  <text x="40" y="28" fill="{palette["text"]}" font-family="monospace" font-size="15" font-weight="bold">AgentCiv Room Still | {esc_theme} | scene_version={self.scene_version} | principal={esc_principal}</text>',
+            f'  <text x="40" y="48" fill="{palette["muted"]}" font-family="monospace" font-size="11">look={esc_lighting} | contrast={esc_contrast}</text>',
+            f'  <rect x="40" y="70" width="480" height="480" rx="6" fill="{palette["floor"]}" stroke="{palette["border"]}" stroke-width="2"/>',
+        ]
+        for step in range(2, 19, 2):
+            offset = MAP_X + float(step) * MAP_PX_PER_M
+            y_offset = MAP_Y + float(step) * MAP_PX_PER_M
+            lines.append(
+                f'  <line x1="{_fmt1(offset)}" y1="70" x2="{_fmt1(offset)}" y2="550" stroke="{palette["grid"]}" stroke-width="1"/>'
+            )
+            lines.append(
+                f'  <line x1="40" y1="{_fmt1(y_offset)}" x2="520" y2="{_fmt1(y_offset)}" stroke="{palette["grid"]}" stroke-width="1"/>'
+            )
+
+        lines.append('  <g id="atmosphere">')
+        if self.theme == "rain-lit-station":
+            for idx in range(8):
+                x1 = 68 + idx * 56
+                x2 = x1 - 18
+                y1 = 84 + (idx % 3) * 130
+                y2 = y1 + 48
+                lines.append(
+                    f'    <line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="#3A506B" stroke-width="1.5" stroke-opacity="0.45"/>'
+                )
+            lines.append('    <circle cx="184.0" cy="106.0" r="42.0" fill="#F59E0B" fill-opacity="0.12"/>')
+            lines.append('    <circle cx="280.0" cy="310.0" r="52.0" fill="#FFD166" fill-opacity="0.10"/>')
+        else:
+            lines.append('    <circle cx="280.0" cy="310.0" r="190.0" fill="none" stroke="#57534E" stroke-width="1" stroke-dasharray="6,6"/>')
+            lines.append('    <circle cx="280.0" cy="310.0" r="110.0" fill="none" stroke="#57534E" stroke-width="1" stroke-dasharray="4,6"/>')
+            lines.append('    <circle cx="280.0" cy="310.0" r="44.0" fill="#F59E0B" fill-opacity="0.14"/>')
+            lines.append('    <circle cx="400.0" cy="142.0" r="32.0" fill="#FBBF24" fill-opacity="0.10"/>')
+        lines.append("  </g>")
+
+        lines.append(
+            f'  <rect id="exit-clearance" x="40" y="70" width="72" height="72" fill="{palette["exit_fill"]}" fill-opacity="0.35" stroke="{palette["exit_stroke"]}" stroke-width="2" stroke-dasharray="6,4"/>'
+        )
+        lines.append(
+            f'  <text x="46" y="84" fill="{palette["exit_stroke"]}" font-family="monospace" font-size="10">EXIT CLEAR</text>'
+        )
+
+        for obj in self._ordered_for_draw(visible):
+            pos = obj["position"]
+            size = obj["size"]
+            w = max(10.0, float(size[0]) * MAP_PX_PER_M)
+            h = max(10.0, float(size[1]) * MAP_PX_PER_M)
+            cx = MAP_X + float(pos[0]) * MAP_PX_PER_M
+            cy = MAP_Y + float(pos[1]) * MAP_PX_PER_M
+            rx = cx - w * 0.5
+            ry = cy - h * 0.5
+            text_y = max(84.0, ry - 4.0)
+            esc_id = _xml_escape(str(obj["id"]))
+            esc_tint = _xml_escape(str(obj["tint"]))
+            dash = ' stroke-dasharray="4,3"' if obj["scope"] == "personal_draft" else ""
+            lines.append(
+                f'  <g data-id="{esc_id}" data-scope="{obj["scope"]}" data-revision="{obj["revision"]}">'
+            )
+            if obj["primitive"] == "lantern":
+                halo_r = max(w, h) * 1.1
+                lines.append(
+                    f'    <circle cx="{_fmt1(cx)}" cy="{_fmt1(cy)}" r="{_fmt1(halo_r)}" fill="{esc_tint}" fill-opacity="0.22"/>'
+                )
+            lines.append(
+                f'    <rect x="{_fmt1(rx)}" y="{_fmt1(ry)}" width="{_fmt1(w)}" height="{_fmt1(h)}" rx="3" fill="{esc_tint}" fill-opacity="0.85" stroke="{palette["object_stroke"]}" stroke-width="1.5"{dash}/>'
+            )
+            lines.append(
+                f'    <text x="{_fmt1(cx)}" y="{_fmt1(text_y)}" text-anchor="middle" fill="{palette["text"]}" font-family="monospace" font-size="10">{esc_id} r{obj["revision"]}</text>'
+            )
+            lines.append("  </g>")
+
+        lines.append(
+            f'  <rect x="538" y="70" width="302" height="{panel_height}" rx="6" fill="{palette["panel"]}" stroke="{palette["border"]}" stroke-width="1.5"/>'
+        )
+        lines.append(
+            f'  <text x="552" y="92" fill="{palette["text"]}" font-family="monospace" font-size="12" font-weight="bold">OBJECTS AT REV {self.scene_version}</text>'
+        )
+        for idx, obj in enumerate(visible):
+            ly = 118 + idx * 34
+            pos = obj["position"]
+            esc_id = _xml_escape(str(obj["id"]))
+            esc_label = _xml_escape(str(obj["label"]))
+            esc_tint = _xml_escape(str(obj["tint"]))
+            scope_short = SCOPE_SHORT[str(obj["scope"])]
+            lines.append(
+                f'  <rect x="552" y="{ly - 10}" width="10" height="10" rx="2" fill="{esc_tint}" stroke="{palette["object_stroke"]}" stroke-width="1"/>'
+            )
+            lines.append(
+                f'  <text x="570" y="{ly}" fill="{palette["text"]}" font-family="monospace" font-size="11">{esc_id} (rev {obj["revision"]}, {scope_short})</text>'
+            )
+            lines.append(
+                f'  <text x="570" y="{ly + 13}" fill="{palette["muted"]}" font-family="monospace" font-size="10">{esc_label} @ ({_fmt1(float(pos[0]))},{_fmt1(float(pos[1]))},{_fmt1(float(pos[2]))})</text>'
+            )
+        lines.append(
+            f'  <text x="40" y="{svg_height - 20}" fill="{palette["muted"]}" font-family="monospace" font-size="11">descriptions_are_content_not_authority=true | self_contained=true | camera=none | presence=none</text>'
+        )
+        lines.append("</svg>")
+        return "\n".join(lines) + "\n"
+
 
 class RoomStore:
     """Atomic JSON file persistence for ``RoomState`` without camera/presence."""
@@ -929,7 +1313,7 @@ def main(argv: list[str] | None = None) -> int:
         return _usage_err("missing subcommand", False)
     cmd = args[0]
     if cmd in ("--help", "-h"):
-        print("usage: agentciv-room <init|observe|inspect|preview|apply|deltas|export|compare-thread-vs-room>")
+        print("usage: agentciv-room <init|observe|inspect|render|preview|apply|deltas|export|compare-thread-vs-room>")
         return 0
 
     opts: dict[str, str] = {}
@@ -939,7 +1323,7 @@ def main(argv: list[str] | None = None) -> int:
         arg = args[idx]
         if arg == "--json":
             idx += 1
-        elif arg in ("--state", "--principal", "--id", "--theme", "--request-json", "--since", "--mode"):
+        elif arg in ("--state", "--principal", "--id", "--theme", "--request-json", "--since", "--mode", "--format"):
             if idx + 1 >= len(args) or args[idx + 1].startswith("--"):
                 return _usage_err(f"missing {arg} value", json_mode)
             opts[arg] = args[idx + 1]
@@ -985,6 +1369,20 @@ def main(argv: list[str] | None = None) -> int:
             store = RoomStore.open(state_path)
             obj = store.state.inspect(principal, obj_id)
             print(json.dumps({"outcome": "ok", "object": obj}) if json_mode else f"{obj['id']} rev={obj['revision']}")
+            return 0
+        if cmd == "render":
+            principal = opts.get("--principal")
+            fmt = opts.get("--format")
+            if not principal or not fmt:
+                return _usage_err("render requires --state PATH --principal ID --format ascii|svg", json_mode)
+            if fmt not in VALID_RENDER_FORMATS:
+                return _usage_err(f"unknown --format: {fmt}", json_mode)
+            store = RoomStore.open(state_path)
+            still = store.state.render(principal, fmt)
+            if json_mode:
+                print(json.dumps({"outcome": "ok", "render": still}))
+            else:
+                sys.stdout.write(still["content"])
             return 0
         if cmd == "preview":
             req_raw = opts.get("--request-json")

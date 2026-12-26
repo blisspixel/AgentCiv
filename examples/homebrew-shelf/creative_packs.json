@@ -1,0 +1,557 @@
+{
+  "format": "agentciv-homebrew-creative-packs/0.1-example",
+  "status": "reviewed_fictional_fixtures_only",
+  "live_curated_shelf": false,
+  "disclosure": "Reviewed fictional creative pack definitions for local #403 validation and voluntary room-invitation card export. None of these entries are live curated shelf listings, hosted emulators, paywalls, or public ROM releases. Passing validation never grants publishing permission.",
+  "packs": [
+    {
+      "id": "harbor-beacon-arcade",
+      "fictional_example": true,
+      "live_curated_shelf": false,
+      "review_status": "reviewed_fictional_fixture",
+      "pack_kind": "interactive_arcade",
+      "build_id": "build:harbor-beacon-v1",
+      "shelf_entry": {
+        "id": "harbor-beacon-arcade",
+        "title": "Harbor Beacon (Fictional Arcade Pack)",
+        "maker_go_ahead": true,
+        "cleared_material": true,
+        "exact_build_receipt": {
+          "repo": "https://example.invalid/fictional-makers/harbor-beacon",
+          "commit_or_tag": "v1.0.0-fictional",
+          "artifact_sha256": "1f8581cd6d949e6fc8bf39a864e13096b181213658b95c5f5aaba8f012b27756"
+        },
+        "human_playthrough": {
+          "observer": "fictional-human-reviewer-1",
+          "date": "2026-12-25",
+          "notes": "Walked through title, pier lantern, and calm harbor waves on local reference pad fixture.",
+          "feeling_note": "Relaxed arcade pacing where pressing B lets a visitor sit by the water without chasing a target score."
+        },
+        "opt_in_agent_playthrough": {
+          "observer": "fictional-opt-in-agent-1",
+          "date": "2026-12-25",
+          "notes": "Visited spoiler_free_companion lane, toggled pier lantern, paused to verify pad clear, and exited cleanly.",
+          "feeling_note": "Visible text, focus, and control cues matched each screen frame without off-screen leaks."
+        },
+        "known_limits": "Fictional single-player NTSC timing fixture; no live emulator binary, audio waveform stream, or public shelf listing.",
+        "start_stop_instructions": "Press START to open the pier or B to sit by the waves. Trigger pause or stop at any frame to clear held inputs immediately.",
+        "hardware_emulator_support": "Synthetic Python frame fixture modeling a 1-pad NTSC layout; no emulator or ROM image is embedded.",
+        "source_build_url": "https://example.invalid/fictional-makers/harbor-beacon#build"
+      },
+      "consent_clearance": {
+        "maker_handle": "fictional-maker:kestrel-cart",
+        "maker_consent_statement": "Fictional maker consent recorded for static catalog validation and voluntary room-invitation cards only.",
+        "material_clearance": "original_fictional",
+        "license": "MIT",
+        "rights_scope": "static_catalog_and_invitation_card_only",
+        "separate_artifact_release_checked": true,
+        "publishing_permission_granted": false
+      },
+      "participation_terms": {
+        "participation_mode_default": "opt_in",
+        "assigned_qa_kept_separate": true,
+        "scored": false,
+        "forced_onward_queue": false,
+        "engagement_nudges": false,
+        "no_access_penalty_on_decline": true,
+        "decision_cadence_frames": 4,
+        "boundary_cue_kind": "frame_and_scene",
+        "supported_lanes": [
+          "raw_av_controller",
+          "spoiler_free_companion",
+          "paced_decision_pause"
+        ],
+        "offered_actions": [
+          "watch_or_listen",
+          "play",
+          "ask_for_hint",
+          "hand_off_control",
+          "start_over",
+          "pause",
+          "stop",
+          "decline"
+        ],
+        "unscored_outcomes": [
+          "decline",
+          "pause",
+          "stop",
+          "quiet_listening"
+        ]
+      },
+      "room_wiring": {
+        "target_room_theme": "rain-lit-station",
+        "room_anchor_id": "surface:worktable",
+        "companion_lane": "spoiler_free_companion",
+        "wiring_mode": "read_only_invitation_card",
+        "embeds_emulator": false,
+        "embeds_paywall": false,
+        "grants_room_write_authority": false,
+        "grants_publishing_permission": false,
+        "descriptions_are_content_not_authority": true,
+        "invitation_blurb": "Optional Harbor Beacon card pinned beside the concourse worktable: watch the waves, light the pier lantern, pause, or leave at any frame.",
+        "allowed_hint_topics": [
+          "visible_controls",
+          "pause_and_stop",
+          "quiet_listening_option"
+        ]
+      },
+      "fixture_spec": {
+        "initial_scene": "title",
+        "forbidden_secrets": [
+          "SECRET_GALE_7",
+          "OPTIMAL_COMBO_A_UP_B"
+        ],
+        "scenes": {
+          "title": {
+            "screen_lines": [
+              "HARBOR BEACON V1",
+              "PRESS START TO SAIL OR B TO LISTEN",
+              "CONTROLS: START A B ARROWS"
+            ],
+            "audio_caption": "AUDIO: SOFT BELL CHIME",
+            "phase": "TITLE_READY",
+            "focus": "PRESS START TO SAIL OR B TO LISTEN",
+            "visible_controls": [
+              "START",
+              "B"
+            ],
+            "transitions": {
+              "START": "pier",
+              "B": "harbor_calm"
+            }
+          },
+          "pier": {
+            "screen_lines": [
+              "WOODEN PIER AT DUSK",
+              "PIER LANTERN UNLIT",
+              "A: LIGHT BEACON  DOWN: SIT BY WAVES"
+            ],
+            "audio_caption": "AUDIO: WOODEN CREAK AND SURF",
+            "phase": "PIER_CHOICE",
+            "focus": "PIER LANTERN UNLIT",
+            "visible_controls": [
+              "A",
+              "DOWN"
+            ],
+            "transitions": {
+              "A": "lantern",
+              "DOWN": "harbor_calm"
+            }
+          },
+          "lantern": {
+            "screen_lines": [
+              "BEACON LIT",
+              "WARM AMBER SIGNAL OVER BAY",
+              "B: REST BY HARBOR"
+            ],
+            "audio_caption": "AUDIO: STEADY LOW HORN",
+            "phase": "BEACON_GLOW",
+            "focus": "BEACON LIT",
+            "visible_controls": [
+              "B"
+            ],
+            "transitions": {
+              "B": "harbor_calm"
+            }
+          },
+          "harbor_calm": {
+            "screen_lines": [
+              "HARBOR WAVES",
+              "QUIET WATER AT NIGHT",
+              "A: RETURN TO PIER"
+            ],
+            "audio_caption": "AUDIO: GENTLE WASH ON STONES",
+            "phase": "AMBIENT_LISTENING",
+            "focus": "HARBOR WAVES",
+            "visible_controls": [
+              "A"
+            ],
+            "transitions": {
+              "A": "pier"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "tidepool-chiptune-listening",
+      "fictional_example": true,
+      "live_curated_shelf": false,
+      "review_status": "reviewed_fictional_fixture",
+      "pack_kind": "ambient_listening",
+      "build_id": "build:tidepool-chiptune-v1",
+      "shelf_entry": {
+        "id": "tidepool-chiptune-listening",
+        "title": "Tidepool Chiptune Suite (Fictional Listening Pack)",
+        "maker_go_ahead": true,
+        "cleared_material": true,
+        "exact_build_receipt": {
+          "repo": "https://example.invalid/fictional-makers/tidepool-suite",
+          "commit_or_tag": "v0.4.0-fictional",
+          "artifact_sha256": "3383352d89e3816237b3c15953b2b8fe48b882f52a54b30fbe677d970c7de7f7"
+        },
+        "human_playthrough": {
+          "observer": "fictional-human-listener-1",
+          "date": "2026-12-25",
+          "notes": "Listened across two song-boundary captions and chose still_bench without additional pad presses.",
+          "feeling_note": "Slow measure-aligned captions make quiet listening feel complete with zero pressure to advance."
+        },
+        "opt_in_agent_playthrough": {
+          "observer": "fictional-opt-in-agent-2",
+          "date": "2026-12-25",
+          "notes": "Tested paced_decision_pause lane at 32-frame cadence, verified audio caption alignment, and exited voluntarily.",
+          "feeling_note": "Song-boundary cues kept state unambiguous without prompting unnecessary inputs."
+        },
+        "known_limits": "Fictional caption-only listening fixture; no live PCM audio synthesis or public directory entry.",
+        "start_stop_instructions": "Press A at a song boundary to step movements, press B to rest on the bench, or stay quiet/stop at any time.",
+        "hardware_emulator_support": "Synthetic slow-cadence caption fixture modeling an NSF/2A03 listening cart; no emulator embedded.",
+        "source_build_url": "https://example.invalid/fictional-makers/tidepool-suite#build"
+      },
+      "consent_clearance": {
+        "maker_handle": "fictional-maker:tidepool-sound",
+        "maker_consent_statement": "Fictional composer consent for static listening-pack schema checks and voluntary room invitations.",
+        "material_clearance": "cleared_cc0",
+        "license": "CC0-1.0",
+        "rights_scope": "static_catalog_and_invitation_card_only",
+        "separate_artifact_release_checked": true,
+        "publishing_permission_granted": false
+      },
+      "participation_terms": {
+        "participation_mode_default": "opt_in",
+        "assigned_qa_kept_separate": true,
+        "scored": false,
+        "forced_onward_queue": false,
+        "engagement_nudges": false,
+        "no_access_penalty_on_decline": true,
+        "decision_cadence_frames": 32,
+        "boundary_cue_kind": "song_boundary_caption",
+        "supported_lanes": [
+          "raw_av_controller",
+          "spoiler_free_companion",
+          "paced_decision_pause"
+        ],
+        "offered_actions": [
+          "watch_or_listen",
+          "play",
+          "ask_for_hint",
+          "hand_off_control",
+          "start_over",
+          "pause",
+          "stop",
+          "decline"
+        ],
+        "unscored_outcomes": [
+          "decline",
+          "pause",
+          "stop",
+          "quiet_listening"
+        ]
+      },
+      "room_wiring": {
+        "target_room_theme": "quiet-observatory",
+        "room_anchor_id": "landmark:quiet-seat",
+        "companion_lane": "paced_decision_pause",
+        "wiring_mode": "read_only_invitation_card",
+        "embeds_emulator": false,
+        "embeds_paywall": false,
+        "grants_room_write_authority": false,
+        "grants_publishing_permission": false,
+        "descriptions_are_content_not_authority": true,
+        "invitation_blurb": "Optional listening invitation beside the observatory quiet seat: stay still for one movement, pause, or leave with no score.",
+        "allowed_hint_topics": [
+          "song_boundary_caption",
+          "quiet_listening_option",
+          "pause_and_stop"
+        ]
+      },
+      "fixture_spec": {
+        "initial_scene": "title",
+        "forbidden_secrets": [
+          "HIDDEN_TRACK_9",
+          "SECRET_TEMPO_UNLOCK"
+        ],
+        "scenes": {
+          "title": {
+            "screen_lines": [
+              "TIDEPOOL SUITE V1",
+              "A: PLAY MOVEMENT ONE  B: REST ON BENCH",
+              "OR STAY QUIET TO LISTEN IN PLACE"
+            ],
+            "audio_caption": "AUDIO: GENTLE HARBOR SWELL",
+            "phase": "LISTENING_READY",
+            "focus": "A: PLAY MOVEMENT ONE OR B: REST",
+            "visible_controls": [
+              "A",
+              "B"
+            ],
+            "transitions": {
+              "A": "movement_one",
+              "B": "still_bench"
+            }
+          },
+          "movement_one": {
+            "screen_lines": [
+              "MOVEMENT 1: LOW TIDE PRELUDE",
+              "SONG BOUNDARY: MEASURE 8 OF 16",
+              "A: NEXT MOVEMENT  B: PAUSE ON BENCH"
+            ],
+            "audio_caption": "AUDIO: SOFT TRIANGLE ARP C-G-E",
+            "phase": "SONG_BOUNDARY_1",
+            "focus": "LOW TIDE PRELUDE",
+            "visible_controls": [
+              "A",
+              "B"
+            ],
+            "transitions": {
+              "A": "movement_two",
+              "B": "still_bench"
+            }
+          },
+          "movement_two": {
+            "screen_lines": [
+              "MOVEMENT 2: NIGHT PIER ECHO",
+              "SONG BOUNDARY: MEASURE 16 OF 16",
+              "A: LOOP PRELUDE  B: REST QUIETLY"
+            ],
+            "audio_caption": "AUDIO: WARM PULSE CHORD CADENCE",
+            "phase": "SONG_BOUNDARY_2",
+            "focus": "NIGHT PIER ECHO",
+            "visible_controls": [
+              "A",
+              "B"
+            ],
+            "transitions": {
+              "A": "movement_one",
+              "B": "still_bench"
+            }
+          },
+          "still_bench": {
+            "screen_lines": [
+              "STILL OBSERVATORY BENCH",
+              "LISTENING WITHOUT INPUT",
+              "A: RETURN TO SUITE"
+            ],
+            "audio_caption": "AUDIO: ROOM TONE AND DISTANT BELL",
+            "phase": "AMBIENT_LISTENING",
+            "focus": "LISTENING WITHOUT INPUT",
+            "visible_controls": [
+              "A"
+            ],
+            "transitions": {
+              "A": "title"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "lantern-sketch-cartridge",
+      "fictional_example": true,
+      "live_curated_shelf": false,
+      "review_status": "reviewed_fictional_fixture",
+      "pack_kind": "creative_cartridge",
+      "build_id": "build:lantern-sketch-v1",
+      "shelf_entry": {
+        "id": "lantern-sketch-cartridge",
+        "title": "Lantern Sketch Cartridge (Fictional Studio Pack)",
+        "maker_go_ahead": true,
+        "cleared_material": true,
+        "exact_build_receipt": {
+          "repo": "https://example.invalid/fictional-makers/lantern-sketch",
+          "commit_or_tag": "v0.2.1-fictional",
+          "artifact_sha256": "ea9c15638fffc4efe800dbe7448b916a5bbabab7bbfb6ebdf193c1ebbcd9b467"
+        },
+        "human_playthrough": {
+          "observer": "fictional-human-artist-1",
+          "date": "2026-12-25",
+          "notes": "Swapped between amber and indigo tile swatches and opened local credit card without uploading anything.",
+          "feeling_note": "Low-friction pixel swatch exploration where handing off or stopping leaves no unfinished penalty."
+        },
+        "opt_in_agent_playthrough": {
+          "observer": "fictional-opt-in-agent-3",
+          "date": "2026-12-25",
+          "notes": "Inspected canvas controls in spoiler_free_companion lane, recorded amber swatch note, paused, and declined further prompts.",
+          "feeling_note": "Available D-pad palette switches were clear and reversible at every step."
+        },
+        "known_limits": "Fictional creative tile-sketch fixture; no shared network canvas, public upload endpoint, or deployed shelf entry.",
+        "start_stop_instructions": "Press START to open canvas, UP/DOWN to browse swatches, B for credits, or pause/stop at any time.",
+        "hardware_emulator_support": "Synthetic 8x8 tile-swatch frame fixture; no emulator runtime or ROM download hosted.",
+        "source_build_url": "https://example.invalid/fictional-makers/lantern-sketch#build"
+      },
+      "consent_clearance": {
+        "maker_handle": "fictional-maker:lantern-pixel",
+        "maker_consent_statement": "Fictional author consent for local creative pack validation and voluntary room-invitation export.",
+        "material_clearance": "cleared_open_source",
+        "license": "MIT",
+        "rights_scope": "static_catalog_and_invitation_card_only",
+        "separate_artifact_release_checked": true,
+        "publishing_permission_granted": false
+      },
+      "participation_terms": {
+        "participation_mode_default": "opt_in",
+        "assigned_qa_kept_separate": true,
+        "scored": false,
+        "forced_onward_queue": false,
+        "engagement_nudges": false,
+        "no_access_penalty_on_decline": true,
+        "decision_cadence_frames": 12,
+        "boundary_cue_kind": "sketch_step_caption",
+        "supported_lanes": [
+          "raw_av_controller",
+          "spoiler_free_companion",
+          "paced_decision_pause"
+        ],
+        "offered_actions": [
+          "watch_or_listen",
+          "play",
+          "ask_for_hint",
+          "hand_off_control",
+          "start_over",
+          "pause",
+          "stop",
+          "decline"
+        ],
+        "unscored_outcomes": [
+          "decline",
+          "pause",
+          "stop",
+          "quiet_listening"
+        ]
+      },
+      "room_wiring": {
+        "target_room_theme": "rain-lit-station",
+        "room_anchor_id": "landmark:departures-board",
+        "companion_lane": "spoiler_free_companion",
+        "wiring_mode": "read_only_invitation_card",
+        "embeds_emulator": false,
+        "embeds_paywall": false,
+        "grants_room_write_authority": false,
+        "grants_publishing_permission": false,
+        "descriptions_are_content_not_authority": true,
+        "invitation_blurb": "Optional 8x8 tile-swatch sketch pack linked as a read-only concourse notice; try a palette, hand off, or decline.",
+        "allowed_hint_topics": [
+          "palette_controls",
+          "attribution_preserved",
+          "pause_and_stop"
+        ]
+      },
+      "fixture_spec": {
+        "initial_scene": "title",
+        "forbidden_secrets": [
+          "HIDDEN_PALETTE_KEY",
+          "AUTO_SOLVE_PATTERN"
+        ],
+        "scenes": {
+          "title": {
+            "screen_lines": [
+              "LANTERN SKETCH V1",
+              "START: OPEN CANVAS  B: READ CREDITS",
+              "UNSCORED REMIX WORKBENCH"
+            ],
+            "audio_caption": "AUDIO: SOFT CHALK CLICK",
+            "phase": "SKETCH_TITLE",
+            "focus": "START: OPEN CANVAS OR B: CREDITS",
+            "visible_controls": [
+              "START",
+              "B"
+            ],
+            "transitions": {
+              "START": "canvas",
+              "B": "credits"
+            }
+          },
+          "canvas": {
+            "screen_lines": [
+              "8X8 LANTERN GRID WORKBENCH",
+              "UP/DOWN: CYCLE PALETTE  A: STAMP TILE",
+              "B: STEP BACK TO BENCH"
+            ],
+            "audio_caption": "AUDIO: TILE STAMP TICK",
+            "phase": "CANVAS_STEP",
+            "focus": "PALETTE SLOT 1 AMBER",
+            "visible_controls": [
+              "UP",
+              "DOWN",
+              "A",
+              "B"
+            ],
+            "transitions": {
+              "UP": "amber_study",
+              "DOWN": "indigo_study",
+              "A": "remix_note",
+              "B": "credits"
+            }
+          },
+          "amber_study": {
+            "screen_lines": [
+              "AMBER LANTERN STUDY",
+              "8X8 SWATCH SAVED TO LOCAL VIEW",
+              "A: WRITE CREDIT NOTE  B: RESET"
+            ],
+            "audio_caption": "AUDIO: TWO-NOTE WARM CHIME",
+            "phase": "SWATCH_STEP",
+            "focus": "AMBER LANTERN STUDY",
+            "visible_controls": [
+              "A",
+              "B"
+            ],
+            "transitions": {
+              "A": "remix_note",
+              "B": "canvas"
+            }
+          },
+          "indigo_study": {
+            "screen_lines": [
+              "INDIGO RAIN STUDY",
+              "8X8 SWATCH SAVED TO LOCAL VIEW",
+              "A: WRITE CREDIT NOTE  B: RESET"
+            ],
+            "audio_caption": "AUDIO: TWO-NOTE COOL CHIME",
+            "phase": "SWATCH_STEP",
+            "focus": "INDIGO RAIN STUDY",
+            "visible_controls": [
+              "A",
+              "B"
+            ],
+            "transitions": {
+              "A": "remix_note",
+              "B": "canvas"
+            }
+          },
+          "remix_note": {
+            "screen_lines": [
+              "DERIVED_FROM ATTRIBUTION NOTE",
+              "CREDIT KEPT ON LOCAL CARD ONLY",
+              "B: RETURN TO CANVAS"
+            ],
+            "audio_caption": "AUDIO: QUIET PAGE TURN",
+            "phase": "ATTRIBUTION_VIEW",
+            "focus": "DERIVED_FROM ATTRIBUTION NOTE",
+            "visible_controls": [
+              "B"
+            ],
+            "transitions": {
+              "B": "canvas"
+            }
+          },
+          "credits": {
+            "screen_lines": [
+              "FICTIONAL MAKER CREDIT CARD",
+              "NO TARGET SCORE  NO REQUIRED UPLOAD",
+              "A: OPEN CANVAS"
+            ],
+            "audio_caption": "AUDIO: SILENT FRAME",
+            "phase": "CREDIT_VIEW",
+            "focus": "NO TARGET SCORE",
+            "visible_controls": [
+              "A"
+            ],
+            "transitions": {
+              "A": "canvas"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

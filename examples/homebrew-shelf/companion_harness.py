@@ -54,6 +54,18 @@ class CompanionIntegrityError(ValueError):
         self.code = code
 
 
+def _as_str_list(value: object, field_name: str) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise CompanionIntegrityError("spoiler_leak", f"Expected list of strings for '{field_name}'")
+    return list(value)
+
+
+def _as_int(value: object, field_name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise CompanionIntegrityError("stale_observation", f"Expected integer for '{field_name}'")
+    return value
+
+
 def _require_non_empty_str(obj: dict[str, object], key: str) -> str:
     val = obj.get(key)
     if not isinstance(val, str) or not val.strip():
@@ -61,14 +73,26 @@ def _require_non_empty_str(obj: dict[str, object], key: str) -> str:
     return val.strip()
 
 
+def _check_nested_forbidden_keys(value: object, path: str = "") -> None:
+    if isinstance(value, dict):
+        for key in sorted(value):
+            key_str = str(key)
+            full_path = f"{path}.{key_str}" if path else key_str
+            child = value[key]
+            if key_str in FORBIDDEN_SHELF_KEYS and child not in (False, None, [], {}):
+                raise ShelfValidationError(f"Forbidden shelf field set: '{full_path}'")
+            _check_nested_forbidden_keys(child, full_path)
+    elif isinstance(value, list):
+        for idx, item in enumerate(value):
+            _check_nested_forbidden_keys(item, f"{path}[{idx}]")
+
+
 def validate_shelf_entry(entry: dict[str, object]) -> dict[str, object]:
     """Enforce #403 consent, provenance, walkthrough, and static-boundary gates."""
     if not isinstance(entry, dict):
         raise ShelfValidationError("Shelf entry must be an object")
 
-    for forbidden in sorted(FORBIDDEN_SHELF_KEYS):
-        if forbidden in entry and entry[forbidden] not in (False, None, [], {}):
-            raise ShelfValidationError(f"Forbidden shelf field set: '{forbidden}'")
+    _check_nested_forbidden_keys(entry)
 
     entry_id = _require_non_empty_str(entry, "id")
     title = _require_non_empty_str(entry, "title")
@@ -95,7 +119,7 @@ def validate_shelf_entry(entry: dict[str, object]) -> dict[str, object]:
         for req_key in ("observer", "date", "notes", "feeling_note"):
             if not isinstance(run.get(req_key), str) or not str(run[req_key]).strip():
                 raise ShelfValidationError(f"{label} requires non-empty '{req_key}'")
-    if human_run.get("observer") == agent_run.get("observer"):
+    if str(human_run.get("observer", "")).strip() == str(agent_run.get("observer", "")).strip():
         raise ShelfValidationError("Human and opt-in agent playthrough observers must stay distinct")
 
     _require_non_empty_str(entry, "known_limits")
@@ -141,6 +165,7 @@ class SyntheticHomebrewFixture:
     build_id: str = "build:harbor-beacon-v1"
     build_sha256: str = hashlib.sha256(b"harbor-beacon-v1-spec").hexdigest()
     decision_cadence_frames: int = 4
+    forbidden_secrets: tuple[str, ...] = ("SECRET_GALE_7", "OPTIMAL_COMBO_A_UP_B")
 
     def __post_init__(self) -> None:
         self.frame_index: int = 0
@@ -241,14 +266,18 @@ class SyntheticHomebrewFixture:
     def observe(self, lane: str, rendered: dict[str, object]) -> dict[str, object]:
         if lane not in VALID_LANES:
             raise CompanionIntegrityError("invalid_lane", f"Unknown observation lane: {lane!r}")
+        screen_lines = _as_str_list(rendered.get("screen_lines"), "screen_lines")
+        held_buttons = _as_str_list(rendered.get("held_buttons"), "held_buttons")
+        visible_controls = _as_str_list(rendered.get("visible_controls"), "visible_controls")
+        frame_index = _as_int(rendered.get("frame_index"), "frame_index")
         base: dict[str, object] = {
             "lane": lane,
             "build_id": rendered["build_id"],
             "build_sha256": rendered["build_sha256"],
-            "frame_index": rendered["frame_index"],
-            "screen_lines": list(rendered["screen_lines"]),  # type: ignore[arg-type]
+            "frame_index": frame_index,
+            "screen_lines": screen_lines,
             "audio_caption": rendered["audio_caption"],
-            "held_buttons": list(rendered["held_buttons"]),  # type: ignore[arg-type]
+            "held_buttons": held_buttons,
             "screen_digest": rendered["screen_digest"],
         }
         if lane == "raw_av_controller":
@@ -256,15 +285,15 @@ class SyntheticHomebrewFixture:
 
         # Spoiler-free companion and paced decision lane share visible-only cues.
         base["companion"] = {
-            "visible_text": list(rendered["screen_lines"]),  # type: ignore[arg-type]
+            "visible_text": list(screen_lines),
             "focus": rendered["focus"],
-            "available_controls": list(rendered["visible_controls"]),  # type: ignore[arg-type]
+            "available_controls": visible_controls,
             "captions": [rendered["audio_caption"]],
             "phase_cue": rendered["phase"],
         }
         if lane == "paced_decision_pause":
             base["paced_help"] = {
-                "paused_for_decision": (int(rendered["frame_index"]) % self.decision_cadence_frames == 0),  # type: ignore[arg-type]
+                "paused_for_decision": (frame_index % self.decision_cadence_frames == 0),
                 "decision_cadence_frames": self.decision_cadence_frames,
             }
         return base
@@ -284,21 +313,41 @@ def verify_companion_observation(
     if (
         observation.get("frame_index") != rendered_frame.get("frame_index")
         or observation.get("screen_digest") != rendered_frame.get("screen_digest")
+        or observation.get("build_id") != rendered_frame.get("build_id")
+        or observation.get("build_sha256") != rendered_frame.get("build_sha256")
     ):
         raise CompanionIntegrityError(
             "stale_observation",
-            "Companion observation frame_index or screen_digest does not match rendered frame",
+            "Companion observation build, frame_index, or screen_digest does not match rendered frame",
+        )
+
+    if lane == "raw_av_controller" and ("companion" in observation or "paced_help" in observation):
+        raise CompanionIntegrityError(
+            "spoiler_leak",
+            "raw_av_controller lane must not include companion or paced_help cues",
+        )
+    if lane != "paced_decision_pause" and "paced_help" in observation:
+        raise CompanionIntegrityError(
+            "spoiler_leak",
+            f"Lane {lane!r} must not include paced_help cues",
         )
 
     companion = observation.get("companion")
     if not isinstance(companion, dict):
+        if lane != "raw_av_controller":
+            raise CompanionIntegrityError(
+                "spoiler_leak",
+                f"Lane {lane!r} requires a verified companion block",
+            )
         return
 
-    rendered_text = "\n".join(str(line) for line in rendered_frame.get("screen_lines", []))  # type: ignore[attr-defined]
+    raw_screen_lines = rendered_frame.get("screen_lines")
+    if not isinstance(raw_screen_lines, list) or not all(isinstance(line, str) for line in raw_screen_lines):
+        raise CompanionIntegrityError("spoiler_leak", "Rendered frame missing valid screen_lines")
+    rendered_lines = list(raw_screen_lines)
     rendered_caption = str(rendered_frame.get("audio_caption", ""))
     rendered_phase = str(rendered_frame.get("phase", ""))
     rendered_focus = str(rendered_frame.get("focus", ""))
-    visible_corpus = "\n".join([rendered_text, rendered_caption, rendered_phase, rendered_focus])
 
     serialized_comp = json.dumps(companion, sort_keys=True)
     for secret in forbidden_secrets:
@@ -309,7 +358,7 @@ def verify_companion_observation(
             )
 
     vis_lines = companion.get("visible_text")
-    if not isinstance(vis_lines, list) or vis_lines != rendered_frame.get("screen_lines"):
+    if not isinstance(vis_lines, list) or vis_lines != rendered_lines:
         raise CompanionIntegrityError(
             "spoiler_leak",
             "Companion visible_text must match rendered screen_lines exactly",
@@ -328,14 +377,24 @@ def verify_companion_observation(
         )
 
     caps = companion.get("captions")
-    if not isinstance(caps, list) or any(str(c) not in visible_corpus for c in caps):
+    if (
+        not isinstance(caps, list)
+        or not caps
+        or any(
+            not isinstance(c, str) or not c.strip() or (c != rendered_caption and c not in rendered_lines)
+            for c in caps
+        )
+    ):
         raise CompanionIntegrityError(
             "spoiler_leak",
             "Companion captions must originate from rendered audio captions",
         )
 
+    raw_controls = rendered_frame.get("visible_controls")
+    if not isinstance(raw_controls, list) or not all(isinstance(item, str) for item in raw_controls):
+        raise CompanionIntegrityError("spoiler_leak", "Rendered frame missing valid visible_controls")
     avail = companion.get("available_controls")
-    if not isinstance(avail, list) or set(avail) != set(rendered_frame.get("visible_controls", [])):  # type: ignore[arg-type]
+    if not isinstance(avail, list) or not all(isinstance(item, str) for item in avail) or set(avail) != set(raw_controls):
         raise CompanionIntegrityError(
             "spoiler_leak",
             "Companion available_controls diverges from visibly rendered controls",
@@ -393,7 +452,11 @@ class BoundedControllerSession:
     def current_observation(self) -> dict[str, object]:
         frame = self.fixture.render_frame(frozenset(self.held_buttons))
         obs = self.fixture.observe(self.lane, frame)
-        verify_companion_observation(frame, obs)
+        verify_companion_observation(
+            frame,
+            obs,
+            forbidden_secrets=self.fixture.forbidden_secrets,
+        )
         return obs
 
     def _validate_connected_action(self) -> bool:

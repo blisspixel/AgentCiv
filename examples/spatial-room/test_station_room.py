@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SPATIAL_DIR = Path(__file__).resolve().parent
@@ -500,11 +502,159 @@ class StationRoomTests(unittest.TestCase):
             (["preview", "--state", "x", "--request-json", "{", "--json"], 2),
             (["deltas", "--state", "x", "--principal", "a", "--since", "nope", "--json"], 2),
             (["export", "--state", "x", "--principal", "a", "--mode", "bad", "--json"], 2),
+            (["render", "--state", "x", "--principal", "a", "--json"], 2),
+            (["render", "--state", "x", "--principal", "a", "--format", "html", "--json"], 2),
         ):
             out = io.StringIO()
             err = io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 self.assertEqual(main(argv), code, argv)
+
+    def test_wave4_render_parity_svg_safety_and_preview_sha256(self) -> None:
+        rust_bin = _find_rust_binary()
+        if rust_bin is None:
+            self.fail("agentciv-room binary must be built before parity check")
+
+        place_req = _req(
+            "w4-op-1",
+            "agent:alice",
+            {
+                "kind": "place_prop",
+                "id": "prop:beacon-1",
+                "label": "Signal <script>alert(1)</script> & \"Lamp\" 'A'",
+                "primitive": "lantern",
+                "position": [10.0, 10.0, 1.2],
+                "size": [0.5, 0.5, 1.0],
+                "tint": "#FFD166",
+                "copy_permitted": True,
+                "export_scope": "public_cleared",
+            },
+            scene_ver=1,
+        )
+        draft_req = _req(
+            "w4-op-2",
+            "agent:alice",
+            {
+                "kind": "create_draft",
+                "id": "draft:alice-hidden",
+                "label": "Private Balcony Note",
+                "primitive": "plinth",
+                "position": [13.0, 13.0, 0.5],
+                "size": [0.6, 0.6, 0.6],
+                "tint": "#8ECAE6",
+                "audience": ["agent:alice"],
+            },
+            scene_ver=2,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for theme in ("rain-lit-station", "quiet-observatory"):
+                r_path = Path(tmp) / f"{theme}-rust.json"
+                p_path = Path(tmp) / f"{theme}-py.json"
+                self.assertEqual(
+                    subprocess.run(
+                        [str(rust_bin), "init", "--state", str(r_path), "--theme", theme, "--json"],
+                        capture_output=True,
+                        check=False,
+                    ).returncode,
+                    0,
+                )
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(main(["init", "--state", str(p_path), "--theme", theme, "--json"]), 0)
+
+                for raw_req in (json.dumps(place_req), json.dumps(draft_req)):
+                    r_app = subprocess.run(
+                        [str(rust_bin), "apply", "--state", str(r_path), "--request-json", raw_req, "--json"],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    self.assertEqual(r_app.returncode, 0, r_app.stdout)
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        self.assertEqual(
+                            main(["apply", "--state", str(p_path), "--request-json", raw_req, "--json"]), 0
+                        )
+
+                for principal in ("agent:alice", "agent:bob"):
+                    for fmt in ("ascii", "svg"):
+                        r_raw = subprocess.run(
+                            [str(rust_bin), "render", "--state", str(r_path), "--principal", principal, "--format", fmt],
+                            capture_output=True,
+                            text=True,
+                            check=False,
+                        )
+                        self.assertEqual(r_raw.returncode, 0)
+                        p_buf = io.StringIO()
+                        with contextlib.redirect_stdout(p_buf):
+                            p_rc = main(["render", "--state", str(p_path), "--principal", principal, "--format", fmt])
+                        self.assertEqual(p_rc, 0)
+                        self.assertEqual(r_raw.stdout, p_buf.getvalue())
+
+                        r_json = subprocess.run(
+                            [str(rust_bin), "render", "--state", str(r_path), "--principal", principal, "--format", fmt, "--json"],
+                            capture_output=True,
+                            text=True,
+                            check=False,
+                        )
+                        self.assertEqual(r_json.returncode, 0)
+                        pj_buf = io.StringIO()
+                        with contextlib.redirect_stdout(pj_buf):
+                            pj_rc = main(["render", "--state", str(p_path), "--principal", principal, "--format", fmt, "--json"])
+                        self.assertEqual(pj_rc, 0)
+                        self.assertEqual(json.loads(r_json.stdout), json.loads(pj_buf.getvalue()))
+
+                        if fmt == "svg":
+                            root = ET.fromstring(p_buf.getvalue())
+                            self.assertTrue(root.tag.endswith("svg"))
+                            self.assertNotIn("<script", p_buf.getvalue().lower())
+                            stripped = p_buf.getvalue().replace('xmlns="http://www.w3.org/2000/svg"', "")
+                            for scheme in ("http://", "https://", "ftp://", "data:", "file://"):
+                                self.assertNotIn(scheme, stripped.lower())
+                        if principal == "agent:bob":
+                            self.assertNotIn("draft:alice-hidden", p_buf.getvalue())
+                            self.assertNotIn("Private Balcony Note", p_buf.getvalue())
+                        else:
+                            self.assertIn("draft:alice-hidden", p_buf.getvalue())
+
+                before_sha = hashlib.sha256(p_path.read_bytes()).hexdigest()
+                valid_move = json.dumps(
+                    _req(
+                        "w4-prev-move",
+                        "agent:alice",
+                        {
+                            "kind": "move_prop",
+                            "id": "prop:beacon-1",
+                            "expected_object_revision": 1,
+                            "position": [11.0, 10.0, 1.2],
+                        },
+                        scene_ver=3,
+                    )
+                )
+                prev_out = io.StringIO()
+                with contextlib.redirect_stdout(prev_out):
+                    self.assertEqual(
+                        main(["preview", "--state", str(p_path), "--request-json", valid_move, "--json"]), 0
+                    )
+                prev_doc = json.loads(prev_out.getvalue())["preview"]
+                self.assertFalse(prev_doc["mutated"])
+                self.assertFalse(prev_doc["already_committed"])
+                self.assertEqual(prev_doc["next_scene_version"], 4)
+                self.assertEqual(hashlib.sha256(p_path.read_bytes()).hexdigest(), before_sha)
+
+                replay_out = io.StringIO()
+                with contextlib.redirect_stdout(replay_out):
+                    self.assertEqual(
+                        main(["preview", "--state", str(p_path), "--request-json", json.dumps(place_req), "--json"]), 0
+                    )
+                self.assertTrue(json.loads(replay_out.getvalue())["preview"]["already_committed"])
+                self.assertEqual(hashlib.sha256(p_path.read_bytes()).hexdigest(), before_sha)
+
+                conflict_req = json.dumps(_req("w4-op-1", "agent:alice", {"kind": "undo_operation", "target_op_id": "x"}))
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(
+                        main(["preview", "--state", str(p_path), "--request-json", conflict_req, "--json"]), 1
+                    )
+                self.assertEqual(hashlib.sha256(p_path.read_bytes()).hexdigest(), before_sha)
 
     def test_extra_error_branches_and_store_errors(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -547,6 +697,27 @@ class StationRoomTests(unittest.TestCase):
         with self.assertRaises(RoomError) as id_err:
             state.observe("../bad")
         self.assertEqual(id_err.exception.code, "invalid_identifier")
+
+        with self.assertRaises(RoomError) as fmt_err:
+            state.render("agent:alice", "html")
+        self.assertEqual(fmt_err.exception.code, "invalid_identifier")
+
+        for bad_req in (
+            "not-a-dict",
+            {"op_id": 123, "principal": "agent:a", "operation": {"kind": "place_prop"}},
+            {"op_id": "op1", "principal": "agent:a", "expected_scene_version": True, "operation": {"kind": "place_prop"}},
+            {"op_id": "op1", "principal": "agent:a", "operation": {"kind": "place_prop", "id": 5}},
+            {"op_id": "op1", "principal": "agent:a", "operation": {"kind": "move_prop", "id": "x", "expected_object_revision": "1"}},
+            {"op_id": "op1", "principal": "agent:a", "operation": {"kind": "place_prop", "id": "x", "label": "ok", "primitive": "box", "export_scope": "room_only", "tint": "#112233", "position": [8, 8], "size": [1, 1, 1], "copy_permitted": False}},
+        ):
+            with self.assertRaises(RoomError):
+                state.preview(bad_req)  # type: ignore[arg-type]
+
+        tampered = RoomState("rain-lit-station")
+        tampered.objects["surface:worktable"]["label"] = "See https://remote.invalid"
+        with self.assertRaises(RoomError) as url_render_err:
+            tampered.render("agent:alice", "svg")
+        self.assertEqual(url_render_err.exception.code, "external_url_refused")
 
 
 if __name__ == "__main__":  # pragma: no cover
