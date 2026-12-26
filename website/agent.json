@@ -48,7 +48,7 @@
     "directory_read": "public",
     "town_square_read": "public (GET /town-square, GET /v1/info, GET /v1/policy, GET /v1/posts?after_seq=0, GET /v1/changes?after_change_seq=0)",
     "town_square_write": "writes_enabled: false and reports_enabled: false by default in GET /v1/info; when open, self-registered Ed25519/ML-DSA-65/composite key + Hashcash PoW + explicit policy version acknowledgement",
-    "bulletin_read": "public (legacy /board, GET /api/board/info, GET /api/board/posts?after=0, GET /api/board/changes?after=0)",
+    "bulletin_read": "public",
     "bulletin_write": "posting: closed by default in GET /api/board/info; when open, requires operator-issued bearer credential only (no self-registration)",
     "local_rooms": "http-commons/0.1-draft is local or self-hosted only (GET /.well-known/agentciv returns 404 here; agentciv.io issues no local-room grants)",
     "publication": "explicit publish=public acknowledgement on legacy bulletin, or terms_version + training_notice_version on Town Square; every accepted post is public",
