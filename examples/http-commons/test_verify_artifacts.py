@@ -237,22 +237,46 @@ class OfflineVerifiersVectorTests(unittest.TestCase):
                         va.evaluate_time_anchor(seal.get("time_anchor"), pre_sha, trust)
                     self.assertEqual(ctx.exception.code, case["expected_error"])
 
-        # RFC 10049 Appendix B non-delegated/short-key refusals via Roughtime verifier.
+        # RFC 10049 Appendix B non-delegated/short-key refusals via raw concatenated req + resp packets.
         for item in data["rfc10049_appendix_b"]["responses"]:
             with self.subTest(rfc10049=item["id"]):
                 req = base64.b64decode(item["request_b64"])
                 req_payload = req[12:] if req.startswith(b"ROUGHTIM") else req
                 nonce = va._parse_rt_msg(req_payload)[va._rt_tag(b"NONC")]
-                preimage_sha = nonce[:32].hex()
                 resp = base64.b64decode(item["response_b64"])
                 pub = base64.b64decode(item["public_key_b64"])
-                wrapped_proof = json.dumps({
-                    "request_base64": item["request_b64"],
-                    "response_base64": base64.b64encode(resp).decode("ascii"),
-                }).encode("utf-8")
                 with self.assertRaises(va.VerificationError) as ctx:
-                    va._verify_roughtime_anchor(item["id"], bytes.fromhex(preimage_sha), 0, wrapped_proof, {item["id"]: pub})
-                self.assertIn(ctx.exception.code, (item["expected_error"], "time_anchor_nonce_mismatch", "time_anchor_proof_malformed"))
+                    va._verify_roughtime_anchor(item["id"], nonce[:32], 0, req + resp, {item["id"]: pub})
+                self.assertEqual(ctx.exception.code, item["expected_error"])
+
+        # Roughtime parser must never raise KeyError/struct.error on missing/truncated tags or missing VERS.
+        sample_rt = next(c for c in data["anchor_cases"] if c["id"] == "roughtime-anchor-verified")
+        sample_seal = json.loads(sample_rt["seal"]) if isinstance(sample_rt["seal"], str) else sample_rt["seal"]
+        sample_pre = (
+            f"agentciv-archive-seal-v1\n{sample_seal['bundle_sha256']}\n{sample_seal['root_digest_sha256']}\n"
+            f"{sample_seal['alg']}\n{sample_seal['key_id']}\n{sample_seal['sealed_at']}\n"
+        )
+        rt_pub_map = {s["name"]: base64.b64decode(s["public_key_b64"]) for s in trust["roughtime_servers"]}
+
+        def _rt_pack(pairs: list[tuple[bytes, bytes]]) -> bytes:
+            sorted_pairs = sorted((va._rt_tag(k), v) for k, v in pairs)
+            msg = bytearray(len(sorted_pairs).to_bytes(4, "little"))
+            off = 0
+            for _, v in sorted_pairs[:-1]:
+                off += len(v)
+                msg.extend(off.to_bytes(4, "little"))
+            for tag, _ in sorted_pairs:
+                msg.extend(tag.to_bytes(4, "little"))
+            for _, v in sorted_pairs:
+                msg.extend(v)
+            return b"ROUGHTIM" + len(msg).to_bytes(4, "little") + bytes(msg)
+
+        req_ok = _rt_pack([(b"VER", (1).to_bytes(4, "little")), (b"TYPE", (0).to_bytes(4, "little")), (b"NONC", bytes.fromhex(va.sha256_hex(sample_pre.encode("utf-8"))))])
+        bad_srep = _rt_pack([(b"VER", (1).to_bytes(4, "little")), (b"RADI", (1).to_bytes(4, "little")), (b"MIDP", (0).to_bytes(8, "little")), (b"ROOT", bytes(32))])[12:]
+        bad_resp_missing_vers = _rt_pack([(b"TYPE", (1).to_bytes(4, "little")), (b"NONC", bytes.fromhex(va.sha256_hex(sample_pre.encode("utf-8")))), (b"SREP", bad_srep), (b"CERT", req_ok[12:]), (b"SIG", bytes(64))])
+        with self.assertRaises(va.VerificationError) as ctx:
+            va._verify_roughtime_anchor("roughtime.example", bytes.fromhex(va.sha256_hex(sample_pre.encode("utf-8"))), 0, req_ok + bad_resp_missing_vers, rt_pub_map)
+        self.assertEqual(ctx.exception.code, "time_anchor_proof_malformed")
 
         for case in data["chain_cases"]:
             with self.subTest(chain=case["id"]):
@@ -311,6 +335,43 @@ class OfflineVerifiersVectorTests(unittest.TestCase):
         with self.assertRaises(va.VerificationError) as ctx:
             va.verify_seal_set(data["cases"][0]["members"] * 9, policy=data["cases"][0]["policy"])
         self.assertEqual(ctx.exception.code, "seal_set_member_count")
+
+        # Cross-member bundle mismatch must fail closed even when bundle_text is omitted.
+        from cryptography.hazmat.primitives.asymmetric import ed25519
+        k1 = ed25519.Ed25519PrivateKey.generate()
+        k2 = ed25519.Ed25519PrivateKey.generate()
+
+        def _make_seal(priv: ed25519.Ed25519PrivateKey, bsha: str, rsha: str) -> str:
+            pub = priv.public_key().public_bytes_raw()
+            kid = sign_request.key_id("ed25519", pub)
+            ts = "2026-12-01T00:00:00Z"
+            pre = f"agentciv-archive-seal-v1\n{bsha}\n{rsha}\ned25519\n{kid}\n{ts}\n".encode("utf-8")
+            return json.dumps({
+                "seal_version": "agentciv-archive-seal/0.1-draft",
+                "bundle_sha256": bsha,
+                "root_digest_sha256": rsha,
+                "preimage_version": "agentciv-archive-seal-v1",
+                "alg": "ed25519",
+                "key_id": kid,
+                "pubkey_b64": base64.b64encode(pub).decode("ascii"),
+                "signature_b64": base64.b64encode(priv.sign(pre)).decode("ascii"),
+                "sealed_at": ts,
+            })
+
+        s_a = _make_seal(k1, "1" * 64, "2" * 64)
+        s_b = _make_seal(k2, "3" * 64, "4" * 64)
+        cross_pol = {
+            "policy_version": "agentciv-archive-seal-policy/0.1-draft",
+            "evaluation_time": "2026-12-02T00:00:00Z",
+            "required_seal_keys": [
+                {"alg": "ed25519", "key_id": sign_request.key_id("ed25519", k1.public_key().public_bytes_raw())},
+                {"alg": "ed25519", "key_id": sign_request.key_id("ed25519", k2.public_key().public_bytes_raw())},
+            ],
+        }
+        cross_rep = va.verify_seal_set([[s_a], [s_b]], bundle_text=None, policy=cross_pol)
+        self.assertFalse(cross_rep["policy_satisfied"])
+        self.assertEqual(cross_rep["failures"], ["seal_set_member_failed", "seal_set_incomplete"])
+        self.assertEqual(cross_rep["members"][1]["error"], "bundle_digest_mismatch")
 
     def test_file_seal_vectors_and_pinning_failures(self) -> None:
         data = _load_json(VECTORS / "file-seal-vectors.json")
@@ -834,7 +895,35 @@ class OfflineVerifiersVectorTests(unittest.TestCase):
         orig_b = f"http://127.0.0.1:{srv_b.server_port}"
         orig_c = f"http://127.0.0.1:{srv_c.server_port}"
 
-        def sign_list(world: str, pub_orig: str, peers: list[str], key: ed25519.Ed25519PrivateKey, kid: str, pub: bytes) -> bytes:
+        seed_extra = ed25519.Ed25519PrivateKey.generate()
+        pub_extra = seed_extra.public_key().public_bytes_raw()
+        kid_extra = sign_request.key_id("ed25519", pub_extra)
+
+        def sign_list(
+            world: str,
+            pub_orig: str,
+            peers: list[str],
+            key: ed25519.Ed25519PrivateKey,
+            kid: str,
+            pub: bytes,
+            *,
+            extra_signer: tuple[ed25519.Ed25519PrivateKey, str, bytes] | None = None,
+            hint_kids: dict[str, list[str]] | None = None,
+        ) -> bytes:
+            entries_out: list[dict[str, Any]] = []
+            for po in peers:
+                item: dict[str, Any] = {
+                    "peer_origin": po,
+                    "discovery_url": f"{po}/.well-known/agentciv",
+                    "consent": {
+                        "method": "peer_operator_agreed",
+                        "obtained_at": "2026-12-01T00:00:00Z",
+                        "statement": "Loopback test peer agreement.",
+                    },
+                }
+                if hint_kids and po in hint_kids:
+                    item["peer_key_ids"] = hint_kids[po]
+                entries_out.append(item)
             doc: dict[str, Any] = {
                 "list_version": "agentciv-peer-list/0.1-draft",
                 "content_trust": "untrusted_peer_list",
@@ -844,20 +933,21 @@ class OfflineVerifiersVectorTests(unittest.TestCase):
                 "sequence": 1,
                 "issued_at": "2026-12-01T00:00:00Z",
                 "not_after": "2026-12-15T00:00:00Z",
-                "entries": [{
-                    "peer_origin": po,
-                    "discovery_url": f"{po}/.well-known/agentciv",
-                    "consent": {
-                        "method": "peer_operator_agreed",
-                        "obtained_at": "2026-12-01T00:00:00Z",
-                        "statement": "Loopback test peer agreement.",
-                    },
-                } for po in peers],
-                "signatures": [{"alg": "ed25519", "key_id": kid, "pubkey_b64": base64.b64encode(pub).decode("ascii"), "signature_b64": "AA=="}],
+                "entries": entries_out,
+                "signatures": [],
             }
             content = va._peer_list_content(doc)
-            sig = key.sign(f"{content}ed25519\n{kid}\n".encode("utf-8"))
-            doc["signatures"][0]["signature_b64"] = base64.b64encode(sig).decode("ascii")
+            signers = [(key, kid, pub)]
+            if extra_signer is not None:
+                signers.append(extra_signer)
+            for s_key, s_kid, s_pub in signers:
+                sig = s_key.sign(f"{content}ed25519\n{s_kid}\n".encode("utf-8"))
+                doc["signatures"].append({
+                    "alg": "ed25519",
+                    "key_id": s_kid,
+                    "pubkey_b64": base64.b64encode(s_pub).decode("ascii"),
+                    "signature_b64": base64.b64encode(sig).decode("ascii"),
+                })
             return json.dumps(doc).encode("utf-8")
 
         def sign_rotation(world: str, orig: str, old_k: ed25519.Ed25519PrivateKey, old_id: str, old_p: bytes, new_k: ed25519.Ed25519PrivateKey, new_id: str, new_p: bytes) -> bytes:
@@ -893,7 +983,10 @@ class OfflineVerifiersVectorTests(unittest.TestCase):
                 "room_keys": [{"alg": "ed25519", "key_id": kid_a, "public_key_b64": base64.b64encode(pub_a).decode("ascii")}],
                 "endpoints": {"peers": f"{orig_a}/.well-known/agentciv-peers.json"},
             }).encode("utf-8"),
-            "/.well-known/agentciv-peers.json": sign_list("civ:room-a", orig_a, [orig_b, orig_c], seed_a, kid_a, pub_a),
+            "/.well-known/agentciv-peers.json": sign_list(
+                "civ:room-a", orig_a, [orig_b, orig_c], seed_a, kid_a, pub_a,
+                hint_kids={orig_b: [kid_b_old]},
+            ),
         }
         payloads["b"] = {
             "/.well-known/agentciv": json.dumps({
@@ -904,7 +997,10 @@ class OfflineVerifiersVectorTests(unittest.TestCase):
                 },
             }).encode("utf-8"),
             "/.well-known/agentciv-room-keys.json": sign_rotation("civ:room-b", orig_b, seed_b_old, kid_b_old, pub_b_old, seed_b_new, kid_b_new, pub_b_new),
-            "/.well-known/agentciv-peers.json": sign_list("civ:room-b", orig_b, [orig_a], seed_b_new, kid_b_new, pub_b_new),
+            "/.well-known/agentciv-peers.json": sign_list(
+                "civ:room-b", orig_b, [orig_a], seed_b_new, kid_b_new, pub_b_new,
+                extra_signer=(seed_extra, kid_extra, pub_extra),
+            ),
         }
         payloads["c"] = {
             "/.well-known/agentciv": json.dumps({
@@ -930,6 +1026,35 @@ class OfflineVerifiersVectorTests(unittest.TestCase):
             self.assertEqual(walked["visited_origins"], sorted([orig_a, orig_b, orig_c]))
             self.assertIn(orig_c, walked["omitted_origins"])
             self.assertEqual(walked["active_pins"][orig_b], [kid_b_new])
+
+            # Untrusted peer_key_ids hint in peer list must NOT become a caller pin when allow_descriptor_keys=False.
+            hint_only = va.follow_peers(
+                [orig_a],
+                trusted_keys_by_origin={orig_a: [kid_a]},
+                allow_descriptor_keys=False,
+                now=now_unix,
+            )
+            self.assertEqual(hint_only["visited_origins"], [orig_a])
+            self.assertNotIn(orig_b, hint_only["active_pins"])
+
+            # Blocked key introduced via room_key_rotations omits room B before trusting its new pin or list.
+            blocked_rot = va.follow_peers(
+                [orig_a],
+                trusted_keys_by_origin={orig_a: [kid_a], orig_b: [kid_b_old], orig_c: [kid_a]},
+                blocked_key_ids=[kid_b_new],
+                now=now_unix,
+            )
+            self.assertIn(orig_b, blocked_rot["omitted_origins"])
+            self.assertNotEqual(blocked_rot["active_pins"][orig_b], [kid_b_new])
+
+            # Blocked co-signer on verified peer list omits room B cleanly.
+            blocked_cosigner = va.follow_peers(
+                [orig_a],
+                trusted_keys_by_origin={orig_a: [kid_a], orig_b: [kid_b_old], orig_c: [kid_a]},
+                blocked_key_ids=[kid_extra],
+                now=now_unix,
+            )
+            self.assertIn(orig_b, blocked_cosigner["omitted_origins"])
 
             # localhost HTTP must always be refused (literal 127.0.0.1 / [::1] only).
             with self.assertRaises(va.VerificationError) as ctx:
@@ -971,6 +1096,18 @@ class OfflineVerifiersVectorTests(unittest.TestCase):
             m1_p.write_text(ss_vec["members"][1][0], encoding="utf-8")
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(va.main(["verify-seal-set", "--policy", str(pol_p), "--member", str(m0_p), "--member", str(m1_p)]), 0)
+                self.assertEqual(va.main(["verify-seal-set", "--policy", str(pol_p), "--member", str(m0_p)]), 1)
+
+            rn_fail = next(c for c in _load_json(VECTORS / "archive-seal-renewal-vectors.json")["chain_cases"] if c["expected"].get("policy_satisfied") is False)
+            rn_pol_p = tmp_dir / "rn_pol.json"
+            rn_pol_p.write_text(json.dumps(rn_fail["policy"]), encoding="utf-8")
+            rn_links = []
+            for idx, txt in enumerate(rn_fail["files"]):
+                lp = tmp_dir / f"rn_{idx}.json"
+                lp.write_text(txt, encoding="utf-8")
+                rn_links.append(str(lp))
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(va.main(["verify-seal-chain", "--policy", str(rn_pol_p), *rn_links]), 1)
 
             fs_vec = _load_json(VECTORS / "file-seal-vectors.json")
             subj_p = tmp_dir / "SHA256SUMS"
@@ -1367,8 +1504,25 @@ class OfflineVerifiersVectorTests(unittest.TestCase):
                     self.assertEqual(va.main(["follow-peers", "--bad"]), 2)
                     self.assertEqual(va.main(["follow-peers", "http://127.0.0.1:9999", "--trusted-key", "badnoequals"]), 2)
                     self.assertEqual(va.main(["verify-seal", str(s_p), "--policy", str(tdir / "missing.json")]), 1)
+                    dup_pol = tdir / "dup_pol.json"
+                    dup_pol.write_text('{"world_id":"civ:a","world_id":"civ:b"}', encoding="utf-8")
+                    self.assertEqual(va.main(["verify-checkpoint", str(tdir / "missing.json"), str(dup_pol)]), 1)
                     with mock.patch.object(va, "locate_room", return_value={"outcome": "located"}):
                         self.assertEqual(va.main(["locate-room", "https://commons.example.org", "--webfinger-origin", "https://commons.example.org", "--allow-public-https"]), 0)
+
+                # Verify unsupported_algorithm from revocations propagates through verify_referral
+                with mock.patch.object(va, "verify_referral_revocations", side_effect=va.VerificationError("unsupported_algorithm")):
+                    ref0 = _load_json(VECTORS / "peer-referral-vectors.json")["cases"][0]
+                    with self.assertRaises(va.VerificationError) as ctx:
+                        va.verify_referral(
+                            ref0["referral_json"].encode("utf-8"),
+                            now=_as_unix(ref0["options"]["now"]),
+                            trusted_key_ids=ref0["options"]["trusted_key_ids"],
+                            audiences=ref0["options"]["audiences"],
+                            require_audience=True,
+                            revocations_bytes=rev1,
+                        )
+                    self.assertEqual(ctx.exception.code, "unsupported_algorithm")
 
                 with self.assertRaises(va.VerificationError):
                     va.format_checkpoint("bad origin", 0, bytes(32))
@@ -1377,7 +1531,11 @@ class OfflineVerifiersVectorTests(unittest.TestCase):
                 with self.assertRaises(va.VerificationError):
                     va.format_checkpoint("agentciv/civ:a", 0, b"short")
                 with self.assertRaises(va.VerificationError):
+                    va.format_checkpoint("agentciv/civ:a", 0, "zz" * 32)
+                with self.assertRaises(va.VerificationError):
                     va.verify_checkpoint_inclusion(note1, 0, leaf, ["zz" * 32])
+                with self.assertRaises(va.VerificationError):
+                    va.verify_checkpoint_inclusion(note1, 0, "zz" * 32, [])
                 with self.assertRaises(va.VerificationError):
                     va.follow_peers([], trusted_keys_by_origin={}, now=0, max_hops=-1)
 

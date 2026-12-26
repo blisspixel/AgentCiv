@@ -1350,6 +1350,28 @@ def _split_rt_packet(raw: bytes) -> tuple[bytes, bytes, bytes]:
     return raw[:end], raw[12:end], raw[end:]
 
 
+def _rt_req(msg: Mapping[int, bytes], name: bytes, exact_len: int | None = None) -> bytes:
+    val = msg.get(_rt_tag(name))
+    if val is None or (exact_len is not None and len(val) != exact_len):
+        raise VerificationError("time_anchor_proof_malformed")
+    return val
+
+
+def _rt_u32(msg: Mapping[int, bytes], name: bytes) -> int:
+    return int(struct.unpack("<I", _rt_req(msg, name, 4))[0])
+
+
+def _rt_u64(msg: Mapping[int, bytes], name: bytes) -> int:
+    return int(struct.unpack("<Q", _rt_req(msg, name, 8))[0])
+
+
+def _rt_version_has_v1(raw: bytes) -> bool:
+    if not raw or len(raw) % 4 != 0:
+        return False
+    count = len(raw) // 4
+    return 1 in struct.unpack(f"<{count}I", raw)
+
+
 def _verify_roughtime_anchor(
     authority: str,
     digest_bytes: bytes,
@@ -1366,42 +1388,37 @@ def _verify_roughtime_anchor(
         raise VerificationError("time_anchor_proof_malformed")
     req = _parse_rt_msg(req_msg_bytes)
     resp = _parse_rt_msg(resp_msg_bytes)
-    ver_list = req.get(_rt_tag(b"VER"), b"")
-    if not ver_list or len(ver_list) % 4 != 0 or 1 not in struct.unpack(f"<{len(ver_list)//4}I", ver_list):
+    if not _rt_version_has_v1(_rt_req(req, b"VER")):
         raise VerificationError("time_anchor_proof_malformed")
-    if req.get(_rt_tag(b"TYPE")) != struct.pack("<I", 0) or len(req.get(_rt_tag(b"NONC"), b"")) != 32:
+    if _rt_u32(req, b"TYPE") != 0:
         raise VerificationError("time_anchor_proof_malformed")
+    req_nonce = _rt_req(req, b"NONC", 32)
     srv = req.get(_rt_tag(b"SRV"))
     if srv is not None and srv != hashlib.sha512(b"\xff" + server_key).digest()[:32]:
         raise VerificationError("time_anchor_authority_mismatch")
-    if req[_rt_tag(b"NONC")] != digest_bytes:
+    if req_nonce != digest_bytes:
         raise VerificationError("time_anchor_nonce_mismatch")
-    if resp.get(_rt_tag(b"TYPE")) != struct.pack("<I", 1):
+    if _rt_u32(resp, b"TYPE") != 1:
         raise VerificationError("time_anchor_proof_malformed")
-    if resp.get(_rt_tag(b"NONC")) != digest_bytes:
+    if _rt_req(resp, b"NONC", 32) != digest_bytes:
         raise VerificationError("time_anchor_nonce_mismatch")
-    srep_bytes = resp.get(_rt_tag(b"SREP"))
-    cert_bytes = resp.get(_rt_tag(b"CERT"))
-    sig = resp.get(_rt_tag(b"SIG"))
-    if not srep_bytes or not cert_bytes or not sig:
-        raise VerificationError("time_anchor_proof_malformed")
+    srep_bytes = _rt_req(resp, b"SREP")
+    cert_bytes = _rt_req(resp, b"CERT")
+    sig = _rt_req(resp, b"SIG")
     srep = _parse_rt_msg(srep_bytes)
-    if srep.get(_rt_tag(b"VER")) != struct.pack("<I", 1):
-        raise VerificationError("time_anchor_proof_malformed")
-    radi = struct.unpack("<I", srep.get(_rt_tag(b"RADI"), b"\x00\x00\x00\x00"))[0]
-    midp = struct.unpack("<Q", srep[_rt_tag(b"MIDP")])[0]
-    root = srep[_rt_tag(b"ROOT")]
-    if radi == 0 or len(root) != 32:
+    version = _rt_u32(srep, b"VER")
+    radi = _rt_u32(srep, b"RADI")
+    midp = _rt_u64(srep, b"MIDP")
+    root = _rt_req(srep, b"ROOT", 32)
+    if version != 1 or not _rt_version_has_v1(_rt_req(srep, b"VERS")) or radi == 0:
         raise VerificationError("time_anchor_proof_malformed")
     cert = _parse_rt_msg(cert_bytes)
-    dele_bytes = cert.get(_rt_tag(b"DELE"))
-    cert_sig = cert.get(_rt_tag(b"SIG"))
-    if not dele_bytes or not cert_sig or len(cert_sig) != 64:
-        raise VerificationError("time_anchor_proof_malformed")
+    dele_bytes = _rt_req(cert, b"DELE")
+    cert_sig = _rt_req(cert, b"SIG", 64)
     dele = _parse_rt_msg(dele_bytes)
-    delegated_key = dele[_rt_tag(b"PUBK")]
-    mint = struct.unpack("<Q", dele[_rt_tag(b"MINT")])[0]
-    maxt = struct.unpack("<Q", dele[_rt_tag(b"MAXT")])[0]
+    delegated_key = _rt_req(dele, b"PUBK", 32)
+    mint = _rt_u64(dele, b"MINT")
+    maxt = _rt_u64(dele, b"MAXT")
     try:
         _verify_ed25519_raw(server_key, b"Roughtime v1 delegation signature\x00" + dele_bytes, cert_sig)
     except VerificationError as exc:
@@ -1413,7 +1430,7 @@ def _verify_roughtime_anchor(
     except VerificationError as exc:
         raise VerificationError("time_anchor_signature_invalid") from exc
     path = resp.get(_rt_tag(b"PATH"), b"")
-    indx = struct.unpack("<I", resp[_rt_tag(b"INDX")])[0]
+    indx = _rt_u32(resp, b"INDX")
     if len(path) % 32 != 0 or len(path) // 32 > 32:
         raise VerificationError("time_anchor_proof_malformed")
     node_hash = hashlib.sha512(b"\x00" + req_pkt).digest()[:32]
@@ -1429,6 +1446,8 @@ def _verify_roughtime_anchor(
     if midp != observed_at:
         raise VerificationError("time_anchor_time_mismatch")
     bound = midp + radi
+    if bound > 253_402_300_799:
+        raise VerificationError("time_anchor_proof_malformed")
     return [{
         "signer": authority,
         "algorithm": "ed25519",
@@ -1949,6 +1968,7 @@ def verify_seal_set(
         root_sha = summary["root_digest_sha256"]
         record_count = summary["record_count"]
 
+    raw_outcomes: list[tuple[int, Sequence[str], list[dict[str, str] | None], bool, dict[str, Any] | None, VerificationError | None]] = []
     for idx, chain in enumerate(member_chains):
         keys = _extract_member_link_keys(chain)
         pinned = any(lk is None or (lk["alg"], lk["key_id"]) in pinned_set for lk in keys)
@@ -1960,9 +1980,24 @@ def verify_seal_set(
                 evaluation_time=eval_time,
                 _allow_required_keys=True,
             )
-            if bundle_sha is None:
-                bundle_sha = rep["bundle_sha256"]
-                root_sha = rep["root_digest_sha256"]
+            raw_outcomes.append((idx, chain, keys, pinned, rep, None))
+        except VerificationError as exc:
+            raw_outcomes.append((idx, chain, keys, pinned, None, exc))
+
+    if bundle_sha is None:
+        first_pinned_ok = next((o[4] for o in raw_outcomes if o[3] and o[4] is not None), None)
+        first_ok = first_pinned_ok or next((o[4] for o in raw_outcomes if o[4] is not None), None)
+        if first_ok is not None:
+            bundle_sha = first_ok["bundle_sha256"]
+            root_sha = first_ok["root_digest_sha256"]
+
+    for idx, chain, keys, pinned, m_rep, m_err in raw_outcomes:
+        if m_rep is not None and bundle_sha is not None and root_sha is not None:
+            if m_rep["bundle_sha256"] != bundle_sha:
+                m_rep, m_err = None, VerificationError("bundle_digest_mismatch", link_index=0)
+            elif m_rep["root_digest_sha256"] != root_sha:
+                m_rep, m_err = None, VerificationError("root_digest_mismatch", link_index=0)
+        if m_rep is not None:
             status = "counted" if pinned else "unpinned_ignored"
             member_results.append({
                 "index": idx,
@@ -1973,10 +2008,11 @@ def verify_seal_set(
                 "error": None,
                 "error_link": None,
                 "status": status,
-                "links": rep["links"],
-                "report": rep,
+                "links": m_rep["links"],
+                "report": m_rep,
             })
-        except VerificationError as exc:
+        else:
+            assert m_err is not None
             status = "failed" if pinned else "unpinned_ignored"
             member_results.append({
                 "index": idx,
@@ -1984,8 +2020,8 @@ def verify_seal_set(
                 "link_keys": keys,
                 "pinned": pinned,
                 "chain_verified": False,
-                "error": exc.code,
-                "error_link": exc.link_index if exc.link_index is not None else 0,
+                "error": m_err.code,
+                "error_link": m_err.link_index if m_err.link_index is not None else 0,
                 "status": status,
                 "links": [],
                 "report": None,
@@ -2274,6 +2310,15 @@ def verify_peer_list(
         raise VerificationError("not_yet_valid")
     if now > not_after:
         raise VerificationError("expired")
+    sig_reports = [
+        {
+            "alg": s["alg"],
+            "key_id": s["key_id"],
+            "verified": True,
+            "pinned": s["key_id"] in trusted_key_ids,
+        }
+        for s in doc["signatures"]
+    ]
     return {
         "valid": True,
         "publisher_world_id": doc["publisher_world_id"],
@@ -2281,6 +2326,7 @@ def verify_peer_list(
         "sequence": doc["sequence"],
         "not_after": not_after,
         "content_sha256": sha256_hex(content.encode("utf-8")),
+        "signatures": sig_reports,
         "entries": [dict(e) for e in doc["entries"]],
     }
 
@@ -2531,7 +2577,7 @@ def verify_referral(
                 trusted_key_ids=trusted_key_ids,
             )
         except VerificationError as exc:
-            if exc.code == "revocation_list_expired":
+            if exc.code in ("revocation_list_expired", "unsupported_algorithm"):
                 raise
             if exc.code == "untrusted_referrer":
                 raise VerificationError("revocation_signer_mismatch") from exc
@@ -3109,12 +3155,21 @@ def checkpoint_root_hash(leaves: Sequence[bytes]) -> bytes:
     return checkpoint_node_hash(checkpoint_root_hash(leaves[:split]), checkpoint_root_hash(leaves[split:]))
 
 
+def _parse_hex32(raw: str, error_code: str) -> bytes:
+    if not isinstance(raw, str) or len(raw) != 64:
+        raise VerificationError(error_code)
+    try:
+        return bytes.fromhex(raw)
+    except ValueError as exc:
+        raise VerificationError(error_code) from exc
+
+
 def format_checkpoint(origin: str, tree_size: int, root_hash: bytes | str) -> str:
     if not origin or len(origin.encode("utf-8")) > 1024 or any(c.isspace() or ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F for c in origin):
         raise VerificationError("invalid_checkpoint_format")
     if isinstance(tree_size, bool) or not isinstance(tree_size, int) or tree_size < 0:
         raise VerificationError("invalid_checkpoint_format")
-    root_bytes = bytes.fromhex(root_hash) if isinstance(root_hash, str) else bytes(root_hash)
+    root_bytes = _parse_hex32(root_hash, "invalid_checkpoint_format") if isinstance(root_hash, str) else bytes(root_hash)
     if len(root_bytes) != 32:
         raise VerificationError("invalid_checkpoint_format")
     b64 = base64.b64encode(root_bytes).decode("ascii")
@@ -3156,11 +3211,10 @@ def _coerce_checkpoint(cp: Mapping[str, Any] | str) -> dict[str, Any]:
     root = cp.get("root_hash")
     if isinstance(root, (bytes, bytearray)):
         rb = bytes(root)
-    else:
-        rhex = str(cp.get("root_hash_sha256", ""))
-        if not _HEX64_RE.fullmatch(rhex):
+        if len(rb) != 32:
             raise VerificationError("invalid_checkpoint_format")
-        rb = bytes.fromhex(rhex)
+    else:
+        rb = _parse_hex32(str(cp.get("root_hash_sha256", "")), "invalid_checkpoint_format")
     return {"origin": str(cp["origin"]), "tree_size": int(cp["tree_size"]), "root_hash": rb, "root_hash_sha256": rb.hex()}
 
 
@@ -3251,7 +3305,7 @@ def verify_checkpoint_inclusion(
     cp = _coerce_checkpoint(checkpoint)
     if leaf_index < 0 or leaf_index >= cp["tree_size"]:
         raise VerificationError("invalid_leaf_index")
-    leaf_bytes = bytes.fromhex(leaf) if isinstance(leaf, str) else bytes(leaf)
+    leaf_bytes = _parse_hex32(leaf, "invalid_proof") if isinstance(leaf, str) else bytes(leaf)
     if len(leaf_bytes) != 32:
         raise VerificationError("invalid_proof")
     nodes = _coerce_proof_nodes(proof)
@@ -3601,13 +3655,18 @@ def follow_peers(
             raise VerificationError("invalid_discovery", origin)
         world_id = str(disc["id"])
 
+        def _keys_permitted(kids: Sequence[str]) -> bool:
+            return not any(k in blocked_key_set for k in kids) and (
+                not allowed_key_set or any(k in allowed_key_set for k in kids)
+            )
+
         pins = list(active_pins.get(origin, ()))
         if not pins and allow_descriptor_keys:
             pins = _extract_descriptor_key_ids(disc)
             if not pins:
                 raise VerificationError("untrusted_seed_or_peer", origin)
             active_pins[origin] = list(pins)
-        if any(k in blocked_key_set for k in pins) or (allowed_key_set and not any(k in allowed_key_set for k in pins)):
+        if not _keys_permitted(pins):
             omitted_origins.append(origin)
             continue
 
@@ -3635,8 +3694,12 @@ def follow_peers(
                 trusted_key_ids=pins,
                 previous=previous_rotations.get(origin),
             )
+            next_pins = list(rot_rep["head_key_ids"])
+            if not _keys_permitted(next_pins):
+                omitted_origins.append(origin)
+                continue
             previous_rotations[origin] = rot_bytes
-            pins = list(rot_rep["head_key_ids"])
+            pins = next_pins
             active_pins[origin] = pins
 
         peers_url = endpoints.get("peers") or f"{origin}/.well-known/agentciv-peers.json"
@@ -3656,6 +3719,10 @@ def follow_peers(
             trusted_key_ids=pins,
             previous=previous_lists.get(origin),
         )
+        signer_kids = [str(sig["key_id"]) for sig in verified["signatures"]]
+        if any(k in blocked_key_set for k in signer_kids) or (allowed_key_set and not any(k in allowed_key_set for k in signer_kids)):
+            omitted_origins.append(origin)
+            continue
         previous_lists[origin] = list_bytes
         verified_lists.append(verified)
         for entry in verified["entries"]:
@@ -3663,11 +3730,7 @@ def follow_peers(
             discovered_peers.append({"from_origin": origin, "depth": depth + 1, **entry})
             if peer_origin in blocked_orig_set or (allowed_orig_set and peer_origin not in allowed_orig_set):
                 continue
-            can_trust = bool(active_pins.get(peer_origin)) or (
-                allow_descriptor_keys and (bool(entry.get("peer_key_ids")) or True)
-            )
-            if not active_pins.get(peer_origin) and entry.get("peer_key_ids"):
-                active_pins[peer_origin] = [str(k) for k in entry["peer_key_ids"]]
+            can_trust = bool(active_pins.get(peer_origin)) or allow_descriptor_keys
             if depth + 1 <= max_hops and peer_origin not in visited and len(visited) + len(queue) < max_peers and can_trust:
                 queue.append((peer_origin, depth + 1))
 
@@ -3750,8 +3813,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             return emit(verify_archive_seal(seal_file.read_text(encoding="utf-8"), bundle_text=b_text, policy=p_bytes), 0)
 
         if cmd == "verify-seal-chain":
-            if not rest or rest[0].startswith("--"):
-                return emit({"error": "usage_error", "detail": "expected BUNDLE_FILE or SEAL_FILE..."}, 2)
             files: list[str] = []
             bundle_path = None
             policy_path = None
@@ -3769,15 +3830,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 else:
                     files.append(Path(rest[i]).read_text(encoding="utf-8"))
                     i += 1
-            return emit(
-                verify_seal_renewal_chain(
-                    files,
-                    bundle_text=Path(bundle_path).read_text(encoding="utf-8") if bundle_path else None,
-                    policy=Path(policy_path).read_bytes() if policy_path else None,
-                    evaluation_time=_parse_now_arg(str(now_opt)) if now_opt is not None else None,
-                ),
-                0,
+            if not files:
+                return emit({"error": "usage_error", "detail": "expected SEAL_FILE..."}, 2)
+            chain_rep = verify_seal_renewal_chain(
+                files,
+                bundle_text=Path(bundle_path).read_text(encoding="utf-8") if bundle_path else None,
+                policy=Path(policy_path).read_bytes() if policy_path else None,
+                evaluation_time=_parse_now_arg(str(now_opt)) if now_opt is not None else None,
             )
+            return emit(chain_rep, 0 if chain_rep["policy_satisfied"] else 1)
 
         if cmd == "verify-seal-set":
             policy_path = None
@@ -3799,15 +3860,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                     return emit({"error": "usage_error", "detail": f"unknown flag {rest[i]}"}, 2)
             if not policy_path or not chains:
                 return emit({"error": "usage_error", "detail": "expected --policy and --member"}, 2)
-            return emit(
-                verify_seal_set(
-                    chains,
-                    bundle_text=Path(bundle_path).read_text(encoding="utf-8") if bundle_path else None,
-                    policy=Path(policy_path).read_bytes(),
-                    evaluation_time=_parse_now_arg(str(now_opt)) if now_opt is not None else None,
-                ),
-                0,
+            set_rep = verify_seal_set(
+                chains,
+                bundle_text=Path(bundle_path).read_text(encoding="utf-8") if bundle_path else None,
+                policy=Path(policy_path).read_bytes(),
+                evaluation_time=_parse_now_arg(str(now_opt)) if now_opt is not None else None,
             )
+            return emit(set_rep, 0 if set_rep["policy_satisfied"] else 1)
 
         if cmd in ("verify-file-seal", "check-file-seal"):
             if len(rest) < 2 or rest[0].startswith("--") or rest[1].startswith("--"):
@@ -3970,7 +4029,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             if len(rest) != 2 or rest[0].startswith("--") or rest[1].startswith("--"):
                 return emit({"error": "usage_error", "detail": "expected HEAD_FILE POLICY_FILE"}, 2)
             head_b = Path(rest[0]).read_bytes()
-            pol = json.loads(Path(rest[1]).read_text(encoding="utf-8"))
+            pol = parse_json_unique(Path(rest[1]).read_bytes(), max_bytes=MAX_POLICY_BYTES, invalid_code="invalid_head_policy", too_large_code="policy_too_large")
+            if not isinstance(pol, dict):
+                return emit({"error": "invalid_head_policy", "detail": "expected object"}, 1)
             return emit(verify_checkpoint_head(head_b, policy=pol), 0)
 
         if cmd == "compare-checkpoints":
@@ -3978,8 +4039,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return emit({"error": "usage_error", "detail": "expected HEAD1 HEAD2 POLICY [PROOF_JSON]"}, 2)
             h1_b = Path(rest[0]).read_bytes()
             h2_b = Path(rest[1]).read_bytes()
-            pol = json.loads(Path(rest[2]).read_text(encoding="utf-8"))
-            proof_nodes = json.loads(Path(rest[3]).read_text(encoding="utf-8")) if len(rest) >= 4 else None
+            pol = parse_json_unique(Path(rest[2]).read_bytes(), max_bytes=MAX_POLICY_BYTES, invalid_code="invalid_head_policy", too_large_code="policy_too_large")
+            if not isinstance(pol, dict):
+                return emit({"error": "invalid_head_policy", "detail": "expected object"}, 1)
+            proof_nodes = (
+                parse_json_unique(Path(rest[3]).read_bytes(), max_bytes=MAX_SEAL_BYTES, invalid_code="invalid_proof", too_large_code="input_too_large")
+                if len(rest) >= 4
+                else None
+            )
+            if proof_nodes is not None and not isinstance(proof_nodes, list):
+                return emit({"error": "invalid_proof", "detail": "expected list"}, 1)
             return emit(compare_signed_heads(h1_b, h2_b, policy=pol, proof=proof_nodes), 0)
 
         if cmd == "verify-consistency":
@@ -3987,7 +4056,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return emit({"error": "usage_error", "detail": "expected CACHED_NOTE FRESH_NOTE PROOF_JSON"}, 2)
             c_txt = Path(rest[0]).read_text(encoding="utf-8")
             f_txt = Path(rest[1]).read_text(encoding="utf-8")
-            proof_nodes = json.loads(Path(rest[2]).read_text(encoding="utf-8"))
+            proof_nodes = parse_json_unique(Path(rest[2]).read_bytes(), max_bytes=MAX_SEAL_BYTES, invalid_code="invalid_proof", too_large_code="input_too_large")
+            if not isinstance(proof_nodes, list):
+                return emit({"error": "invalid_proof", "detail": "expected list"}, 1)
             verify_checkpoint_consistency(c_txt, f_txt, proof_nodes)
             return emit({"consistent": True}, 0)
 
