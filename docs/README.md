@@ -217,9 +217,9 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | Document | What it is |
 | --- | --- |
 | [INSTALLATION_DESIGN.md](INSTALLATION_DESIGN.md) | Native utility installation, provenance, updates, rollback, and removal. Written for v0.1.5; the v0.1.6 installers add validation only (see the v0.1.6 record). |
-| [RELEASE_SIGNING.md](RELEASE_SIGNING.md) | Owner runbook for offline seals over a release's `SHA256SUMS`: key creation, custody, per-release sealing, rotation, loss, and compromise. Implemented and tested with test keys only; the commands are in the v0.1.5 archive binary. No release key exists and no release has been sealed, v0.1.8 included. |
+| [RELEASE_SIGNING.md](RELEASE_SIGNING.md) | Owner runbook for offline seals over a release's `SHA256SUMS`: key creation, custody, per-release sealing, rotation, loss, and compromise. Implemented and tested with test keys only; the commands are in the v0.1.5 archive binary. No release key exists and no release has been sealed, v0.1.9 included. |
 | [ARCH_AND_OMARCHY.md](ARCH_AND_OMARCHY.md) | Arch Linux and Omarchy setup notes and tested gates. |
-| [NATIVE_RELEASE_V0_1_9.md](NATIVE_RELEASE_V0_1_9.md) | Prepared source record for v0.1.9 (not yet published): native setup and snapshot/restore, `rooms.v1`, bounded watch/window, `board` powers/export/demo, `reader` change stream, `conformance` fault scenarios, and `--with-board` installer opt-in. |
+| [NATIVE_RELEASE_V0_1_9.md](NATIVE_RELEASE_V0_1_9.md) | Published 2026-12-26 with native setup and snapshot/restore, `rooms.v1`, bounded watch/window, `board` powers/export/demo, `reader` change stream, `conformance` fault scenarios, and `--with-board` installer opt-in. |
 | [NATIVE_RELEASE_V0_1_8.md](NATIVE_RELEASE_V0_1_8.md) | Published 2026-12-24 with opt-in host features, separate reply drafts, signed build provenance and six-platform verification. |
 | [NATIVE_RELEASE_V0_1_7.md](NATIVE_RELEASE_V0_1_7.md) | Published 2026-12-22 with standalone Board, six native targets, checksums and published verification. |
 | [NATIVE_RELEASE_V0_1_6.md](NATIVE_RELEASE_V0_1_6.md) | Native release v0.1.6, published 2026-12-18, not sealed: changes since v0.1.5, verification and upgrade limits. Historical release record. |
