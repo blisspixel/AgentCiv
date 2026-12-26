@@ -54,6 +54,9 @@ struct Args {
     seal_key: Option<PathBuf>,
     alg: Option<String>,
     key: Option<PathBuf>,
+    kind: Option<String>,
+    not_for_outside: bool,
+    omit_marked: bool,
 }
 
 fn usage(detail: &str) -> BoardError {
@@ -198,6 +201,9 @@ fn parse(arguments: &[String]) -> Result<Args> {
             "--seal-key" => args.seal_key = Some(PathBuf::from(value("--seal-key")?)),
             "--alg" => args.alg = Some(value("--alg")?),
             "--key" => args.key = Some(PathBuf::from(value("--key")?)),
+            "--kind" => args.kind = Some(value("--kind")?),
+            "--not-for-outside" => args.not_for_outside = true,
+            "--omit-marked" => args.omit_marked = true,
             other if other.starts_with("--") => {
                 // Listed in the command table but not handled here. A test keeps this
                 // from happening; refuse rather than ignore it.
@@ -233,6 +239,13 @@ fn parse(arguments: &[String]) -> Result<Args> {
     }
     if args.command == "keys" {
         let board = args.config.is_some() || args.board.is_some();
+        if matches!(
+            args.positional.first().map(String::as_str),
+            Some("show" | "new")
+        ) && args.positional.len() > 1
+        {
+            return Err(usage("keys show and keys new take no other word"));
+        }
         match args.positional.first().map(String::as_str) {
             None if args.out.is_some() || args.alg.is_some() || args.key.is_some() => {
                 return Err(usage(
@@ -256,8 +269,20 @@ fn parse(arguments: &[String]) -> Result<Args> {
                 return Err(usage("Use --key or a board, not both"));
             }
             Some("show") => {}
-            Some(_) => return Err(usage("keys takes show or new")),
+            Some("watch" | "unwatch")
+                if args.positional.len() != 2
+                    || args.out.is_some()
+                    || args.alg.is_some()
+                    || args.key.is_some() =>
+            {
+                return Err(usage("keys watch and keys unwatch take one HANDLE"));
+            }
+            Some("watch" | "unwatch") => {}
+            Some(_) => return Err(usage("keys takes show, new, watch or unwatch")),
         }
+    }
+    if args.command == "export" && args.omit_marked && args.confirm.is_some() {
+        return Err(usage("Use --omit-marked or --confirm, not both"));
     }
     if args.command == "export" {
         if args.out.is_none() {
@@ -492,6 +517,28 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
                 let key = load_key(args.key.as_deref().unwrap_or_else(|| Path::new("")))?;
                 return keys_result(public_facts(&key), "show");
             }
+            ("keys", Some(verb @ ("watch" | "unwatch"))) => {
+                let directory = args
+                    .state_directory
+                    .clone()
+                    .unwrap_or_else(default_directory);
+                let handles =
+                    crate::trust::set_watch(&directory, &args.positional[1], verb == "watch")?;
+                return Ok(json!({
+                    "board": BOARD_FORMAT, "command": "keys", "form": verb, "sent": false,
+                    "requests_sent": 0,
+                    "watched_handles": handles.iter().map(|h| crate::text::plain(h, false))
+                        .collect::<Vec<_>>(),
+                    "message": if verb == "watch" {
+                        "This client now notices that handle, or a look-alike, under any key that \
+                         is not your signing key, on every board it reads. The list stays on this \
+                         device. Nothing was sent."
+                    } else {
+                        "That handle is no longer watched. Nothing was sent."
+                    },
+                    "trust_notice": crate::trust::TRUST_NOTICE,
+                }));
+            }
             _ => {}
         }
         let directory = args
@@ -526,6 +573,15 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
         token = Some(client.token.clone());
         if args.command == "leave" {
             return Ok(Session::leave(&client, board_name.as_deref()));
+        }
+        if args.command == "forget" {
+            return crate::forget::command(
+                &directory,
+                &client,
+                board_name.as_deref(),
+                Some(&config),
+                args.confirm.as_deref(),
+            );
         }
         if args.command == "keys" && !args.positional.is_empty() {
             return own_key(&client, board_name.as_deref(), clock.unix_now());
@@ -600,10 +656,26 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
             "read" => session.read(&args.positional[0], args.peek),
             "keys" => Ok(session.keys()),
             "powers" => session.powers(),
+            "notes" => crate::notes::command(
+                session,
+                &crate::notes::Request {
+                    positional: args.positional.clone(),
+                    kind: args.kind.clone(),
+                    text: args.text_given.then(|| args.draft.text.clone()),
+                    not_for_outside: args.not_for_outside,
+                    out: args.out.clone(),
+                },
+            ),
             "export" => {
                 let out = args.out.as_deref().expect("validated export --out");
                 let fmt = args.format.as_deref().unwrap_or("plain");
-                session.export_own_posts(out, fmt, args.seal_key.as_deref())
+                session.export_own_posts(
+                    out,
+                    fmt,
+                    args.seal_key.as_deref(),
+                    args.omit_marked,
+                    args.confirm.as_deref(),
+                )
             }
             "post" if args.retry => retry(session),
             "post" if args.discard => discard(session),
@@ -863,6 +935,22 @@ fn square(
     let client = square_client(origin);
     match args.command.as_str() {
         "leave" => return Ok(Session::leave(&client, name.as_deref())),
+        "forget" => {
+            return crate::forget::command(
+                directory,
+                &client,
+                name.as_deref(),
+                None,
+                args.confirm.as_deref(),
+            );
+        }
+        "notes" => {
+            return Err(refuse(
+                "not_supported_here",
+                "Notes are kept for private boards: Town Square text is not kept on disk by \
+                 default. Nothing was saved or sent.",
+            ));
+        }
         "keys" if !args.positional.is_empty() => {
             return own_key(&client, name.as_deref(), clock.unix_now());
         }

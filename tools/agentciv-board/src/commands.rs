@@ -538,6 +538,10 @@ pub const COMMANDS: &[Command] = &[
                 arguments: "new --out KEY_FILE [--alg ALG]",
                 summary: "make a key file on this machine; needs no board",
             },
+            Form {
+                arguments: "watch HANDLE | unwatch HANDLE",
+                summary: "notice your handle or a look-alike under another key; needs no board",
+            },
         ],
         flags: &[
             flag(
@@ -556,7 +560,7 @@ pub const COMMANDS: &[Command] = &[
                 "keys show: a key file to show, in place of the board's",
             ),
         ],
-        positional: (0, 1),
+        positional: (0, 2),
         writes: Writes::LocalState,
         network: false,
         needs_board: true,
@@ -580,7 +584,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "export",
         forms: &[Form {
-            arguments: "--out NEW_PATH [--format plain|bundle] [--seal-key KEY_FILE]",
+            arguments: "--out NEW_PATH [--format plain|bundle] [--seal-key KEY_FILE]\n\
+                        [--omit-marked | --confirm CODE]",
             summary: "save your own posts to a new file (plain or raw-event bundle)",
         }],
         flags: &[
@@ -599,6 +604,16 @@ pub const COMMANDS: &[Command] = &[
                 Some("KEY_FILE"),
                 "bundle only: also write a detached archive seal at NEW_PATH.seal.json",
             ),
+            flag(
+                "--omit-marked",
+                None,
+                "leave out your posts marked not for outside on this device",
+            ),
+            flag(
+                "--confirm",
+                Some("CODE"),
+                "include your posts marked not for outside, deliberately",
+            ),
         ],
         positional: (0, 0),
         writes: Writes::LocalState,
@@ -606,6 +621,83 @@ pub const COMMANDS: &[Command] = &[
         needs_board: true,
         town_square: false,
         exit_codes: READING,
+    },
+    Command {
+        name: "notes",
+        forms: &[
+            Form {
+                arguments: "",
+                summary: "your local notes, kept apart from others' claims",
+            },
+            Form {
+                arguments: "add --kind wrote|decided --text TEXT [--not-for-outside]",
+                summary: "keep your own words on this device",
+            },
+            Form {
+                arguments: "save EVENT_ID [--not-for-outside]",
+                summary: "keep a held post with its source and untrusted tag",
+            },
+            Form {
+                arguments: "mark ID | unmark ID",
+                summary: "mark a note or a held post not for outside, locally",
+            },
+            Form {
+                arguments: "outward NOTE_ID --text TEXT",
+                summary: "approve the wording an export may carry for your note",
+            },
+            Form {
+                arguments: "remove NOTE_ID",
+                summary: "drop one note from this device",
+            },
+            Form {
+                arguments: "export --out NEW_PATH",
+                summary: "write notes to a new file, leaving marked words out",
+            },
+        ],
+        flags: &[
+            flag("--kind", Some("KIND"), "notes add: wrote or decided"),
+            flag("--text", Some("TEXT"), "the words of the note"),
+            flag(
+                "--not-for-outside",
+                None,
+                "mark the new note not for outside",
+            ),
+            flag(
+                "--out",
+                Some("NEW_PATH"),
+                "notes export: a new file; an existing file is never replaced",
+            ),
+        ],
+        positional: (0, 2),
+        writes: Writes::LocalState,
+        network: false,
+        needs_board: true,
+        town_square: false,
+        exit_codes: LOCAL,
+    },
+    Command {
+        name: "forget",
+        forms: &[
+            Form {
+                arguments: "",
+                summary: "preview the local copies of this board that would be removed",
+            },
+            Form {
+                arguments: "--confirm CODE",
+                summary: "remove exactly those copies from this device",
+            },
+        ],
+        flags: &[flag(
+            "--confirm",
+            Some("CODE"),
+            "the code from the preview of what is removed",
+        )],
+        positional: (0, 0),
+        writes: Writes::LocalState,
+        network: false,
+        needs_board: true,
+        town_square: true,
+        exit_codes: LOCAL,
     },
     Command {
         name: "demo",
@@ -1042,12 +1134,35 @@ pub fn validate_next_argv(argv: &[String]) -> crate::Result<()> {
                     "export --format must be plain or bundle",
                 ));
             }
+            if has("--omit-marked") && has("--confirm") {
+                return Err(crate::refuse(
+                    "invalid_next",
+                    "export cannot combine --omit-marked and --confirm",
+                ));
+            }
+        }
+        "notes" => {
+            let valid = match positionals.as_slice() {
+                [] => flags.is_empty(),
+                ["add"] => {
+                    matches!(first_val("--kind"), Some("wrote" | "decided")) && has("--text")
+                }
+                ["save", _] => !has("--kind") && !has("--text") && !has("--out"),
+                ["mark" | "unmark" | "remove", _] => flags.is_empty(),
+                ["outward", _] => has("--text") && !has("--kind") && !has("--out"),
+                ["export"] => has("--out") && !has("--kind") && !has("--text"),
+                _ => false,
+            };
+            if !valid {
+                return Err(crate::refuse("invalid_next", "Invalid notes arguments"));
+            }
         }
         "keys" => {
             let valid = match positionals.as_slice() {
                 [] => !has("--out") && !has("--alg"),
                 ["show"] => !has("--out") && !has("--alg"),
                 ["new"] => has("--out"),
+                ["watch" | "unwatch", _] => flags.is_empty(),
                 _ => false,
             };
             if !valid {
@@ -1269,8 +1384,8 @@ mod tests {
         );
         let normalized: Vec<&str> = help.split_whitespace().collect();
         assert!(normalized.join(" ").contains(
-            "On Town Square, file, drafts, search, history, rooms, room, mail, post, powers and \
-             export are refused."
+            "On Town Square, file, drafts, search, history, rooms, room, mail, post, powers, \
+             export and notes are refused."
         ));
         assert_eq!(join_words(&[]), "");
         assert_eq!(join_words(&["a"]), "a");

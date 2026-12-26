@@ -1240,6 +1240,10 @@ fn draw_overlay(
             lines.drain(..start);
             let title = if text.starts_with("File action") {
                 "FILE (Esc closes)"
+            } else if text.starts_with("-- Local notes") {
+                "NOTES (Esc closes)"
+            } else if text.starts_with("-- Leave and forget") {
+                "FORGET (Esc closes)"
             } else if matches!(app.overlay, Some(Overlay::Drafts { .. })) {
                 "DRAFTS (Esc closes)"
             } else {
@@ -1533,11 +1537,15 @@ fn draw_overlay(
                             styles.dim,
                         ));
                     }
-                    for warning in [&draft["sensitive_warnings"], &draft["audience_warnings"]]
-                        .into_iter()
-                        .filter_map(|v| v.as_array())
-                        .flatten()
-                        .filter_map(|v| v.as_str())
+                    for warning in [
+                        &draft["sensitive_warnings"],
+                        &draft["audience_warnings"],
+                        &draft["outside_warnings"],
+                    ]
+                    .into_iter()
+                    .filter_map(|v| v.as_array())
+                    .flatten()
+                    .filter_map(|v| v.as_str())
                     {
                         lines.extend(wrapped_lines(
                             &format!("! {}", safe(warning)),

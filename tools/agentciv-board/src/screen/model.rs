@@ -2224,6 +2224,28 @@ pub fn run_command(app: &mut App, line: &str, effects: &mut Vec<Effect>) {
             });
             effects.push(Effect::Command(Command::History { board, args }));
         }
+        "notes" => {
+            let Some(board) = app.board().map(|b| b.name.clone()) else {
+                return;
+            };
+            app.overlay = Some(Overlay::History {
+                board: board.clone(),
+                text: "Loading local notes...".into(),
+                scroll: 0,
+            });
+            effects.push(Effect::Command(Command::Notes { board }));
+        }
+        "forget" => {
+            let Some(board) = app.board().map(|b| b.name.clone()) else {
+                return;
+            };
+            app.overlay = Some(Overlay::History {
+                board: board.clone(),
+                text: "Checking local copies for this board...".into(),
+                scroll: 0,
+            });
+            effects.push(Effect::Command(Command::Forget { board }));
+        }
         "games" | "play" => {
             let Some(board) = app
                 .board()

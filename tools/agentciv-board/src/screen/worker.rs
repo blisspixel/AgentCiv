@@ -98,6 +98,14 @@ pub enum Command {
         board: String,
         op: RoomOpOwned,
     },
+    /// Show the local notes of a board, read from this device only.
+    Notes {
+        board: String,
+    },
+    /// Preview what forgetting a board would remove from this device.
+    Forget {
+        board: String,
+    },
     Quit,
 }
 
@@ -344,6 +352,68 @@ impl<'w> Boards<'w> {
                 .map(|view| Event::Board(Box::new(view)))
                 .collect(),
             Command::Quit => Vec::new(),
+            Command::Notes { board } | Command::Forget { board }
+                if self.index(&board).is_none() =>
+            {
+                vec![Event::History {
+                    board,
+                    text: "That board is not open here.".to_owned(),
+                }]
+            }
+            Command::Notes { board } => {
+                let index = self.index(&board).expect("checked board");
+                let text = match self.entries[index].session.as_ref() {
+                    Some(session)
+                        if !matches!(self.entries[index].profile.target, Target::Square(_)) =>
+                    {
+                        match crate::notes::command(session, &crate::notes::Request::default()) {
+                            Ok(value) => crate::render::render(&value),
+                            Err(error) => error.message,
+                        }
+                    }
+                    _ => "Notes are kept for configured private boards.".to_owned(),
+                };
+                vec![Event::History {
+                    board,
+                    text: format!(
+                        "{text}\nUse agentciv-board notes --board {} to add, save, mark or export.",
+                        plain(&self.entries[index].profile.name, false)
+                    ),
+                }]
+            }
+            Command::Forget { board } => {
+                let index = self.index(&board).expect("checked board");
+                let entry = &self.entries[index];
+                let text = match (entry.session.as_ref(), &entry.profile.target) {
+                    (Some(session), Target::ClientFile(path)) => crate::forget::command(
+                        &self.directory,
+                        &session.client,
+                        Some(&entry.profile.name),
+                        Some(path),
+                        None,
+                    ),
+                    (Some(session), Target::Square(_)) => crate::forget::command(
+                        &self.directory,
+                        &session.client,
+                        Some(&entry.profile.name),
+                        None,
+                        None,
+                    ),
+                    _ => Err(refuse(
+                        "board_unavailable",
+                        "That board could not be opened, so nothing can be previewed.",
+                    )),
+                }
+                .map_or_else(|error| error.message, |value| crate::render::render(&value));
+                vec![Event::History {
+                    board,
+                    text: format!(
+                        "{text}\nThe screen keeps this board's state open, so nothing is removed \
+                         from here. Leave the screen, then run the line command shown to remove \
+                         these copies."
+                    ),
+                }]
+            }
             Command::Mark { board, ids, read } => {
                 let Some(session) = self
                     .index(&board)
@@ -635,7 +705,16 @@ fn shown_time(timestamp: &str) -> String {
 
 /// One post as the screen shows it, from the same safe entry the line face prints.
 pub fn view_post(session: &Session, post: &Post) -> ViewPost {
-    let entry = session.entry(post);
+    view_post_in(session, post, &session.state.posts)
+}
+
+/// Same as [`view_post`], comparing repeated text across `posts` (such as a history window).
+pub fn view_post_in(
+    session: &Session,
+    post: &Post,
+    posts: &std::collections::BTreeMap<String, Post>,
+) -> ViewPost {
+    let entry = session.entry_in(post, posts);
     let listing = session.conversation(post);
     let scrub = |text: &str| session.scrub(text);
     let line = |value: &Value| scrub(value.as_str().unwrap_or_default());
@@ -740,7 +819,17 @@ pub fn view_post(session: &Session, post: &Post) -> ViewPost {
         room: entry["room"].as_str().map(scrub),
         room_id: post.room_id.clone(),
         expires_in: entry["expires_in"].as_str().map(scrub),
-        warnings: key.as_ref().map(author_warnings).unwrap_or_default(),
+        warnings: key
+            .as_ref()
+            .map(author_warnings)
+            .unwrap_or_default()
+            .into_iter()
+            .chain(
+                crate::trust::shown_messages(&entry)
+                    .into_iter()
+                    .map(|message| format!("! {}", scrub(&message))),
+            )
+            .collect(),
         links,
         key,
         withheld: entry["text_withheld"].as_str().map(scrub),
@@ -756,13 +845,17 @@ pub fn describe_history(
     info: &BoardInfo,
     window: crate::history::Window,
 ) -> BoardView {
+    let mut combined = session.state.posts.clone();
+    for post in &window.posts {
+        combined.insert(post.event_id.clone(), post.clone());
+    }
     let mut view = describe_metadata(profile, session, Some(info));
     view.other_records = window.posts.iter().filter(|p| !p.is_message()).count();
     view.posts = window
         .posts
         .iter()
         .filter(|p| p.is_message())
-        .map(|p| view_post(session, p))
+        .map(|p| view_post_in(session, p, &combined))
         .collect();
     view.history = Some(crate::history::Position {
         earlier: window.earlier.is_some(),

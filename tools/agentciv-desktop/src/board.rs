@@ -4,9 +4,11 @@ use crate::seen::Seen;
 use agentciv_board::{
     backend::{Backend, BoardInfo, RoomOp, RoomOpResult},
     client::{ClientFile, load_client},
+    forget,
     history::Request,
     http::Wire,
     http_commons::HttpCommons,
+    notes::{self, Notes},
     pace::{Paced, Policy, READ, SYSTEM_CLOCK, WRITE},
     post::{self, DraftInput},
     profiles::{BoardProfile, Target},
@@ -18,6 +20,7 @@ use agentciv_board::{
     text::{clean_line, plain},
     time,
     town_square::{TownSquare, square_client},
+    trust,
 };
 use serde_json::Value;
 use std::path::Path;
@@ -125,6 +128,57 @@ pub enum RoomAction {
     Archive(String),
 }
 
+#[derive(Clone, PartialEq, Debug)]
+pub enum NotesAction {
+    Load,
+    Add {
+        kind: String,
+        text: String,
+        not_for_outside: bool,
+    },
+    SavePost {
+        event_id: String,
+        author: String,
+        timestamp: String,
+        text: String,
+        not_for_outside: bool,
+    },
+    ToggleNoteOutside {
+        id: String,
+        mark: bool,
+    },
+    TogglePostOutside {
+        event_id: String,
+        mark: bool,
+    },
+    SetOutward {
+        id: String,
+        text: Option<String>,
+    },
+    Remove(String),
+    ExportPlain(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ForgetFileView {
+    pub path: String,
+    pub bytes: u64,
+    pub what: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ForgetView {
+    pub board_name: String,
+    pub origin: String,
+    pub world: String,
+    pub principal: String,
+    pub files: Vec<ForgetFileView>,
+    pub screen_section: Option<String>,
+    pub pending_uncertain: bool,
+    pub kept: Vec<String>,
+    pub code: String,
+}
+
 pub enum Action {
     File(crate::files::Request),
     Mark(Vec<agentciv_board::marks::Mark>),
@@ -132,6 +186,10 @@ pub enum Action {
     Save(DraftInput),
     Resume(String),
     Discard(String),
+    Notes(NotesAction),
+    ForgetPreview,
+    ForgetConfirm(String),
+    WatchHandle { handle: String, add: bool },
     Check,
     Read,
     History(Request),
@@ -144,12 +202,208 @@ pub enum Update {
     Drafts(Vec<agentciv_board::drafts::Summary>, bool),
     Edit(DraftInput),
     Saved,
+    Notes {
+        notes: Box<Notes>,
+        notice: String,
+    },
+    ForgetPlan(Box<ForgetView>),
+    Forgotten(String),
+    Watched {
+        handles: Vec<String>,
+        notice: String,
+    },
     Policy(Box<Terms>),
     Board(Box<BoardView>, Seen),
     RoomUpdated(String, Box<BoardView>, Seen),
     Marked(String),
     Review(Preview),
     Outcome(String),
+}
+
+pub fn load_notes(root: &Path, id: &Identity) -> Result<Notes> {
+    if matches!(id.profile.target, Target::Demo | Target::Square(_)) {
+        return Err("Local notes are kept only for private boards.");
+    }
+    let c = client(&id.profile)?;
+    if Identity::from(&id.profile, &c)? != *id {
+        return Err(CHANGED);
+    }
+    Notes::load(root, &c).map_err(|err| notes_error(err.code))
+}
+
+pub fn load_watched(root: &Path) -> Vec<String> {
+    trust::watched(root).unwrap_or_default()
+}
+
+pub fn set_watched(root: &Path, handle: &str, add: bool) -> Result<Vec<String>> {
+    trust::set_watch(root, handle, add).map_err(|err| match err.code {
+        "invalid_handle" => "Enter one plain handle (up to 24 characters) to watch.",
+        "too_many_watched" => "At most 32 handles can be watched on this device.",
+        _ => "Could not save watched handles on this device.",
+    })
+}
+
+fn notes_error(code: &str) -> &'static str {
+    match code {
+        "invalid_kind" => {
+            "Others' claims can only be saved from a post on the board so the source is kept."
+        }
+        "empty_text" => "Write something before saving a note.",
+        "invalid_text" => "The text has control or invisible characters or exceeds 8192 bytes.",
+        "credential_in_text" => "Remove the credential before saving locally.",
+        "text_unavailable" => "This post has no usable text to keep locally.",
+        "not_your_words" => "Outward wording can only be approved for your own notes.",
+        "not_found" => "No matching note or post was found.",
+        "too_many_notes" => "Local notes limit reached on this device.",
+        "too_many_marked" => "Too many posts are marked not for outside on this device.",
+        "output_exists" => "A file already exists at that path. Choose a new path.",
+        "notes_unusable" => "The local notes file is not usable and was left untouched.",
+        _ => "Could not complete the local notes action.",
+    }
+}
+
+fn forget_preview_value(root: &Path, id: &Identity, c: &ClientFile) -> Result<ForgetView> {
+    let config = match &id.profile.target {
+        Target::ClientFile(path) => Some(path.as_path()),
+        _ => None,
+    };
+    let val = forget::command(root, c, Some(&id.profile.name), config, None)
+        .map_err(|_| "Could not inspect local files for this board.")?;
+    let files = val["local_files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|item| ForgetFileView {
+            path: item["path"].as_str().unwrap_or_default().to_owned(),
+            bytes: item["bytes"].as_u64().unwrap_or(0),
+            what: item["what"].as_str().unwrap_or_default().to_owned(),
+        })
+        .collect();
+    let kept = val["kept"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    Ok(ForgetView {
+        board_name: id.profile.name.clone(),
+        origin: id.origin.clone(),
+        world: id.world.clone(),
+        principal: id.account.clone(),
+        files,
+        screen_section: val["screen_section"].as_str().map(str::to_owned),
+        pending_uncertain: val["pending_uncertain"] == true,
+        kept,
+        code: val["confirm"].as_str().unwrap_or_default().to_owned(),
+    })
+}
+
+fn run_notes(root: &Path, c: &ClientFile, action: NotesAction, now: i64) -> Result<Update> {
+    let mut store = Notes::load(root, c).map_err(|err| notes_error(err.code))?;
+    let stamp = time::rfc3339(now).unwrap_or_default();
+    let mut save_after = true;
+    let notice = match action {
+        NotesAction::Load => {
+            save_after = false;
+            String::new()
+        }
+        NotesAction::Add {
+            kind,
+            text,
+            not_for_outside,
+        } => {
+            let id = store
+                .add_personal(Some(&kind), &text, &stamp, not_for_outside, &c.token)
+                .map_err(|err| notes_error(err.code))?;
+            format!("Kept {id} on this device. Nothing was sent.")
+        }
+        NotesAction::SavePost {
+            event_id,
+            author,
+            timestamp,
+            text,
+            not_for_outside,
+        } => {
+            let (id, stored_kind) = store
+                .save_observed(
+                    &c.principal,
+                    &event_id,
+                    &author,
+                    &timestamp,
+                    &text,
+                    &stamp,
+                    not_for_outside,
+                    &c.token,
+                )
+                .map_err(|err| notes_error(err.code))?;
+            format!(
+                "Kept {id} locally as {}. Nothing was sent.",
+                notes::label(stored_kind)
+            )
+        }
+        NotesAction::ToggleNoteOutside { id, mark } => {
+            store
+                .set_note_outside(&id, mark)
+                .map_err(|err| notes_error(err.code))?;
+            if mark {
+                "Marked note not for outside on this device. Nothing was sent.".to_owned()
+            } else {
+                "Unmarked note on this device. Nothing was sent.".to_owned()
+            }
+        }
+        NotesAction::TogglePostOutside { event_id, mark } => {
+            store
+                .set_post_outside(&event_id, mark)
+                .map_err(|err| notes_error(err.code))?;
+            if mark {
+                "Marked post not for outside on this device. This changes nothing on the board."
+                    .to_owned()
+            } else {
+                "Removed local not-for-outside mark on this device.".to_owned()
+            }
+        }
+        NotesAction::SetOutward { id, text } => {
+            let clean = text
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned);
+            store
+                .approve_outward(&id, clean.as_deref(), &c.token)
+                .map_err(|err| notes_error(err.code))?;
+            if clean.is_some() {
+                "Approved outward wording saved locally. Exports will carry only that wording."
+                    .to_owned()
+            } else {
+                "Cleared approved outward wording locally.".to_owned()
+            }
+        }
+        NotesAction::Remove(id) => {
+            store
+                .remove_note(&id)
+                .map_err(|err| notes_error(err.code))?;
+            "Removed note from this device. Nothing was sent.".to_owned()
+        }
+        NotesAction::ExportPlain(path) => {
+            save_after = false;
+            let trimmed = path.trim();
+            if trimmed.is_empty() {
+                return Err("Enter a new file path before exporting local notes.");
+            }
+            let (exported, left_out) = notes::export_plain_file(&store, Path::new(trimmed))
+                .map_err(|err| notes_error(err.code))?;
+            format!(
+                "Wrote {exported} note(s) to {trimmed}. {left_out} marked note(s) without outward wording left out cleanly. Nothing was sent."
+            )
+        }
+    };
+    if save_after {
+        store.save().map_err(|err| notes_error(err.code))?;
+    }
+    Ok(Update::Notes {
+        notes: Box::new(store),
+        notice,
+    })
 }
 
 pub fn open_demo() -> Result<(Identity, Terms, Box<BoardView>, Seen)> {
@@ -263,6 +517,46 @@ pub fn run(
     let now = time::now();
     let name = Some(identity.profile.name.clone());
     let public = matches!(identity.profile.target, Target::Square(_));
+    match action {
+        Action::WatchHandle { handle, add } => {
+            let handles = set_watched(root, &handle, add)?;
+            let notice = if add {
+                "Added handle watch locally. Nothing was sent.".to_owned()
+            } else {
+                "Removed handle watch locally. Nothing was sent.".to_owned()
+            };
+            return Ok(Update::Watched { handles, notice });
+        }
+        Action::ForgetPreview => {
+            return forget_preview_value(root, identity, &c)
+                .map(|plan| Update::ForgetPlan(Box::new(plan)));
+        }
+        Action::ForgetConfirm(typed) => {
+            let config = match &identity.profile.target {
+                Target::ClientFile(path) => Some(path.as_path()),
+                _ => None,
+            };
+            let result = forget::command(root, &c, name.as_deref(), config, Some(typed.trim()))
+                .map_err(|err| {
+                    if err.code == "preview_invalid" {
+                        "Confirmation code did not match local files. Preview Leave and forget again."
+                    } else {
+                        "Could not remove one or more local files on this device."
+                    }
+                })?;
+            let msg = result["message"]
+                .as_str()
+                .map_or_else(|| forget::FORGET_NOTICE.to_owned(), str::to_owned);
+            return Ok(Update::Forgotten(msg));
+        }
+        Action::Notes(notes_action) => {
+            if public {
+                return Err("Local notes are kept only for private boards.");
+            }
+            return run_notes(root, &c, notes_action, now);
+        }
+        _ => {}
+    }
     let paced = Paced::with(wire, &SYSTEM_CLOCK, Policy::NO_WAIT);
     let backend: Box<dyn Backend> = match &identity.profile.target {
         Target::Square(origin) => Box::new(TownSquare::paced(origin, paced, now)),
