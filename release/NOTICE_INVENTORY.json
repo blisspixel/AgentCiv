@@ -1,9 +1,9 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "f1d37f1d656853b99bddbd27c775cef38eb8ef34a9787a7d0a14f0c9a884be30",
+  "source_lock_sha256": "c0302eff7a1a08201142d4ad484e63bb7bde3718ef8596b73ba86171388160d7",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
-  "notices_sha256": "fcca78f8f8195ca55ebabd9f7503244b62d97dc87e62dfce0512c10cc0f26234",
+  "notices_sha256": "b463096c3647dd365d926428c6abc4d613e193509ad30da241b3cc2ce0aba49b",
   "scope": "All 747 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host, and a Unicode confusables.txt data subset embedded in agentciv-board (non_crate_sources). Project MIT does not relicense third-party components.",
   "source_method": {
     "full_metadata_command": "cargo metadata --offline --locked --format-version 1",
@@ -35,7 +35,7 @@
     },
     {
       "name": "agentciv-archive",
-      "version": "0.1.8"
+      "version": "0.1.9"
     },
     {
       "name": "agentciv-attachments",
@@ -43,7 +43,7 @@
     },
     {
       "name": "agentciv-board",
-      "version": "0.1.8"
+      "version": "0.1.9"
     },
     {
       "name": "agentciv-bulletin",
@@ -59,7 +59,7 @@
     },
     {
       "name": "agentciv-conformance",
-      "version": "0.1.8"
+      "version": "0.1.9"
     },
     {
       "name": "agentciv-desktop",
@@ -71,7 +71,7 @@
     },
     {
       "name": "agentciv-host",
-      "version": "0.1.8"
+      "version": "0.1.9"
     },
     {
       "name": "agentciv-mls-client",
@@ -79,7 +79,7 @@
     },
     {
       "name": "agentciv-reader",
-      "version": "0.1.8"
+      "version": "0.1.9"
     }
   ],
   "entries": [
@@ -34037,7 +34037,7 @@
     ]
   },
   "release_blockers": [],
-  "source_review_date": "2026-12-24",
+  "source_review_date": "2026-12-25",
   "maintenance_lock_review_v0_1_1": {
     "record": "release/MAINTENANCE_LOCK_V0_1_1.json",
     "previous_lock_sha256": "c04074fcac1e4943a7d64cb6f713721358fed0c65ad2a897308a1bc894ae49c8",
@@ -40427,5 +40427,28 @@
     "cbom_library_moves": [],
     "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
     "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "automated_refresh_2026_12_25": {
+    "refreshed": "2026-12-25",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "f1d37f1d656853b99bddbd27c775cef38eb8ef34a9787a7d0a14f0c9a884be30",
+    "current_lock_sha256": "c0302eff7a1a08201142d4ad484e63bb7bde3718ef8596b73ba86171388160d7",
+    "previous_notices_sha256": "fcca78f8f8195ca55ebabd9f7503244b62d97dc87e62dfce0512c10cc0f26234",
+    "previous_notices_bytes": 25336651,
+    "current_notices_bytes": 25336651,
+    "new_or_updated_packages": [],
+    "removed_or_superseded_packages": [],
+    "retained_superseded_sections": [],
+    "packages_without_selected_notice_files": [],
+    "native_windows_membership_changed": [],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "native_candidate_0_1_9": {
+    "scope": "Move the five native workspace executables to 0.1.9. The registry packages and toolchain are unchanged from the parent commit.",
+    "notice_header": "Only the version in the introduction changed. All 2287 referenced notice slices match the previous bytes, offsets and hashes.",
+    "notice_sha256": "b463096c3647dd365d926428c6abc4d613e193509ad30da241b3cc2ce0aba49b"
   }
 }
