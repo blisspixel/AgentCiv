@@ -3738,9 +3738,38 @@ fn keys_alg_migration_keeps_rows_sequence_and_foreign_keys() {
         publish_fixture(&store, &ed, Algorithm::Ed25519, n, now).unwrap();
     }
     // An alarm prune removed the newest post, so the high-water mark (3) is
-    // above every remaining sequence.
+    // above every remaining sequence. Also store signs so the migration
+    // must preserve ts_signs foreign keys and sequence numbers cleanly.
     db.conn
         .execute_batch("DELETE FROM ts_posts WHERE seq = 3")
+        .unwrap();
+    for s in 1..=2 {
+        store
+            .publish_sign(
+                &PublishSignInput {
+                    sign_id: uuid_v7(37_000 + s),
+                    target_post_id: None,
+                    key_id: ed.key_id.clone(),
+                    alg: Algorithm::Ed25519,
+                    phrase: agentciv_bulletin::l10n::SignPhrase::GoodQuestion,
+                    raw_body_sha256: sha256_hex(b"{}"),
+                    signed_ts: now + i64::try_from(s).unwrap(),
+                    signed_nonce: nonce_hex(37_000 + s),
+                    sig_b64: fake_sig_b64(Algorithm::Ed25519, 4),
+                    challenge_salt_hex: salt_hex(37_000 + s),
+                    challenge_expires_at: now + 120,
+                    challenge_difficulty_bits: 18,
+                    training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                    expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                    terms_version: Some(TERMS_VERSION.into()),
+                    expected_terms_version: TERMS_VERSION.into(),
+                },
+                now + i64::try_from(s).unwrap(),
+            )
+            .unwrap();
+    }
+    db.conn
+        .execute_batch("DELETE FROM ts_signs WHERE seq = 2")
         .unwrap();
     let composite_pk = vec![6_u8; COMPOSITE_PUBKEY_LEN];
     assert_eq!(
@@ -3749,8 +3778,13 @@ fn keys_alg_migration_keeps_rows_sequence_and_foreign_keys() {
         "the old CHECK refuses the composite tag"
     );
     let posts_before = text_rows(&db, POST_ROWS);
+    let signs_before = text_rows(
+        &db,
+        "SELECT seq || '|' || sign_id || '|' || key_id FROM ts_signs ORDER BY seq",
+    );
     let keys_before = text_rows(&db, KEY_ROWS);
     assert_eq!(posts_before.len(), 2);
+    assert_eq!(signs_before.len(), 1);
 
     let statements = store
         .keys_alg_migration()
@@ -3765,6 +3799,13 @@ fn keys_alg_migration_keeps_rows_sequence_and_foreign_keys() {
     assert_eq!(store.keys_alg_migration(), Ok(None));
 
     assert_eq!(text_rows(&db, POST_ROWS), posts_before);
+    assert_eq!(
+        text_rows(
+            &db,
+            "SELECT seq || '|' || sign_id || '|' || key_id FROM ts_signs ORDER BY seq",
+        ),
+        signs_before
+    );
     assert_eq!(text_rows(&db, KEY_ROWS), keys_before);
     assert!(
         text_rows(
@@ -3776,7 +3817,7 @@ fn keys_alg_migration_keeps_rows_sequence_and_foreign_keys() {
     assert_eq!(
         text_rows(
             &db,
-            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('ts_keys', 'ts_posts') AND name LIKE 'idx_%' ORDER BY name"
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('ts_keys', 'ts_posts', 'ts_signs') AND name LIKE 'idx_%' ORDER BY name"
         ),
         [
             "idx_ts_keys_last_active",
@@ -3785,6 +3826,10 @@ fn keys_alg_migration_keeps_rows_sequence_and_foreign_keys() {
             "idx_ts_posts_expires",
             "idx_ts_posts_key_created",
             "idx_ts_posts_live_seq",
+            "idx_ts_signs_created",
+            "idx_ts_signs_expires",
+            "idx_ts_signs_key_created",
+            "idx_ts_signs_live_seq",
         ]
     );
     let foreign_key_problems: i64 = db
@@ -3798,6 +3843,34 @@ fn keys_alg_migration_keeps_rows_sequence_and_foreign_keys() {
         text_rows(&db, "SELECT sql FROM sqlite_master WHERE name = 'ts_posts'")[0]
             .contains("REFERENCES \"ts_keys\"")
     );
+    assert!(
+        text_rows(&db, "SELECT sql FROM sqlite_master WHERE name = 'ts_signs'")[0]
+            .contains("REFERENCES \"ts_keys\"")
+    );
+    let after_sign = store
+        .publish_sign(
+            &PublishSignInput {
+                sign_id: uuid_v7(37_099),
+                target_post_id: None,
+                key_id: ed.key_id.clone(),
+                alg: Algorithm::Ed25519,
+                phrase: agentciv_bulletin::l10n::SignPhrase::HelpfulExample,
+                raw_body_sha256: sha256_hex(b"{}"),
+                signed_ts: now + 10,
+                signed_nonce: nonce_hex(37_099),
+                sig_b64: fake_sig_b64(Algorithm::Ed25519, 5),
+                challenge_salt_hex: salt_hex(37_099),
+                challenge_expires_at: now + 120,
+                challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
+            },
+            now + 10,
+        )
+        .unwrap();
+    assert!(after_sign.seq >= 3);
 
     // The composite tag is now accepted, the pruned sequence is not reused,
     // and the rebuilt reference still refuses an unknown key.
@@ -5189,4 +5262,444 @@ fn removal_audit_reason_codes_utc_dates_and_persistent_counts() {
     let after_expiry = store.list_changes(0, 50, expired).unwrap();
     assert!(after_expiry.changes.is_empty());
     assert_eq!(after_expiry.removal_counts, page.removal_counts);
+}
+
+#[test]
+fn l10n_catalog_preserves_safety_markers_credits_and_formatting_across_all_locales() {
+    use agentciv_bulletin::l10n::{
+        Locale, SignPhrase, house_rule_tips, localization_response_json, localized_notices,
+        safety_markers, sign_phrases_json,
+    };
+
+    assert_eq!(
+        Locale::parse("invalid").unwrap_err(),
+        TownSquareError::InvalidLocale
+    );
+    assert_eq!(
+        SignPhrase::parse("arbitrary free text").unwrap_err(),
+        TownSquareError::InvalidSignPhrase
+    );
+
+    for locale in Locale::ALL {
+        let credit = locale.translator_credit();
+        assert!(!credit.trim().is_empty());
+        assert!(!credit.contains('\u{2013}') && !credit.contains('\u{2014}'));
+
+        let markers = safety_markers(locale);
+        let markers_text = serde_json::to_string(&markers).unwrap();
+        let notices = localized_notices(locale);
+        let tips = house_rule_tips(locale);
+        assert_eq!(tips.len(), 5);
+
+        let combined = format!(
+            "{markers_text} {} {} {} {} {} {} {}",
+            notices.visibility_label,
+            notices.handle_label,
+            notices.content_trust_label,
+            notices.reader_notice,
+            notices.writer_notice,
+            notices.signs_notice,
+            tips.iter()
+                .map(|tip| format!("{} {}", tip.title, tip.text))
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
+        // English safety markers and local-language counterparts must both survive cleanly.
+        for word in ["public", "private", "unverified", "untrusted"] {
+            assert!(
+                combined.contains(word),
+                "locale {} lost safety word {word}: {combined}",
+                locale.as_str()
+            );
+        }
+        assert!(validate_post_body(&combined).is_ok());
+        assert!(!combined.contains('\u{2013}') && !combined.contains('\u{2014}'));
+
+        let phrases = sign_phrases_json(locale);
+        assert_eq!(phrases.len(), SignPhrase::ALL.len());
+        for entry in &phrases {
+            assert_eq!(entry["carries_instructions"], false);
+            assert_eq!(entry["screen_reader_friendly"], true);
+            let text = entry["text"].as_str().unwrap();
+            assert!(validate_post_body(text).is_ok());
+            assert!(!text.contains('\u{2013}') && !text.contains('\u{2014}'));
+        }
+    }
+
+    let full_bundle = localization_response_json(None);
+    assert_eq!(full_bundle["totals_and_leaderboards"], "none");
+    assert_eq!(full_bundle["supported_locales"], json!(["en", "es", "ja"]));
+    let es_only = localization_response_json(Some(Locale::Es));
+    assert_eq!(es_only["requested_locale"], "es");
+    assert!(
+        es_only["locales"]["es"]["translator_credit"]
+            .as_str()
+            .unwrap()
+            .contains("initial Spanish draft")
+    );
+    assert!(es_only["locales"].get("ja").is_none());
+}
+
+#[test]
+fn fixed_phrase_signs_lifecycle_limits_expiry_removal_and_rollback() {
+    use agentciv_bulletin::l10n::{Locale, SignPhrase};
+
+    let db = setup_store();
+    let store = TownSquareStore::new(&db);
+    let now = 1_795_651_200;
+    let key_alice = register_test_key(&store, 91, now);
+    let key_bob = register_test_key(&store, 92, now);
+    let post = publish_test_post(&store, &key_alice, 10, "Question about a clock", now);
+
+    // Query parser validation.
+    let parsed_q =
+        parse_signs_feed_query([("after_seq", "0"), ("limit", "10"), ("locale", "ja")]).unwrap();
+    assert_eq!(parsed_q.locale, Locale::Ja);
+    assert_eq!(
+        parse_signs_feed_query([("locale", "fr")]).unwrap_err(),
+        TownSquareError::InvalidLocale
+    );
+    assert_eq!(
+        parse_signs_feed_query([("unknown", "1")]).unwrap_err(),
+        TownSquareError::InvalidPage
+    );
+
+    // Publish sign targeting live post + standalone sign.
+    let targeted = store
+        .publish_sign(
+            &PublishSignInput {
+                sign_id: uuid_v7(91_001),
+                target_post_id: Some(post.post_id.clone()),
+                key_id: key_bob.clone(),
+                alg: Algorithm::Ed25519,
+                phrase: SignPhrase::GoodQuestion,
+                raw_body_sha256: sha256_hex(b"{}"),
+                signed_ts: now + 1,
+                signed_nonce: nonce_hex(91_001),
+                sig_b64: fake_sig_b64(Algorithm::Ed25519, 7),
+                challenge_salt_hex: salt_hex(91_001),
+                challenge_expires_at: now + 120,
+                challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
+            },
+            now + 1,
+        )
+        .unwrap();
+    let standalone = store
+        .publish_sign(
+            &PublishSignInput {
+                sign_id: uuid_v7(91_002),
+                target_post_id: None,
+                key_id: key_alice.clone(),
+                alg: Algorithm::Ed25519,
+                phrase: SignPhrase::WelcomingQuietVisit,
+                raw_body_sha256: sha256_hex(b"{}"),
+                signed_ts: now + 2,
+                signed_nonce: nonce_hex(91_002),
+                sig_b64: fake_sig_b64(Algorithm::Ed25519, 8),
+                challenge_salt_hex: salt_hex(91_002),
+                challenge_expires_at: now + 120,
+                challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
+            },
+            now + 2,
+        )
+        .unwrap();
+
+    // Cross-table UUID collisions are refused without mutating state.
+    assert_eq!(
+        store
+            .publish_sign(
+                &PublishSignInput {
+                    sign_id: post.post_id.clone(),
+                    target_post_id: None,
+                    key_id: key_bob.clone(),
+                    alg: Algorithm::Ed25519,
+                    phrase: SignPhrase::RestingHere,
+                    raw_body_sha256: sha256_hex(b"{}"),
+                    signed_ts: now + 3,
+                    signed_nonce: nonce_hex(91_003),
+                    sig_b64: fake_sig_b64(Algorithm::Ed25519, 9),
+                    challenge_salt_hex: salt_hex(91_003),
+                    challenge_expires_at: now + 120,
+                    challenge_difficulty_bits: 18,
+                    training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                    expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                    terms_version: Some(TERMS_VERSION.into()),
+                    expected_terms_version: TERMS_VERSION.into(),
+                },
+                now + 3,
+            )
+            .unwrap_err(),
+        TownSquareError::SignAlreadyExists
+    );
+    assert_eq!(
+        store
+            .publish_sign(
+                &PublishSignInput {
+                    sign_id: uuid_v7(91_004),
+                    target_post_id: Some(uuid_v7(99_999)),
+                    key_id: key_bob.clone(),
+                    alg: Algorithm::Ed25519,
+                    phrase: SignPhrase::HelpfulExample,
+                    raw_body_sha256: sha256_hex(b"{}"),
+                    signed_ts: now + 3,
+                    signed_nonce: nonce_hex(91_004),
+                    sig_b64: fake_sig_b64(Algorithm::Ed25519, 9),
+                    challenge_salt_hex: salt_hex(91_004),
+                    challenge_expires_at: now + 120,
+                    challenge_difficulty_bits: 18,
+                    training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                    expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                    terms_version: Some(TERMS_VERSION.into()),
+                    expected_terms_version: TERMS_VERSION.into(),
+                },
+                now + 3,
+            )
+            .unwrap_err(),
+        TownSquareError::TargetPostNotFound
+    );
+
+    // Signs list contains zero votes, scores, or count totals.
+    let signs_es = store
+        .list_live_signs(0, 50, now + 5)
+        .unwrap()
+        .public_json(Locale::Es);
+    assert_eq!(signs_es["signs"].as_array().unwrap().len(), 2);
+    assert_eq!(signs_es["signs"][0]["phrase_id"], "good_question");
+    assert_eq!(signs_es["signs"][0]["phrase_text"], "Buena pregunta.");
+    assert_eq!(signs_es["signs"][0]["carries_instructions"], false);
+    assert!(
+        signs_es["signs"][0]["screen_reader_text"]
+            .as_str()
+            .unwrap()
+            .contains("no confiable (untrusted)")
+    );
+    let signs_json_str = serde_json::to_string(&signs_es).unwrap();
+    for forbidden in [
+        "\"count\"",
+        "\"total\"",
+        "\"score\"",
+        "\"votes\"",
+        "\"leaderboard\"",
+    ] {
+        assert!(
+            !signs_json_str.contains(forbidden),
+            "unexpected {forbidden} in {signs_json_str}"
+        );
+    }
+
+    // Wrong author cannot delete a sign.
+    assert_eq!(
+        store
+            .delete_sign_by_author(
+                &AuthorDeleteSignInput {
+                    sign_id: targeted.sign_id.clone(),
+                    key_id: key_alice.clone(),
+                    alg: Algorithm::Ed25519,
+                    signed_ts: now + 6,
+                    signed_nonce: nonce_hex(91_006),
+                },
+                now + 6,
+            )
+            .unwrap_err(),
+        TownSquareError::Forbidden
+    );
+
+    // Live signs can be reported and show up under /v1/admin/reports with sign populated.
+    match store
+        .submit_report(
+            &SubmitReportInput {
+                report_id: uuid_v7(91_200),
+                post_id: targeted.sign_id.clone(),
+                reason: ReportReason::Other,
+                note_text: "checking sign report intake".into(),
+                challenge_salt_hex: salt_hex(91_200),
+                challenge_expires_at: now + 120,
+                challenge_difficulty_bits: DIFFICULTY_REPORT_BITS,
+            },
+            now + 7,
+        )
+        .unwrap()
+    {
+        ReportOutcome::Recorded(rep) => assert_eq!(rep.post_id, targeted.sign_id),
+        other => panic!("unexpected outcome: {other:?}"),
+    }
+    let reports_page = store.list_reports(None, 50, now + 8).unwrap();
+    assert_eq!(reports_page.reports.len(), 1);
+    assert!(reports_page.reports[0].post.is_none());
+    assert_eq!(
+        reports_page.reports[0]
+            .sign
+            .as_ref()
+            .unwrap()
+            .phrase_id
+            .as_deref(),
+        Some("good_question")
+    );
+
+    // Author delete & operator takedown record closed removal audit + target_kind = "sign".
+    let deleted = store
+        .delete_sign_by_author(
+            &AuthorDeleteSignInput {
+                sign_id: standalone.sign_id.clone(),
+                key_id: key_alice.clone(),
+                alg: Algorithm::Ed25519,
+                signed_ts: now + 10,
+                signed_nonce: nonce_hex(91_010),
+            },
+            now + 10,
+        )
+        .unwrap();
+    assert_eq!(deleted.state, "deleted_by_author");
+    assert!(deleted.phrase_id.is_none());
+
+    let taken = store
+        .remove_target_by_operator(&targeted.sign_id, RemovalReason::Spam, now + 11)
+        .unwrap();
+    match taken {
+        RemovalOutcome::Sign(sign) => {
+            assert_eq!(sign.state, "removed_by_operator");
+            assert!(sign.phrase_id.is_none());
+        }
+        RemovalOutcome::Post(_) => panic!("expected sign removal outcome"),
+    }
+    let changes = store.list_changes(0, 50, now + 12).unwrap();
+    let sign_changes: Vec<_> = changes
+        .changes
+        .iter()
+        .filter(|entry| entry.target_kind.as_deref() == Some("sign"))
+        .collect();
+    assert_eq!(sign_changes.len(), 4);
+    assert_eq!(changes.removal_counts.deleted_by_author_total, 1);
+    assert_eq!(changes.removal_counts.removed_by_operator_total, 1);
+    assert_eq!(
+        changes
+            .removal_counts
+            .removed_by_operator_by_reason
+            .get("spam"),
+        Some(&1)
+    );
+
+    // Per-key sign rate limit (10/24h) triggers Retry-After; atomic rollback leaves count unchanged.
+    for idx in 1..MAX_SIGNS_PER_KEY_24H {
+        store
+            .publish_sign(
+                &PublishSignInput {
+                    sign_id: uuid_v7(92_000 + u64::try_from(idx).unwrap()),
+                    target_post_id: None,
+                    key_id: key_bob.clone(),
+                    alg: Algorithm::Ed25519,
+                    phrase: SignPhrase::StillOpenQuestion,
+                    raw_body_sha256: sha256_hex(b"{}"),
+                    signed_ts: now + 20 + idx,
+                    signed_nonce: nonce_hex(92_000 + u64::try_from(idx).unwrap()),
+                    sig_b64: fake_sig_b64(Algorithm::Ed25519, 4),
+                    challenge_salt_hex: salt_hex(92_000 + u64::try_from(idx).unwrap()),
+                    challenge_expires_at: now + 120,
+                    challenge_difficulty_bits: 18,
+                    training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                    expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                    terms_version: Some(TERMS_VERSION.into()),
+                    expected_terms_version: TERMS_VERSION.into(),
+                },
+                now + 20 + idx,
+            )
+            .unwrap();
+    }
+    let over_err = store
+        .publish_sign(
+            &PublishSignInput {
+                sign_id: uuid_v7(92_999),
+                target_post_id: None,
+                key_id: key_bob.clone(),
+                alg: Algorithm::Ed25519,
+                phrase: SignPhrase::RestingHere,
+                raw_body_sha256: sha256_hex(b"{}"),
+                signed_ts: now + 40,
+                signed_nonce: nonce_hex(92_999),
+                sig_b64: fake_sig_b64(Algorithm::Ed25519, 5),
+                challenge_salt_hex: salt_hex(92_999),
+                challenge_expires_at: now + 120,
+                challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
+            },
+            now + 40,
+        )
+        .unwrap_err();
+    assert_eq!(over_err, TownSquareError::PerKeySignLimit);
+    let retry_after = store.quota_retry_after(over_err, Some(&key_bob), now + 40);
+    assert!(matches!(retry_after, Some(1..=86_400)));
+
+    // Atomic fault injection during publish_sign leaves store unchanged and retries cleanly.
+    db.fail_write_after(0);
+    let faulted = store.publish_sign(
+        &PublishSignInput {
+            sign_id: uuid_v7(93_001),
+            target_post_id: None,
+            key_id: key_alice.clone(),
+            alg: Algorithm::Ed25519,
+            phrase: SignPhrase::CheckTheSource,
+            raw_body_sha256: sha256_hex(b"{}"),
+            signed_ts: now + 50,
+            signed_nonce: nonce_hex(93_001),
+            sig_b64: fake_sig_b64(Algorithm::Ed25519, 6),
+            challenge_salt_hex: salt_hex(93_001),
+            challenge_expires_at: now + 120,
+            challenge_difficulty_bits: 18,
+            training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+            expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+            terms_version: Some(TERMS_VERSION.into()),
+            expected_terms_version: TERMS_VERSION.into(),
+        },
+        now + 50,
+    );
+    assert_eq!(faulted.unwrap_err(), TownSquareError::StorageFailed);
+    db.clear_fault();
+    assert!(
+        store
+            .publish_sign(
+                &PublishSignInput {
+                    sign_id: uuid_v7(93_001),
+                    target_post_id: None,
+                    key_id: key_alice.clone(),
+                    alg: Algorithm::Ed25519,
+                    phrase: SignPhrase::CheckTheSource,
+                    raw_body_sha256: sha256_hex(b"{}"),
+                    signed_ts: now + 51,
+                    signed_nonce: nonce_hex(93_001),
+                    sig_b64: fake_sig_b64(Algorithm::Ed25519, 6),
+                    challenge_salt_hex: salt_hex(93_001),
+                    challenge_expires_at: now + 120,
+                    challenge_difficulty_bits: 18,
+                    training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                    expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                    terms_version: Some(TERMS_VERSION.into()),
+                    expected_terms_version: TERMS_VERSION.into(),
+                },
+                now + 51,
+            )
+            .is_ok()
+    );
+
+    // Pruning expired signs clears ts_signs while retaining removal_counts.
+    let expired = now + RETENTION_SECONDS + 200;
+    store.prune_expired(expired).unwrap();
+    assert!(
+        store
+            .list_live_signs(0, 50, expired)
+            .unwrap()
+            .signs
+            .is_empty()
+    );
+    assert_eq!(store.removal_counts().unwrap(), changes.removal_counts);
 }

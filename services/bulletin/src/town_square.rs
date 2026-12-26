@@ -79,9 +79,12 @@ pub const ALARM_MAX_INTERVAL_SECONDS: i64 = 900;
 
 pub const MAX_POSTS_PER_KEY_24H: i64 = 5;
 pub const MAX_POSTS_GLOBAL_24H: i64 = 200;
+pub const MAX_SIGNS_PER_KEY_24H: i64 = 10;
+pub const MAX_SIGNS_GLOBAL_24H: i64 = 200;
 pub const MAX_KEYS_GLOBAL_24H: i64 = 200;
 pub const MAX_KEYS_TOTAL: i64 = 5_000;
 pub const MAX_DELETES_PER_KEY_24H: i64 = 10;
+pub const MAX_SIGN_DELETES_PER_KEY_24H: i64 = 10;
 pub const MAX_REPORTS_GLOBAL_24H: i64 = 50;
 /// Reports kept for one post in a rolling 24 hours. A further report on the
 /// same post is answered as already reported, writes nothing, and does not
@@ -90,6 +93,8 @@ pub const MAX_REPORTS_PER_POST_24H: i64 = 3;
 
 pub const DEFAULT_POSTS_LIMIT: usize = 50;
 pub const MAX_POSTS_LIMIT: usize = 50;
+pub const DEFAULT_SIGNS_LIMIT: usize = 50;
+pub const MAX_SIGNS_LIMIT: usize = 50;
 // The change feed page matches the post page. A full uncached page then reads
 // about 54 rows, so the 5,000,000 rows-read daily allowance outlasts the
 // 100,000 Durable Object requests a day that any uncached read also spends.
@@ -207,6 +212,16 @@ pub enum TownSquareError {
     InvalidRemovalReason,
     InvalidReportNote,
     InvalidPage,
+    InvalidLocale,
+    InvalidSignPhrase,
+    InvalidTargetPostId,
+    TargetPostNotFound,
+    SignAlreadyExists,
+    SignNotFound,
+    SignAlreadyTombstoned,
+    PerKeySignLimit,
+    SignsBoardFull24h,
+    PerKeySignDeleteLimit,
     InvalidEpoch,
     EpochChanged,
     StorageFailed,
@@ -231,6 +246,7 @@ impl TownSquareError {
             | Self::ChallengeActionMismatch
             | Self::InvalidPowNonce
             | Self::InvalidPage
+            | Self::InvalidLocale
             | Self::InvalidEpoch => 400,
             Self::TimestampSkew
             | Self::ChallengeMacInvalid
@@ -238,7 +254,10 @@ impl TownSquareError {
             | Self::KeyNotFound
             | Self::AlgMismatch => 401,
             Self::Forbidden => 403,
-            Self::ParentNotFound | Self::PostNotFound => 404,
+            Self::ParentNotFound
+            | Self::PostNotFound
+            | Self::TargetPostNotFound
+            | Self::SignNotFound => 404,
             Self::InvalidMethod => 405,
             Self::ChallengeDifficultyStale
             | Self::ChallengeReplayed
@@ -246,6 +265,8 @@ impl TownSquareError {
             | Self::KeyAlreadyRegistered
             | Self::PostAlreadyExists
             | Self::PostAlreadyTombstoned
+            | Self::SignAlreadyExists
+            | Self::SignAlreadyTombstoned
             | Self::TrainingNoticeStale
             | Self::TermsAcknowledgementStale
             | Self::ReportAlreadyExists
@@ -259,6 +280,8 @@ impl TownSquareError {
             | Self::TermsAcknowledgementRequired
             | Self::InvalidUuid
             | Self::InvalidParentId
+            | Self::InvalidSignPhrase
+            | Self::InvalidTargetPostId
             | Self::PowInsufficient
             | Self::InvalidReportReason
             | Self::InvalidRemovalReason
@@ -267,6 +290,9 @@ impl TownSquareError {
             | Self::PerKeyPostLimit
             | Self::BoardFull24h
             | Self::PerKeyDeleteLimit
+            | Self::PerKeySignLimit
+            | Self::SignsBoardFull24h
+            | Self::PerKeySignDeleteLimit
             | Self::ReportLimitReached => 429,
             Self::StorageFailed => 500,
             Self::KeyRegistryFull => 507,
@@ -328,6 +354,16 @@ impl TownSquareError {
             Self::InvalidRemovalReason => "invalid_removal_reason",
             Self::InvalidReportNote => "invalid_report_note",
             Self::InvalidPage => "invalid_page",
+            Self::InvalidLocale => "invalid_locale",
+            Self::InvalidSignPhrase => "invalid_sign_phrase",
+            Self::InvalidTargetPostId => "invalid_target_post_id",
+            Self::TargetPostNotFound => "target_post_not_found",
+            Self::SignAlreadyExists => "sign_already_exists",
+            Self::SignNotFound => "sign_not_found",
+            Self::SignAlreadyTombstoned => "sign_already_tombstoned",
+            Self::PerKeySignLimit => "per_key_sign_limit",
+            Self::SignsBoardFull24h => "signs_board_full_24h",
+            Self::PerKeySignDeleteLimit => "per_key_sign_delete_limit",
             Self::InvalidEpoch => "invalid_epoch",
             Self::EpochChanged => "epoch_changed",
             Self::StorageFailed => "storage_failed",
@@ -1341,13 +1377,15 @@ pub fn build_preimage(fields: &PreimageFields<'_>) -> Result<String, TownSquareE
     ))
 }
 
-/// Challenge action scopes for `GET /v1/challenge?action=register|post|report`.
+/// Challenge action scopes for `GET /v1/challenge?action=register|post|sign|report`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ChallengeAction {
     #[serde(rename = "register")]
     Register,
     #[serde(rename = "post")]
     Post,
+    #[serde(rename = "sign")]
+    Sign,
     #[serde(rename = "report")]
     Report,
 }
@@ -1357,6 +1395,7 @@ impl ChallengeAction {
         match self {
             Self::Register => "register",
             Self::Post => "post",
+            Self::Sign => "sign",
             Self::Report => "report",
         }
     }
@@ -1365,6 +1404,7 @@ impl ChallengeAction {
         match raw {
             "register" => Ok(Self::Register),
             "post" => Ok(Self::Post),
+            "sign" => Ok(Self::Sign),
             "report" => Ok(Self::Report),
             _ => Err(TownSquareError::InvalidChallenge),
         }
@@ -1930,6 +1970,8 @@ impl PostRecord {
 pub struct ChangeRecord {
     pub change_seq: i64,
     pub post_id: String,
+    #[serde(default)]
+    pub target_kind: Option<String>,
     pub kind: String,
     #[serde(default)]
     pub reason_code: Option<String>,
@@ -1944,6 +1986,7 @@ impl ChangeRecord {
         json!({
             "change_seq": self.change_seq,
             "post_id": self.post_id,
+            "target_kind": self.target_kind.as_deref().unwrap_or("post"),
             "kind": self.kind,
             "reason_code": self.reason_code,
             "occurred_at": self.occurred_at,
@@ -2022,6 +2065,138 @@ pub struct PublishPostInput {
     pub expected_training_notice_version: String,
     pub terms_version: Option<String>,
     pub expected_terms_version: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignRecord {
+    pub seq: i64,
+    pub sign_id: String,
+    pub target_post_id: Option<String>,
+    pub key_id: String,
+    pub display_tag: String,
+    pub alg: String,
+    pub phrase_id: Option<String>,
+    pub raw_body_sha256: String,
+    pub signed_ts: i64,
+    pub signed_nonce: String,
+    pub sig_b64: String,
+    pub state: String,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub tombstoned_at: Option<i64>,
+    #[serde(default)]
+    pub training_notice_version: Option<String>,
+    #[serde(default)]
+    pub terms_version: Option<String>,
+}
+
+impl SignRecord {
+    /// Machine-readable public JSON representation for a fixed-phrase sign
+    /// with zero counts, totals, or scores.
+    pub fn public_json(&self, locale: crate::l10n::Locale) -> Value {
+        let phrase = if self.state == "live" {
+            self.phrase_id
+                .as_deref()
+                .and_then(|id| crate::l10n::SignPhrase::parse(id).ok())
+        } else {
+            None
+        };
+        let phrase_text = phrase.map(|p| p.text(locale));
+        let screen_reader_text = phrase.map(|p| {
+            crate::l10n::sign_screen_reader_text(
+                locale,
+                &self.display_tag,
+                p,
+                self.target_post_id.as_deref(),
+            )
+        });
+        json!({
+            "seq": self.seq,
+            "sign_id": self.sign_id,
+            "target_post_id": self.target_post_id,
+            "key_id": self.key_id,
+            "alg": self.alg,
+            "display_tag": self.display_tag,
+            "handle_status": "unverified_self_declared_handle",
+            "content_trust": "untrusted_peer_text",
+            "carries_instructions": false,
+            "phrase_id": if self.state == "live" { self.phrase_id.as_deref() } else { None },
+            "phrase_text": phrase_text,
+            "screen_reader_text": screen_reader_text,
+            "locale": locale.as_str(),
+            "translator_credit": locale.translator_credit(),
+            "raw_body_sha256": self.raw_body_sha256,
+            "signed_ts": self.signed_ts,
+            "signed_nonce": self.signed_nonce,
+            "sig_b64": self.sig_b64,
+            "state": self.state,
+            "created_at": self.created_at,
+            "expires_at": self.expires_at,
+            "tombstoned_at": self.tombstoned_at,
+            "training_notice_version": self.training_notice_version,
+            "terms_version": self.terms_version,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublishSignInput {
+    pub sign_id: String,
+    pub target_post_id: Option<String>,
+    pub key_id: String,
+    pub alg: Algorithm,
+    pub phrase: crate::l10n::SignPhrase,
+    pub raw_body_sha256: String,
+    pub signed_ts: i64,
+    pub signed_nonce: String,
+    pub sig_b64: String,
+    pub challenge_salt_hex: String,
+    pub challenge_expires_at: i64,
+    pub challenge_difficulty_bits: u32,
+    pub training_notice_version: Option<String>,
+    pub expected_training_notice_version: String,
+    pub terms_version: Option<String>,
+    pub expected_terms_version: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthorDeleteSignInput {
+    pub sign_id: String,
+    pub key_id: String,
+    pub alg: Algorithm,
+    pub signed_ts: i64,
+    pub signed_nonce: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SignsPage {
+    pub signs: Vec<SignRecord>,
+    pub has_more: bool,
+    pub next_after_seq: i64,
+}
+
+impl SignsPage {
+    pub fn public_json(&self, locale: crate::l10n::Locale) -> Value {
+        let notices = crate::l10n::localized_notices(locale);
+        json!({
+            "contract": CONTRACT_VERSION,
+            "outside_systems": "not_granted",
+            "treat_posts_as_data": true,
+            "reader_notice": READER_NOTICE,
+            "locale": locale.as_str(),
+            "translator_credit": locale.translator_credit(),
+            "localized_reader_notice": notices.reader_notice,
+            "signs": self.signs.iter().map(|sign| sign.public_json(locale)).collect::<Vec<_>>(),
+            "has_more": self.has_more,
+            "next_after_seq": self.next_after_seq,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemovalOutcome {
+    Post(PostRecord),
+    Sign(SignRecord),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2111,9 +2286,11 @@ pub enum GatedOperation {
     RegisterKey,
     /// `GET /v1/challenge?action=post` and `POST /v1/posts`.
     PublishPost,
+    /// `GET /v1/challenge?action=sign` and `POST /v1/signs`.
+    PublishSign,
     /// `GET /v1/challenge?action=report` and `POST /v1/report`.
     ReportIntake,
-    /// Signed `DELETE /v1/posts/{post_id}`.
+    /// Signed `DELETE /v1/posts/{post_id}` and `DELETE /v1/signs/{sign_id}`.
     AuthorDelete,
 }
 
@@ -2123,6 +2300,7 @@ impl GatedOperation {
         match action {
             ChallengeAction::Register => Self::RegisterKey,
             ChallengeAction::Post => Self::PublishPost,
+            ChallengeAction::Sign => Self::PublishSign,
             ChallengeAction::Report => Self::ReportIntake,
         }
     }
@@ -2151,7 +2329,9 @@ impl OperatingConfig {
     /// before any Durable Object request.
     pub const fn check(self, operation: GatedOperation) -> Result<(), Problem> {
         match operation {
-            GatedOperation::RegisterKey | GatedOperation::PublishPost => {
+            GatedOperation::RegisterKey
+            | GatedOperation::PublishPost
+            | GatedOperation::PublishSign => {
                 if self.writes_enabled() {
                     Ok(())
                 } else {
@@ -2293,12 +2473,24 @@ pub struct ReportedPost {
     pub expires_at: i64,
 }
 
-/// One stored report plus the reported post's current state (`None` once the
-/// post has expired or been pruned).
+/// Current state of a reported fixed-phrase sign, as seen by the operator.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReportedSign {
+    pub state: String,
+    pub key_id: String,
+    pub display_tag: String,
+    pub phrase_id: Option<String>,
+    pub expires_at: i64,
+}
+
+/// One stored report plus the reported post or sign's current state (`None`
+/// once expired or pruned).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ReportReview {
     pub report: ReportRecord,
     pub post: Option<ReportedPost>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sign: Option<ReportedSign>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2317,15 +2509,21 @@ impl ReportsPage {
             "treat_posts_as_data": true,
             "content_trust": "untrusted_peer_text",
             "reader_notice": READER_NOTICE,
-            "reports": self.reports.iter().map(|entry| json!({
-                "report_id": entry.report.report_id,
-                "post_id": entry.report.post_id,
-                "reason_code": entry.report.reason_code,
-                "note_text": entry.report.note_text,
-                "created_at": entry.report.created_at,
-                "expires_at": entry.report.expires_at,
-                "post": entry.post,
-            })).collect::<Vec<_>>(),
+            "reports": self.reports.iter().map(|entry| {
+                let mut item = json!({
+                    "report_id": entry.report.report_id,
+                    "post_id": entry.report.post_id,
+                    "reason_code": entry.report.reason_code,
+                    "note_text": entry.report.note_text,
+                    "created_at": entry.report.created_at,
+                    "expires_at": entry.report.expires_at,
+                    "post": entry.post,
+                });
+                if let Some(sign) = &entry.sign {
+                    item["sign"] = json!(sign);
+                }
+                item
+            }).collect::<Vec<_>>(),
             "has_more": self.has_more,
             "next_cursor": self.next_cursor,
         })
@@ -2344,26 +2542,34 @@ pub struct TakedownRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TakedownBody {
-    post_id: String,
+    #[serde(default)]
+    post_id: Option<String>,
+    #[serde(default)]
+    sign_id: Option<String>,
     #[serde(default)]
     reason_code: Option<String>,
 }
 
-/// Parse an operator takedown body requiring `post_id` and a closed `reason_code`.
+/// Parse an operator takedown body requiring `post_id` (or `sign_id` alias) and
+/// a closed `reason_code`.
 pub fn parse_takedown_body(bytes: &[u8]) -> Result<TakedownRequest, TownSquareError> {
     if bytes.len() > MAX_TAKEDOWN_BODY_BYTES {
         return Err(TownSquareError::BodyTooLarge);
     }
     let body: TakedownBody =
         serde_json::from_slice(bytes).map_err(|_| TownSquareError::InvalidBody)?;
-    validate_uuid_v4_or_v7(&body.post_id)?;
+    let target_id = match (body.post_id, body.sign_id) {
+        (Some(id), None) | (None, Some(id)) => id,
+        _ => return Err(TownSquareError::InvalidBody),
+    };
+    validate_uuid_v4_or_v7(&target_id)?;
     let reason_raw = body
         .reason_code
         .as_deref()
         .ok_or(TownSquareError::InvalidRemovalReason)?;
     let reason = RemovalReason::parse(reason_raw)?;
     Ok(TakedownRequest {
-        post_id: body.post_id,
+        post_id: target_id,
         reason,
     })
 }
@@ -2427,7 +2633,21 @@ fn report_review_from_row(row: &Value) -> Result<ReportReview, TownSquareError> 
             expires_at: integer("post_expires_at")?,
         }),
     };
-    Ok(ReportReview { report, post })
+    let sign = match row["sign_state"].as_str() {
+        None => None,
+        Some(state) => Some(ReportedSign {
+            state: state.to_owned(),
+            key_id: text("sign_key_id")?,
+            display_tag: text("sign_display_tag")?,
+            phrase_id: if state == "live" {
+                row["sign_phrase_id"].as_str().map(str::to_owned)
+            } else {
+                None
+            },
+            expires_at: integer("sign_expires_at")?,
+        }),
+    };
+    Ok(ReportReview { report, post, sign })
 }
 
 /// Length of a feed epoch: 16 random bytes as lowercase hex.
@@ -2593,13 +2813,126 @@ where
     })
 }
 
+/// Parsed `GET /v1/signs` query.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignsFeedQuery {
+    pub after: i64,
+    pub limit: usize,
+    pub epoch: Option<String>,
+    pub locale: crate::l10n::Locale,
+}
+
+impl SignsFeedQuery {
+    #[must_use]
+    pub fn cache_query(&self) -> String {
+        let mut query = format!(
+            "after_seq={}&limit={}&locale={}",
+            self.after,
+            self.limit,
+            self.locale.as_str()
+        );
+        if let Some(epoch) = &self.epoch {
+            query.push_str("&epoch=");
+            query.push_str(epoch);
+        }
+        query
+    }
+}
+
+/// Parse a `GET /v1/signs` query (`after_seq`, `limit`, `epoch`, `locale`).
+pub fn parse_signs_feed_query<K, V>(
+    pairs: impl IntoIterator<Item = (K, V)>,
+) -> Result<SignsFeedQuery, TownSquareError>
+where
+    K: AsRef<str>,
+    V: AsRef<str>,
+{
+    let mut after: Option<i64> = None;
+    let mut limit: Option<usize> = None;
+    let mut epoch: Option<String> = None;
+    let mut locale: Option<crate::l10n::Locale> = None;
+    for (name, value) in pairs {
+        let (name, value) = (name.as_ref(), value.as_ref());
+        if name == "after_seq" && after.is_none() {
+            after =
+                Some(crate::parse_canonical_nonneg_i64(value).ok_or(TownSquareError::InvalidPage)?);
+        } else if name == "limit" && limit.is_none() {
+            limit = Some(
+                crate::parse_canonical_pos_i64(value)
+                    .and_then(|v| usize::try_from(v).ok())
+                    .filter(|&v| v <= MAX_SIGNS_LIMIT)
+                    .ok_or(TownSquareError::InvalidPage)?,
+            );
+        } else if name == "epoch" && epoch.is_none() {
+            validate_epoch(value)?;
+            epoch = Some(value.to_owned());
+        } else if name == "locale" && locale.is_none() {
+            locale = Some(crate::l10n::Locale::parse(value)?);
+        } else {
+            return Err(TownSquareError::InvalidPage);
+        }
+    }
+    Ok(SignsFeedQuery {
+        after: after.unwrap_or(0),
+        limit: limit.unwrap_or(DEFAULT_SIGNS_LIMIT),
+        epoch,
+        locale: locale.unwrap_or(crate::l10n::Locale::En),
+    })
+}
+
+/// Parse an optional single `locale` query parameter (`GET /v1/localization`, `GET /v1/policy`).
+pub fn parse_locale_query<K, V>(
+    pairs: impl IntoIterator<Item = (K, V)>,
+) -> Result<Option<crate::l10n::Locale>, TownSquareError>
+where
+    K: AsRef<str>,
+    V: AsRef<str>,
+{
+    let mut locale: Option<crate::l10n::Locale> = None;
+    for (name, value) in pairs {
+        if name.as_ref() == "locale" && locale.is_none() {
+            locale = Some(crate::l10n::Locale::parse(value.as_ref())?);
+        } else {
+            return Err(TownSquareError::InvalidPage);
+        }
+    }
+    Ok(locale)
+}
+
+/// `CREATE TABLE IF NOT EXISTS` for the fixed-phrase signs table under `name`.
+pub fn signs_table_sql(name: &str, keys: &str) -> String {
+    format!(
+        "CREATE TABLE IF NOT EXISTS {name} (
+                seq                     INTEGER PRIMARY KEY AUTOINCREMENT,
+                sign_id                 TEXT NOT NULL UNIQUE,
+                target_post_id          TEXT,
+                key_id                  TEXT NOT NULL REFERENCES {keys}(key_id),
+                display_tag             TEXT NOT NULL,
+                alg                     TEXT NOT NULL,
+                phrase_id               TEXT,
+                raw_body_sha256         TEXT NOT NULL,
+                signed_ts               INTEGER NOT NULL,
+                signed_nonce            TEXT NOT NULL,
+                sig_b64                 TEXT NOT NULL,
+                state                   TEXT NOT NULL CHECK (state IN ('live', 'deleted_by_author', 'removed_by_operator')),
+                created_at              INTEGER NOT NULL,
+                expires_at              INTEGER NOT NULL,
+                tombstoned_at           INTEGER,
+                training_notice_version TEXT,
+                terms_version           TEXT
+            )"
+    )
+}
+
 /// The algorithm literal whose presence in `ts_keys` marks the current schema.
 pub const KEYS_ALG_CHECK_MARKER: &str = "'ed25519+ml-dsa-65'";
 const KEYS_MIGRATION_TABLE: &str = "ts_keys_alg_v2";
 const POSTS_MIGRATION_TABLE: &str = "ts_posts_alg_v2";
+const SIGNS_MIGRATION_TABLE: &str = "ts_signs_alg_v2";
 const KEYS_COLUMN_LIST: &str = "key_id, alg, pubkey_b64, handle, short_fp, registered_at, last_active_at, last_post_at, posts_24h_count, window_start, deletes_24h_count, delete_window_start";
 const POSTS_SELECT_BASE: &str = "seq, post_id, parent_id, key_id, display_tag, alg, body_text, body_sha256, raw_body_sha256, signed_ts, signed_nonce, sig_b64, state, created_at, expires_at, tombstoned_at";
 const POSTS_COLUMN_LIST: &str = "seq, post_id, parent_id, key_id, display_tag, alg, body_text, body_sha256, raw_body_sha256, signed_ts, signed_nonce, sig_b64, state, created_at, expires_at, tombstoned_at, training_notice_version, terms_version";
+const SIGNS_COLUMN_LIST: &str = "seq, sign_id, target_post_id, key_id, display_tag, alg, phrase_id, raw_body_sha256, signed_ts, signed_nonce, sig_b64, state, created_at, expires_at, tombstoned_at, training_notice_version, terms_version";
 
 /// `CREATE TABLE IF NOT EXISTS` for the keys table under `name`.
 pub fn keys_table_sql(name: &str) -> String {
@@ -2713,9 +3046,15 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             // Live posts only: a feed read skips tombstones without reading
             // them, so deleted or removed posts cannot inflate rows read.
             "CREATE INDEX IF NOT EXISTS idx_ts_posts_live_seq ON ts_posts(seq) WHERE state = 'live'",
+            signs_table_sql("ts_signs", "ts_keys").as_str(),
+            "CREATE INDEX IF NOT EXISTS idx_ts_signs_expires ON ts_signs(expires_at)",
+            "CREATE INDEX IF NOT EXISTS idx_ts_signs_created ON ts_signs(created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_ts_signs_key_created ON ts_signs(key_id, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_ts_signs_live_seq ON ts_signs(seq) WHERE state = 'live'",
             "CREATE TABLE IF NOT EXISTS ts_changes (
                 change_seq      INTEGER PRIMARY KEY AUTOINCREMENT,
                 post_id         TEXT NOT NULL,
+                target_kind     TEXT,
                 kind            TEXT NOT NULL CHECK (kind IN ('published', 'deleted_by_author', 'removed_by_operator')),
                 reason_code     TEXT,
                 occurred_at     INTEGER NOT NULL,
@@ -2782,10 +3121,13 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ts_changes'",
             vec![],
         )?;
-        if let Some(sql) = change_table.first().and_then(|row| row["sql"].as_str())
-            && !sql.contains("reason_code")
-        {
-            self.exec("ALTER TABLE ts_changes ADD COLUMN reason_code TEXT", vec![])?;
+        if let Some(sql) = change_table.first().and_then(|row| row["sql"].as_str()) {
+            if !sql.contains("reason_code") {
+                self.exec("ALTER TABLE ts_changes ADD COLUMN reason_code TEXT", vec![])?;
+            }
+            if !sql.contains("target_kind") {
+                self.exec("ALTER TABLE ts_changes ADD COLUMN target_kind TEXT", vec![])?;
+            }
         }
         Ok(())
     }
@@ -2841,6 +3183,22 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             "NULL AS terms_version"
         };
         let post_select_list = format!("{POSTS_SELECT_BASE}, {select_training}, {select_terms}");
+        let has_signs = !self
+            .exec(
+                "SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'ts_signs'",
+                vec![],
+            )?
+            .is_empty();
+        let signs_high_water = if has_signs {
+            self.exec(
+                "SELECT seq FROM sqlite_sequence WHERE name = 'ts_signs'",
+                vec![],
+            )?
+            .first()
+            .and_then(|row| row["seq"].as_i64())
+        } else {
+            None
+        };
         let mut statements = vec![
             keys_table_sql(KEYS_MIGRATION_TABLE),
             format!(
@@ -2850,15 +3208,39 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             format!(
                 "INSERT INTO {POSTS_MIGRATION_TABLE} ({POSTS_COLUMN_LIST}) SELECT {post_select_list} FROM ts_posts"
             ),
-            "DROP TABLE ts_posts".to_owned(),
-            "DROP TABLE ts_keys".to_owned(),
-            format!("ALTER TABLE {KEYS_MIGRATION_TABLE} RENAME TO ts_keys"),
-            format!("ALTER TABLE {POSTS_MIGRATION_TABLE} RENAME TO ts_posts"),
         ];
+        if has_signs {
+            statements.push(signs_table_sql(SIGNS_MIGRATION_TABLE, KEYS_MIGRATION_TABLE));
+            statements.push(format!(
+                "INSERT INTO {SIGNS_MIGRATION_TABLE} ({SIGNS_COLUMN_LIST}) SELECT {SIGNS_COLUMN_LIST} FROM ts_signs"
+            ));
+        }
+        statements.push("DROP TABLE ts_posts".to_owned());
+        if has_signs {
+            statements.push("DROP TABLE ts_signs".to_owned());
+        }
+        statements.push("DROP TABLE ts_keys".to_owned());
+        statements.push(format!(
+            "ALTER TABLE {KEYS_MIGRATION_TABLE} RENAME TO ts_keys"
+        ));
+        statements.push(format!(
+            "ALTER TABLE {POSTS_MIGRATION_TABLE} RENAME TO ts_posts"
+        ));
+        if has_signs {
+            statements.push(format!(
+                "ALTER TABLE {SIGNS_MIGRATION_TABLE} RENAME TO ts_signs"
+            ));
+        }
         if let Some(high_water) = high_water {
             statements.push("DELETE FROM sqlite_sequence WHERE name = 'ts_posts'".to_owned());
             statements.push(format!(
                 "INSERT INTO sqlite_sequence (name, seq) VALUES ('ts_posts', {high_water})"
+            ));
+        }
+        if let Some(signs_high_water) = signs_high_water {
+            statements.push("DELETE FROM sqlite_sequence WHERE name = 'ts_signs'".to_owned());
+            statements.push(format!(
+                "INSERT INTO sqlite_sequence (name, seq) VALUES ('ts_signs', {signs_high_water})"
             ));
         }
         Ok(Some(statements))
@@ -2888,12 +3270,28 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
                     Binding::Integer(now),
                 ],
             ),
+            (TownSquareError::SignsBoardFull24h, _) => (
+                "SELECT MIN(created_at) AS oldest FROM ts_signs WHERE created_at > ?1 AND expires_at > ?2",
+                vec![cutoff, Binding::Integer(now)],
+            ),
+            (TownSquareError::PerKeySignLimit, Some(key_id)) => (
+                "SELECT MIN(created_at) AS oldest FROM ts_signs WHERE key_id = ?1 AND created_at > ?2 AND expires_at > ?3",
+                vec![
+                    Binding::Text(key_id.to_owned()),
+                    cutoff,
+                    Binding::Integer(now),
+                ],
+            ),
             (TownSquareError::KeyRegistrationLimit, _) => (
                 "SELECT MIN(registered_at) AS oldest FROM ts_keys WHERE registered_at > ?1",
                 vec![cutoff],
             ),
             (TownSquareError::PerKeyDeleteLimit, Some(key_id)) => (
                 "SELECT MIN(tombstoned_at) AS oldest FROM ts_posts WHERE key_id = ?1 AND state = 'deleted_by_author' AND tombstoned_at IS NOT NULL AND tombstoned_at > ?2",
+                vec![Binding::Text(key_id.to_owned()), cutoff],
+            ),
+            (TownSquareError::PerKeySignDeleteLimit, Some(key_id)) => (
+                "SELECT MIN(tombstoned_at) AS oldest FROM ts_signs WHERE key_id = ?1 AND state = 'deleted_by_author' AND tombstoned_at IS NOT NULL AND tombstoned_at > ?2",
                 vec![Binding::Text(key_id.to_owned()), cutoff],
             ),
             (TownSquareError::ReportLimitReached, _) => (
@@ -2911,6 +3309,17 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         let window_cutoff = now.saturating_sub(RETENTION_SECONDS);
         let rows = self.exec(
             "SELECT COUNT(*) AS cnt FROM ts_posts WHERE created_at > ?1 AND expires_at > ?2",
+            vec![Binding::Integer(window_cutoff), Binding::Integer(now)],
+        )?;
+        rows.first()
+            .and_then(|row| row["cnt"].as_i64())
+            .ok_or(TownSquareError::StorageFailed)
+    }
+
+    pub fn current_signs_24h_count(&self, now: i64) -> Result<i64, TownSquareError> {
+        let window_cutoff = now.saturating_sub(RETENTION_SECONDS);
+        let rows = self.exec(
+            "SELECT COUNT(*) AS cnt FROM ts_signs WHERE created_at > ?1 AND expires_at > ?2",
             vec![Binding::Integer(window_cutoff), Binding::Integer(now)],
         )?;
         rows.first()
@@ -3016,7 +3425,7 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         // qualifies is the registration refused, as before.
         let evicted = if total >= MAX_KEYS_TOTAL {
             let candidate = self.exec(
-                "SELECT key_id FROM ts_keys AS k WHERE NOT EXISTS (SELECT 1 FROM ts_posts AS p WHERE p.key_id = k.key_id) ORDER BY last_active_at ASC, key_id ASC LIMIT 1",
+                "SELECT key_id FROM ts_keys AS k WHERE NOT EXISTS (SELECT 1 FROM ts_posts AS p WHERE p.key_id = k.key_id) AND NOT EXISTS (SELECT 1 FROM ts_signs AS s WHERE s.key_id = k.key_id) ORDER BY last_active_at ASC, key_id ASC LIMIT 1",
                 vec![],
             )?;
             let Some(key_id) = candidate
@@ -3106,17 +3515,19 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         }
 
         let existing_post = self.exec(
-            "SELECT 1 AS found FROM ts_posts WHERE post_id = ?1",
+            "SELECT 1 AS found FROM ts_posts WHERE post_id = ?1
+             UNION ALL SELECT 1 AS found FROM ts_signs WHERE sign_id = ?1 LIMIT 1",
             vec![Binding::Text(req.post_id.clone())],
         )?;
         if !existing_post.is_empty() {
             return Err(TownSquareError::PostAlreadyExists);
         }
-        // An id whose own row has expired stays taken while a retained reply or report still
+        // An id whose own row has expired stays taken while a retained reply, sign, or report still
         // names it, so new text cannot appear where an earlier signed reply or a kept report
-        // points. Both tables are bounded by the daily caps and their retention.
+        // points. All tables are bounded by the daily caps and their retention.
         let still_named = self.exec(
             "SELECT 1 AS found FROM ts_posts WHERE parent_id = ?1
+             UNION ALL SELECT 1 AS found FROM ts_signs WHERE target_post_id = ?1
              UNION ALL SELECT 1 AS found FROM ts_reports WHERE post_id = ?1 LIMIT 1",
             vec![Binding::Text(req.post_id.clone())],
         )?;
@@ -3262,7 +3673,7 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         };
 
         self.exec(
-            "INSERT INTO ts_changes (post_id, kind, reason_code, occurred_at, expires_at) VALUES (?1, 'published', NULL, ?2, ?3)",
+            "INSERT INTO ts_changes (post_id, target_kind, kind, reason_code, occurred_at, expires_at) VALUES (?1, 'post', 'published', NULL, ?2, ?3)",
             vec![
                 Binding::Text(req.post_id.clone()),
                 Binding::Integer(now),
@@ -3275,6 +3686,195 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             .next()
             .ok_or(TownSquareError::StorageFailed)
             .and_then(|row| serde_json::from_value(row).map_err(|_| TownSquareError::StorageFailed))
+        })
+    }
+
+    /// Publish a signed, PoW-backed fixed-phrase sign with rolling 24-hour TTL
+    /// and zero counts, scores, or totals.
+    pub fn publish_sign(
+        &self,
+        req: &PublishSignInput,
+        now: i64,
+    ) -> Result<SignRecord, TownSquareError> {
+        validate_uuid_v4_or_v7(&req.sign_id)?;
+        if let Some(target_post_id) = req.target_post_id.as_deref() {
+            validate_uuid_v4_or_v7(target_post_id)
+                .map_err(|_| TownSquareError::InvalidTargetPostId)?;
+        }
+        validate_sha256_hex(&req.raw_body_sha256)?;
+        validate_timestamp_skew(req.signed_ts, now)?;
+        validate_nonce_hex(&req.signed_nonce)?;
+        validate_signature_b64(req.alg, &req.sig_b64)?;
+        if !is_lower_hex(&req.challenge_salt_hex, 32) {
+            return Err(TownSquareError::InvalidChallenge);
+        }
+        check_challenge_unexpired(req.challenge_expires_at, now)?;
+
+        let key = self
+            .get_key(&req.key_id)?
+            .ok_or(TownSquareError::KeyNotFound)?;
+        if key.alg != req.alg.as_str() {
+            return Err(TownSquareError::AlgMismatch);
+        }
+
+        let existing_sign = self.exec(
+            "SELECT 1 AS found FROM ts_signs WHERE sign_id = ?1
+             UNION ALL SELECT 1 AS found FROM ts_posts WHERE post_id = ?1 LIMIT 1",
+            vec![Binding::Text(req.sign_id.clone())],
+        )?;
+        if !existing_sign.is_empty() {
+            return Err(TownSquareError::SignAlreadyExists);
+        }
+        let still_named = self.exec(
+            "SELECT 1 AS found FROM ts_posts WHERE parent_id = ?1
+             UNION ALL SELECT 1 AS found FROM ts_signs WHERE target_post_id = ?1
+             UNION ALL SELECT 1 AS found FROM ts_reports WHERE post_id = ?1 LIMIT 1",
+            vec![Binding::Text(req.sign_id.clone())],
+        )?;
+        if !still_named.is_empty() {
+            return Err(TownSquareError::SignAlreadyExists);
+        }
+
+        validate_training_notice_version(&req.expected_training_notice_version)
+            .map_err(|_| TownSquareError::StorageFailed)?;
+        let submitted_notice = req
+            .training_notice_version
+            .as_deref()
+            .ok_or(TownSquareError::TrainingNoticeRequired)?;
+        validate_training_notice_version(submitted_notice)?;
+        if submitted_notice != req.expected_training_notice_version {
+            return Err(TownSquareError::TrainingNoticeStale);
+        }
+
+        validate_terms_version(&req.expected_terms_version)
+            .map_err(|_| TownSquareError::StorageFailed)?;
+        let submitted_terms = req
+            .terms_version
+            .as_deref()
+            .ok_or(TownSquareError::TermsAcknowledgementRequired)?;
+        validate_terms_version(submitted_terms)?;
+        if submitted_terms != req.expected_terms_version {
+            return Err(TownSquareError::TermsAcknowledgementStale);
+        }
+
+        let global_signs_24h = self.current_signs_24h_count(now)?;
+        let required_bits = match difficulty_tier(global_signs_24h).required_bits {
+            Some(bits) => bits,
+            None => return Err(TownSquareError::SignsBoardFull24h),
+        };
+        check_difficulty_monotonicity(req.challenge_difficulty_bits, required_bits)?;
+
+        let window_cutoff = now.saturating_sub(RETENTION_SECONDS);
+        let key_sign_rows = self.exec(
+            "SELECT COUNT(*) AS cnt FROM ts_signs WHERE key_id = ?1 AND created_at > ?2 AND expires_at > ?3",
+            vec![
+                Binding::Text(req.key_id.clone()),
+                Binding::Integer(window_cutoff),
+                Binding::Integer(now),
+            ],
+        )?;
+        let key_signs_24h = key_sign_rows
+            .first()
+            .and_then(|row| row["cnt"].as_i64())
+            .ok_or(TownSquareError::StorageFailed)?;
+        if key_signs_24h >= MAX_SIGNS_PER_KEY_24H {
+            return Err(TownSquareError::PerKeySignLimit);
+        }
+
+        if let Some(target_post_id) = req.target_post_id.as_deref() {
+            let target_rows = self.exec(
+                "SELECT 1 AS found FROM ts_posts WHERE post_id = ?1 AND state = 'live' AND expires_at > ?2",
+                vec![
+                    Binding::Text(target_post_id.to_owned()),
+                    Binding::Integer(now),
+                ],
+            )?;
+            if target_rows.is_empty() {
+                return Err(TownSquareError::TargetPostNotFound);
+            }
+        }
+
+        self.check_nonce_unused(&req.key_id, &req.signed_nonce)?;
+        self.check_salt_unused(&req.challenge_salt_hex)?;
+
+        let display_tag = key.display_tag();
+        let expires_at = now.saturating_add(RETENTION_SECONDS);
+        let nonce_expires_at = req.signed_ts.saturating_add(NONCE_TTL_SECONDS);
+
+        self.atomic(|| {
+            self.exec(
+                "INSERT INTO ts_nonces (key_id, nonce_hex, expires_at) VALUES (?1, ?2, ?3)",
+                vec![
+                    Binding::Text(req.key_id.clone()),
+                    Binding::Text(req.signed_nonce.clone()),
+                    Binding::Integer(nonce_expires_at),
+                ],
+            )?;
+            self.exec(
+                "INSERT INTO ts_challenge_salts (salt_hex, expires_at) VALUES (?1, ?2)",
+                vec![
+                    Binding::Text(req.challenge_salt_hex.clone()),
+                    Binding::Integer(req.challenge_expires_at),
+                ],
+            )?;
+            self.exec(
+                "UPDATE ts_keys SET last_active_at = ?1 WHERE key_id = ?2",
+                vec![Binding::Integer(now), Binding::Text(req.key_id.clone())],
+            )?;
+            let inserted = match &req.target_post_id {
+                Some(target_post_id) => self.exec(
+                    "INSERT INTO ts_signs (sign_id, target_post_id, key_id, display_tag, alg, phrase_id, raw_body_sha256, signed_ts, signed_nonce, sig_b64, state, created_at, expires_at, training_notice_version, terms_version)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'live', ?11, ?12, ?13, ?14) RETURNING *",
+                    vec![
+                        Binding::Text(req.sign_id.clone()),
+                        Binding::Text(target_post_id.clone()),
+                        Binding::Text(req.key_id.clone()),
+                        Binding::Text(display_tag),
+                        Binding::Text(req.alg.as_str().to_owned()),
+                        Binding::Text(req.phrase.as_str().to_owned()),
+                        Binding::Text(req.raw_body_sha256.clone()),
+                        Binding::Integer(req.signed_ts),
+                        Binding::Text(req.signed_nonce.clone()),
+                        Binding::Text(req.sig_b64.clone()),
+                        Binding::Integer(now),
+                        Binding::Integer(expires_at),
+                        Binding::Text(submitted_notice.to_owned()),
+                        Binding::Text(submitted_terms.to_owned()),
+                    ],
+                )?,
+                None => self.exec(
+                    "INSERT INTO ts_signs (sign_id, target_post_id, key_id, display_tag, alg, phrase_id, raw_body_sha256, signed_ts, signed_nonce, sig_b64, state, created_at, expires_at, training_notice_version, terms_version)
+                     VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'live', ?10, ?11, ?12, ?13) RETURNING *",
+                    vec![
+                        Binding::Text(req.sign_id.clone()),
+                        Binding::Text(req.key_id.clone()),
+                        Binding::Text(display_tag),
+                        Binding::Text(req.alg.as_str().to_owned()),
+                        Binding::Text(req.phrase.as_str().to_owned()),
+                        Binding::Text(req.raw_body_sha256.clone()),
+                        Binding::Integer(req.signed_ts),
+                        Binding::Text(req.signed_nonce.clone()),
+                        Binding::Text(req.sig_b64.clone()),
+                        Binding::Integer(now),
+                        Binding::Integer(expires_at),
+                        Binding::Text(submitted_notice.to_owned()),
+                        Binding::Text(submitted_terms.to_owned()),
+                    ],
+                )?,
+            };
+            self.exec(
+                "INSERT INTO ts_changes (post_id, target_kind, kind, reason_code, occurred_at, expires_at) VALUES (?1, 'sign', 'published', NULL, ?2, ?3)",
+                vec![
+                    Binding::Text(req.sign_id.clone()),
+                    Binding::Integer(now),
+                    Binding::Integer(expires_at),
+                ],
+            )?;
+            inserted
+                .into_iter()
+                .next()
+                .ok_or(TownSquareError::StorageFailed)
+                .and_then(|row| serde_json::from_value(row).map_err(|_| TownSquareError::StorageFailed))
         })
     }
 
@@ -3417,7 +4017,7 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         )?;
         self.record_removal_count("deleted_by_author", AUTHOR_DELETED_REASON)?;
         self.exec(
-            "INSERT INTO ts_changes (post_id, kind, reason_code, occurred_at, expires_at) VALUES (?1, 'deleted_by_author', ?2, ?3, ?4)",
+            "INSERT INTO ts_changes (post_id, target_kind, kind, reason_code, occurred_at, expires_at) VALUES (?1, 'post', 'deleted_by_author', ?2, ?3, ?4)",
             vec![
                 Binding::Text(req.post_id.clone()),
                 Binding::Text(AUTHOR_DELETED_REASON.to_owned()),
@@ -3434,7 +4034,98 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         })
     }
 
-    /// `SELECT`-first operator takedown. Scrubs `body_text = NULL` and appends `removed_by_operator`.
+    /// `SELECT`-first signed author deletion for a fixed-phrase sign.
+    /// Guarantees 0 SQLite writes on any `401`, `403`, `404`, `409`, or `429` failure path.
+    pub fn delete_sign_by_author(
+        &self,
+        req: &AuthorDeleteSignInput,
+        now: i64,
+    ) -> Result<SignRecord, TownSquareError> {
+        validate_uuid_v4_or_v7(&req.sign_id)?;
+        validate_timestamp_skew(req.signed_ts, now)?;
+        validate_nonce_hex(&req.signed_nonce)?;
+
+        let key = self
+            .get_key(&req.key_id)?
+            .ok_or(TownSquareError::KeyNotFound)?;
+        if key.alg != req.alg.as_str() {
+            return Err(TownSquareError::AlgMismatch);
+        }
+
+        let sign_rows = self.exec(
+            "SELECT * FROM ts_signs WHERE sign_id = ?1 AND expires_at > ?2",
+            vec![Binding::Text(req.sign_id.clone()), Binding::Integer(now)],
+        )?;
+        let sign: SignRecord = sign_rows
+            .into_iter()
+            .next()
+            .ok_or(TownSquareError::SignNotFound)
+            .and_then(|row| {
+                serde_json::from_value(row).map_err(|_| TownSquareError::StorageFailed)
+            })?;
+
+        if sign.key_id != req.key_id {
+            return Err(TownSquareError::Forbidden);
+        }
+        if sign.state != "live" {
+            return Err(TownSquareError::SignAlreadyTombstoned);
+        }
+
+        let window_cutoff = now.saturating_sub(RETENTION_SECONDS);
+        let key_delete_rows = self.exec(
+            "SELECT COUNT(*) AS cnt FROM ts_signs WHERE key_id = ?1 AND state = 'deleted_by_author' AND tombstoned_at IS NOT NULL AND tombstoned_at > ?2",
+            vec![
+                Binding::Text(req.key_id.clone()),
+                Binding::Integer(window_cutoff),
+            ],
+        )?;
+        let key_deletes_24h = key_delete_rows
+            .first()
+            .and_then(|row| row["cnt"].as_i64())
+            .ok_or(TownSquareError::StorageFailed)?;
+        if key_deletes_24h >= MAX_SIGN_DELETES_PER_KEY_24H {
+            return Err(TownSquareError::PerKeySignDeleteLimit);
+        }
+
+        self.check_nonce_unused(&req.key_id, &req.signed_nonce)?;
+
+        let nonce_expires_at = req.signed_ts.saturating_add(NONCE_TTL_SECONDS);
+        self.atomic(|| {
+            self.exec(
+                "INSERT INTO ts_nonces (key_id, nonce_hex, expires_at) VALUES (?1, ?2, ?3)",
+                vec![
+                    Binding::Text(req.key_id.clone()),
+                    Binding::Text(req.signed_nonce.clone()),
+                    Binding::Integer(nonce_expires_at),
+                ],
+            )?;
+            self.exec(
+                "UPDATE ts_keys SET last_active_at = ?1 WHERE key_id = ?2",
+                vec![Binding::Integer(now), Binding::Text(req.key_id.clone())],
+            )?;
+            let updated = self.exec(
+                "UPDATE ts_signs SET phrase_id = NULL, state = 'deleted_by_author', tombstoned_at = ?1 WHERE sign_id = ?2 RETURNING *",
+                vec![Binding::Integer(now), Binding::Text(req.sign_id.clone())],
+            )?;
+            self.record_removal_count("deleted_by_author", AUTHOR_DELETED_REASON)?;
+            self.exec(
+                "INSERT INTO ts_changes (post_id, target_kind, kind, reason_code, occurred_at, expires_at) VALUES (?1, 'sign', 'deleted_by_author', ?2, ?3, ?4)",
+                vec![
+                    Binding::Text(req.sign_id.clone()),
+                    Binding::Text(AUTHOR_DELETED_REASON.to_owned()),
+                    Binding::Integer(now),
+                    Binding::Integer(sign.expires_at),
+                ],
+            )?;
+            updated
+                .into_iter()
+                .next()
+                .ok_or(TownSquareError::StorageFailed)
+                .and_then(|row| serde_json::from_value(row).map_err(|_| TownSquareError::StorageFailed))
+        })
+    }
+
+    /// `SELECT`-first operator takedown for a post. Scrubs `body_text = NULL` and appends `removed_by_operator`.
     pub fn remove_post_by_operator(
         &self,
         post_id: &str,
@@ -3466,7 +4157,7 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         )?;
         self.record_removal_count("removed_by_operator", reason_str)?;
         self.exec(
-            "INSERT INTO ts_changes (post_id, kind, reason_code, occurred_at, expires_at) VALUES (?1, 'removed_by_operator', ?2, ?3, ?4)",
+            "INSERT INTO ts_changes (post_id, target_kind, kind, reason_code, occurred_at, expires_at) VALUES (?1, 'post', 'removed_by_operator', ?2, ?3, ?4)",
             vec![
                 Binding::Text(post_id.to_owned()),
                 Binding::Text(reason_str.to_owned()),
@@ -3480,6 +4171,62 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             .next()
             .ok_or(TownSquareError::StorageFailed)
             .and_then(|row| serde_json::from_value(row).map_err(|_| TownSquareError::StorageFailed))
+        })
+    }
+
+    /// `SELECT`-first operator takedown for a post or fixed-phrase sign.
+    pub fn remove_target_by_operator(
+        &self,
+        target_id: &str,
+        reason: RemovalReason,
+        now: i64,
+    ) -> Result<RemovalOutcome, TownSquareError> {
+        validate_uuid_v4_or_v7(target_id)?;
+        let post_rows = self.exec(
+            "SELECT * FROM ts_posts WHERE post_id = ?1 AND expires_at > ?2",
+            vec![Binding::Text(target_id.to_owned()), Binding::Integer(now)],
+        )?;
+        if !post_rows.is_empty() {
+            return self
+                .remove_post_by_operator(target_id, reason, now)
+                .map(RemovalOutcome::Post);
+        }
+        let sign_rows = self.exec(
+            "SELECT * FROM ts_signs WHERE sign_id = ?1 AND expires_at > ?2",
+            vec![Binding::Text(target_id.to_owned()), Binding::Integer(now)],
+        )?;
+        let sign: SignRecord = sign_rows
+            .into_iter()
+            .next()
+            .ok_or(TownSquareError::PostNotFound)
+            .and_then(|row| {
+                serde_json::from_value(row).map_err(|_| TownSquareError::StorageFailed)
+            })?;
+        if sign.state != "live" {
+            return Err(TownSquareError::SignAlreadyTombstoned);
+        }
+        let reason_str = reason.as_str();
+        self.atomic(|| {
+            let updated = self.exec(
+                "UPDATE ts_signs SET phrase_id = NULL, state = 'removed_by_operator', tombstoned_at = ?1 WHERE sign_id = ?2 RETURNING *",
+                vec![Binding::Integer(now), Binding::Text(target_id.to_owned())],
+            )?;
+            self.record_removal_count("removed_by_operator", reason_str)?;
+            self.exec(
+                "INSERT INTO ts_changes (post_id, target_kind, kind, reason_code, occurred_at, expires_at) VALUES (?1, 'sign', 'removed_by_operator', ?2, ?3, ?4)",
+                vec![
+                    Binding::Text(target_id.to_owned()),
+                    Binding::Text(reason_str.to_owned()),
+                    Binding::Integer(now),
+                    Binding::Integer(sign.expires_at),
+                ],
+            )?;
+            updated
+                .into_iter()
+                .next()
+                .ok_or(TownSquareError::StorageFailed)
+                .and_then(|row| serde_json::from_value(row).map_err(|_| TownSquareError::StorageFailed))
+                .map(RemovalOutcome::Sign)
         })
     }
 
@@ -3510,14 +4257,17 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             return Err(TownSquareError::ReportAlreadyExists);
         }
 
-        let post_rows = self.exec(
-            "SELECT 1 AS found FROM ts_posts WHERE post_id = ?1 AND state = 'live' AND expires_at > ?2",
+        let target_rows = self.exec(
+            "SELECT 1 AS found FROM ts_posts WHERE post_id = ?1 AND state = 'live' AND expires_at > ?2
+             UNION ALL
+             SELECT 1 AS found FROM ts_signs WHERE sign_id = ?1 AND state = 'live' AND expires_at > ?2
+             LIMIT 1",
             vec![
                 Binding::Text(req.post_id.clone()),
                 Binding::Integer(now),
             ],
         )?;
-        if post_rows.is_empty() {
+        if target_rows.is_empty() {
             return Err(TownSquareError::PostNotFound);
         }
 
@@ -3595,6 +4345,10 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             vec![Binding::Integer(now)],
         )?;
         self.exec(
+            "DELETE FROM ts_signs WHERE expires_at <= ?1",
+            vec![Binding::Integer(now)],
+        )?;
+        self.exec(
             "DELETE FROM ts_changes WHERE expires_at <= ?1",
             vec![Binding::Integer(now)],
         )?;
@@ -3612,10 +4366,44 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         )?;
         let inactive_cutoff = now.saturating_sub(INACTIVE_KEY_PRUNE_SECONDS);
         self.exec(
-            "DELETE FROM ts_keys WHERE last_active_at <= ?1 AND key_id NOT IN (SELECT DISTINCT key_id FROM ts_posts WHERE expires_at > ?2)",
+            "DELETE FROM ts_keys WHERE last_active_at <= ?1 AND key_id NOT IN (SELECT DISTINCT key_id FROM ts_posts WHERE expires_at > ?2) AND key_id NOT IN (SELECT DISTINCT key_id FROM ts_signs WHERE expires_at > ?2)",
             vec![Binding::Integer(inactive_cutoff), Binding::Integer(now)],
         )?;
         Ok(())
+    }
+
+    /// Bounded paginated list of live, unexpired fixed-phrase signs (`state = 'live' AND expires_at > now`),
+    /// strictly chronological with zero counts, scores, or totals.
+    pub fn list_live_signs(
+        &self,
+        after_seq: i64,
+        limit: usize,
+        now: i64,
+    ) -> Result<SignsPage, TownSquareError> {
+        if after_seq < 0 || limit == 0 || limit > MAX_SIGNS_LIMIT {
+            return Err(TownSquareError::InvalidPage);
+        }
+        let fetch_limit = i64::try_from(limit + 1).map_err(|_| TownSquareError::InvalidPage)?;
+        let rows = self.exec(
+            "SELECT * FROM ts_signs INDEXED BY idx_ts_signs_live_seq WHERE seq > ?1 AND state = 'live' AND expires_at > ?2 ORDER BY seq ASC LIMIT ?3",
+            vec![
+                Binding::Integer(after_seq),
+                Binding::Integer(now),
+                Binding::Integer(fetch_limit),
+            ],
+        )?;
+        let mut signs: Vec<SignRecord> = rows
+            .into_iter()
+            .map(|row| serde_json::from_value(row).map_err(|_| TownSquareError::StorageFailed))
+            .collect::<Result<_, _>>()?;
+        let has_more = signs.len() > limit;
+        signs.truncate(limit);
+        let next_after_seq = signs.last().map_or(after_seq, |sign| sign.seq);
+        Ok(SignsPage {
+            signs,
+            has_more,
+            next_after_seq,
+        })
     }
 
     /// Bounded paginated list of live, unexpired posts (`state = 'live' AND expires_at > now`).
@@ -3778,9 +4566,12 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         let rows = self.exec(
             "SELECT r.report_id, r.post_id, r.reason_code, r.note_text, r.created_at, r.expires_at,
                     p.state AS post_state, p.key_id AS post_key_id, p.display_tag AS post_display_tag,
-                    p.body_text AS post_body_text, p.expires_at AS post_expires_at
+                    p.body_text AS post_body_text, p.expires_at AS post_expires_at,
+                    s.state AS sign_state, s.key_id AS sign_key_id, s.display_tag AS sign_display_tag,
+                    s.phrase_id AS sign_phrase_id, s.expires_at AS sign_expires_at
              FROM ts_reports r
              LEFT JOIN ts_posts p ON p.post_id = r.post_id AND p.expires_at > ?1
+             LEFT JOIN ts_signs s ON s.sign_id = r.post_id AND s.expires_at > ?1
              WHERE r.expires_at > ?1
                AND (r.created_at > ?2 OR (r.created_at = ?2 AND r.report_id > ?3))
              ORDER BY r.created_at ASC, r.report_id ASC

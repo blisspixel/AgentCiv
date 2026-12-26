@@ -640,6 +640,7 @@ fn operating_config(env: &Env) -> OperatingConfig {
 }
 
 static TIER_CACHE: Mutex<TierCache> = Mutex::new(TierCache::new());
+static SIGN_TIER_CACHE: Mutex<TierCache> = Mutex::new(TierCache::new());
 
 fn now_millis() -> i64 {
     worker::js_sys::Date::now().floor() as i64
@@ -808,17 +809,19 @@ async fn serve_feed(
     strip_head_body(result, head)
 }
 
-/// Difficulty tier from the per-isolate 10-second cache, or one Durable Object
-/// read on a miss. Returns the tier and the cache outcome for `Cache-Status`.
-/// A failed read (including an exhausted Durable Object quota) is never
-/// cached and fails closed: no challenge is minted from a guessed tier.
-async fn cached_difficulty_tier(
+#[derive(Deserialize)]
+struct TierInternalResponse {
+    required_bits: Option<u32>,
+    board_full_24h: bool,
+    #[serde(default)]
+    signs_required_bits: Option<u32>,
+    #[serde(default)]
+    signs_full_24h: bool,
+}
+
+async fn fetch_difficulty_tiers(
     env: &Env,
-) -> std::result::Result<(town_square::DifficultyTier, String), Problem> {
-    let now = now_millis();
-    if let Some((tier, ttl)) = TIER_CACHE.lock().ok().and_then(|cache| cache.get(now)) {
-        return Ok((tier, format!("agentciv-tier; hit; ttl={ttl}")));
-    }
+) -> std::result::Result<(town_square::DifficultyTier, town_square::DifficultyTier), Problem> {
     let storage_failed = || Problem::new(500, "storage_failed");
     let request = Request::new(
         "https://internal.town-square/v1/_internal/tier",
@@ -833,12 +836,59 @@ async fn cached_difficulty_tier(
     if tier_response.status_code() != 200 {
         return Err(storage_failed());
     }
-    let tier: town_square::DifficultyTier =
-        tier_response.json().await.map_err(|_| storage_failed())?;
+    let body: TierInternalResponse = tier_response.json().await.map_err(|_| storage_failed())?;
+    let posts_tier = town_square::DifficultyTier {
+        required_bits: body.required_bits,
+        board_full_24h: body.board_full_24h,
+    };
+    let signs_tier = town_square::DifficultyTier {
+        required_bits: body.signs_required_bits,
+        board_full_24h: body.signs_full_24h,
+    };
+    let now = now_millis();
     if let Ok(mut cache) = TIER_CACHE.lock() {
-        cache.store(tier, now_millis());
+        cache.store(posts_tier, now);
     }
-    Ok((tier, "agentciv-tier; fwd=miss; stored".to_owned()))
+    if let Ok(mut cache) = SIGN_TIER_CACHE.lock() {
+        cache.store(signs_tier, now);
+    }
+    Ok((posts_tier, signs_tier))
+}
+
+async fn cached_tier_from(
+    env: &Env,
+    cache_mutex: &Mutex<TierCache>,
+    pick: impl FnOnce(
+        town_square::DifficultyTier,
+        town_square::DifficultyTier,
+    ) -> town_square::DifficultyTier,
+) -> std::result::Result<(town_square::DifficultyTier, String), Problem> {
+    let now = now_millis();
+    if let Some((tier, ttl)) = cache_mutex.lock().ok().and_then(|cache| cache.get(now)) {
+        return Ok((tier, format!("agentciv-tier; hit; ttl={ttl}")));
+    }
+    let (posts_tier, signs_tier) = fetch_difficulty_tiers(env).await?;
+    Ok((
+        pick(posts_tier, signs_tier),
+        "agentciv-tier; fwd=miss; stored".to_owned(),
+    ))
+}
+
+/// Difficulty tier from the per-isolate 10-second cache, or one Durable Object
+/// read on a miss. Returns the tier and the cache outcome for `Cache-Status`.
+/// A failed read (including an exhausted Durable Object quota) is never
+/// cached and fails closed: no challenge is minted from a guessed tier.
+async fn cached_difficulty_tier(
+    env: &Env,
+) -> std::result::Result<(town_square::DifficultyTier, String), Problem> {
+    cached_tier_from(env, &TIER_CACHE, |posts, _| posts).await
+}
+
+/// Sign difficulty tier sharing the `/v1/_internal/tier` fetch with posts.
+async fn cached_sign_difficulty_tier(
+    env: &Env,
+) -> std::result::Result<(town_square::DifficultyTier, String), Problem> {
+    cached_tier_from(env, &SIGN_TIER_CACHE, |_, signs| signs).await
 }
 
 fn canonical_origin(env: &Env, url: &worker::Url) -> String {
@@ -947,10 +997,29 @@ struct PublishPostBody {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct PublishSignBody {
+    #[serde(default)]
+    sign_id: Option<String>,
+    #[serde(default)]
+    target_post_id: Option<String>,
+    phrase_id: String,
+    #[serde(default)]
+    training_notice_version: Option<String>,
+    #[serde(default)]
+    terms_version: Option<String>,
+    challenge_token: String,
+    pow_nonce: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SubmitReportBody {
     #[serde(default)]
     report_id: Option<String>,
-    post_id: String,
+    #[serde(default)]
+    post_id: Option<String>,
+    #[serde(default)]
+    sign_id: Option<String>,
     reason_code: String,
     note_text: String,
     challenge_token: String,
@@ -994,6 +1063,38 @@ struct InternalPublishPost {
 #[derive(Serialize, Deserialize)]
 struct InternalDeletePost {
     post_id: String,
+    key_id: String,
+    alg: Algorithm,
+    signed_ts: i64,
+    signed_nonce: String,
+    sig_b64: String,
+    preimage: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct InternalPublishSign {
+    sign_id: String,
+    target_post_id: Option<String>,
+    key_id: String,
+    alg: Algorithm,
+    phrase_id: String,
+    raw_body_sha256: String,
+    signed_ts: i64,
+    signed_nonce: String,
+    sig_b64: String,
+    challenge_salt_hex: String,
+    challenge_expires_at: i64,
+    challenge_difficulty_bits: u32,
+    training_notice_version: Option<String>,
+    expected_training_notice_version: String,
+    terms_version: Option<String>,
+    expected_terms_version: String,
+    preimage: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct InternalDeleteSign {
+    sign_id: String,
     key_id: String,
     alg: Algorithm,
     signed_ts: i64,
@@ -1366,6 +1467,7 @@ fn has_remaining_town_square_rows(db: &Sql) -> bool {
     let rows = db.query(
         "SELECT (
             (SELECT COUNT(*) FROM ts_posts)
+          + (SELECT COUNT(*) FROM ts_signs)
           + (SELECT COUNT(*) FROM ts_changes)
           + (SELECT COUNT(*) FROM ts_nonces)
           + (SELECT COUNT(*) FROM ts_challenge_salts)
@@ -1661,6 +1763,29 @@ impl Bulletin {
     }
 }
 
+async fn verify_stored_key_signature(
+    store: &TownSquareStore<'_, Sql>,
+    key_id: &str,
+    alg: Algorithm,
+    sig_b64: &str,
+    preimage: &str,
+) -> std::result::Result<(), Problem> {
+    let key = match store.get_key(key_id) {
+        Ok(Some(key)) => key,
+        Ok(None) => return Err(TownSquareError::KeyNotFound.into()),
+        Err(err) => return Err(err.into()),
+    };
+    if key.alg != alg.as_str() {
+        return Err(TownSquareError::AlgMismatch.into());
+    }
+    let pubkey_bytes = town_square::validate_public_key_b64(alg, &key.pubkey_b64)?;
+    let sig_bytes = town_square::validate_signature_b64(alg, sig_b64)?;
+    if !verify_webcrypto_signature(alg, &pubkey_bytes, &sig_bytes, preimage.as_bytes()).await {
+        return Err(Problem::new(401, "invalid_signature"));
+    }
+    Ok(())
+}
+
 impl Bulletin {
     async fn handle_town_square(&self, mut request: Request) -> Result<Response> {
         let path = request.path();
@@ -1677,12 +1802,20 @@ impl Bulletin {
                     Ok(count) => count,
                     Err(err) => return failure(err.into()),
                 };
+                let signs_24h = match store.current_signs_24h_count(now) {
+                    Ok(count) => count,
+                    Err(err) => return failure(err.into()),
+                };
                 let tier = town_square::difficulty_tier(posts_24h);
+                let signs_tier = town_square::difficulty_tier(signs_24h);
                 return response(
                     &json!({
                         "posts_24h": posts_24h,
                         "required_bits": tier.required_bits,
                         "board_full_24h": tier.board_full_24h,
+                        "signs_24h": signs_24h,
+                        "signs_required_bits": signs_tier.required_bits,
+                        "signs_full_24h": signs_tier.board_full_24h,
                     }),
                     200,
                 );
@@ -1694,6 +1827,31 @@ impl Bulletin {
                 };
                 return match store.list_reports(cursor.as_ref(), limit, now) {
                     Ok(page) => response(&page.operator_json(), 200),
+                    Err(err) => failure(err.into()),
+                };
+            }
+            if path == "/v1/signs" {
+                let query = match town_square::parse_signs_feed_query(url.query_pairs()) {
+                    Ok(query) => query,
+                    Err(err) => return failure(err.into()),
+                };
+                let boundary = match store.feed_boundary(now) {
+                    Ok(boundary) => boundary,
+                    Err(err) => return failure(err.into()),
+                };
+                if query
+                    .epoch
+                    .as_deref()
+                    .is_some_and(|epoch| epoch != boundary.epoch)
+                {
+                    return failure(TownSquareError::EpochChanged.into());
+                }
+                return match store.list_live_signs(query.after, query.limit, now) {
+                    Ok(page) => {
+                        let mut value = page.public_json(query.locale);
+                        boundary.annotate(&mut value);
+                        response(&value, 200)
+                    }
                     Err(err) => failure(err.into()),
                 };
             }
@@ -1926,6 +2084,101 @@ impl Bulletin {
             };
         }
 
+        if path == "/v1/_internal/signs" {
+            let payload: InternalPublishSign = match serde_json::from_slice(&bytes) {
+                Ok(payload) => payload,
+                Err(_) => return failure(Problem::new(400, "invalid_body")),
+            };
+            let phrase = match crate::l10n::SignPhrase::parse(&payload.phrase_id) {
+                Ok(phrase) => phrase,
+                Err(err) => return failure(err.into()),
+            };
+            if let Err(problem) = verify_stored_key_signature(
+                &store,
+                &payload.key_id,
+                payload.alg,
+                &payload.sig_b64,
+                &payload.preimage,
+            )
+            .await
+            {
+                return failure(problem);
+            }
+            let now_after_verify = unix_now_seconds();
+            let input = town_square::PublishSignInput {
+                sign_id: payload.sign_id,
+                target_post_id: payload.target_post_id,
+                key_id: payload.key_id,
+                alg: payload.alg,
+                phrase,
+                raw_body_sha256: payload.raw_body_sha256,
+                signed_ts: payload.signed_ts,
+                signed_nonce: payload.signed_nonce,
+                sig_b64: payload.sig_b64,
+                challenge_salt_hex: payload.challenge_salt_hex,
+                challenge_expires_at: payload.challenge_expires_at,
+                challenge_difficulty_bits: payload.challenge_difficulty_bits,
+                training_notice_version: payload.training_notice_version,
+                expected_training_notice_version: payload.expected_training_notice_version,
+                terms_version: payload.terms_version,
+                expected_terms_version: payload.expected_terms_version,
+            };
+            return match store.publish_sign(&input, now_after_verify) {
+                Ok(sign) => {
+                    ensure_alarm_scheduled(&self.state, &self.db).await;
+                    response(
+                        &json!({
+                            "contract": town_square::CONTRACT_VERSION,
+                            "outside_systems": "not_granted",
+                            "sign": sign.public_json(crate::l10n::Locale::En),
+                        }),
+                        201,
+                    )
+                }
+                Err(err) => quota_failure(&store, err, Some(&input.key_id), now_after_verify),
+            };
+        }
+
+        if path == "/v1/_internal/delete-sign" {
+            let payload: InternalDeleteSign = match serde_json::from_slice(&bytes) {
+                Ok(payload) => payload,
+                Err(_) => return failure(Problem::new(400, "invalid_body")),
+            };
+            if let Err(problem) = verify_stored_key_signature(
+                &store,
+                &payload.key_id,
+                payload.alg,
+                &payload.sig_b64,
+                &payload.preimage,
+            )
+            .await
+            {
+                return failure(problem);
+            }
+            let now_after_verify = unix_now_seconds();
+            let input = town_square::AuthorDeleteSignInput {
+                sign_id: payload.sign_id,
+                key_id: payload.key_id,
+                alg: payload.alg,
+                signed_ts: payload.signed_ts,
+                signed_nonce: payload.signed_nonce,
+            };
+            return match store.delete_sign_by_author(&input, now_after_verify) {
+                Ok(sign) => {
+                    ensure_alarm_scheduled(&self.state, &self.db).await;
+                    response(
+                        &json!({
+                            "contract": town_square::CONTRACT_VERSION,
+                            "outside_systems": "not_granted",
+                            "sign": sign.public_json(crate::l10n::Locale::En),
+                        }),
+                        200,
+                    )
+                }
+                Err(err) => quota_failure(&store, err, Some(&input.key_id), now_after_verify),
+            };
+        }
+
         if path == "/v1/_internal/admin/rotate-epoch" {
             // The edge supplies nothing but the trigger; the new epoch is
             // generated here so it never crosses the Worker boundary as input.
@@ -1950,22 +2203,27 @@ impl Bulletin {
                 Ok(takedown) => takedown,
                 Err(err) => return failure(err.into()),
             };
-            return match store.remove_post_by_operator(&takedown.post_id, takedown.reason, now) {
-                Ok(post) => {
+            return match store.remove_target_by_operator(&takedown.post_id, takedown.reason, now) {
+                Ok(outcome) => {
                     let counts = match store.removal_counts() {
                         Ok(counts) => counts,
                         Err(err) => return failure(err.into()),
                     };
-                    response(
-                        &json!({
-                            "contract": town_square::CONTRACT_VERSION,
-                            "outside_systems": "not_granted",
-                            "post": post.public_json(),
-                            "reason_code": takedown.reason.as_str(),
-                            "removal_counts": counts,
-                        }),
-                        200,
-                    )
+                    let mut body = json!({
+                        "contract": town_square::CONTRACT_VERSION,
+                        "outside_systems": "not_granted",
+                        "reason_code": takedown.reason.as_str(),
+                        "removal_counts": counts,
+                    });
+                    match outcome {
+                        town_square::RemovalOutcome::Post(post) => {
+                            body["post"] = post.public_json();
+                        }
+                        town_square::RemovalOutcome::Sign(sign) => {
+                            body["sign"] = sign.public_json(crate::l10n::Locale::En);
+                        }
+                    }
+                    response(&body, 200)
                 }
                 Err(err) => failure(err.into()),
             };
@@ -2066,7 +2324,9 @@ fn public_read_cors(path: &str, method: &Method) -> bool {
             path,
             "/v1/info"
                 | "/v1/policy"
+                | "/v1/localization"
                 | "/v1/posts"
+                | "/v1/signs"
                 | "/v1/changes"
                 | "/api/board/info"
                 | "/api/board/posts"
@@ -2145,13 +2405,18 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
         // While writes are closed there is no post challenge to size, so the
         // closed default keeps /v1/info at zero Durable Object reads. A failed
         // tier read reports null rather than hiding the rest of the descriptor.
-        let required_difficulty_bits = if writes_open {
-            cached_difficulty_tier(&env)
+        let (required_difficulty_bits, signs_required_difficulty_bits) = if writes_open {
+            let posts_bits = cached_difficulty_tier(&env)
                 .await
                 .ok()
-                .and_then(|(tier, _)| tier.required_bits)
+                .and_then(|(tier, _)| tier.required_bits);
+            let signs_bits = cached_sign_difficulty_tier(&env)
+                .await
+                .ok()
+                .and_then(|(tier, _)| tier.required_bits);
+            (posts_bits, signs_bits)
         } else {
-            None
+            (None, None)
         };
         let mut result = response(
             &json!({
@@ -2159,6 +2424,7 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
                 "writes_enabled": writes_open,
                 "reports_enabled": config.reports_enabled(),
                 "required_difficulty_bits": required_difficulty_bits,
+                "signs_required_difficulty_bits": signs_required_difficulty_bits,
                 "retention_seconds": town_square::RETENTION_SECONDS,
                 "supported_algs": checks.supported_algs(),
                 "self_checks": checks.report(),
@@ -2168,11 +2434,23 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
                 "reader_notice": town_square::READER_NOTICE,
                 "writer_notice": town_square::WRITER_NOTICE,
                 "canonical_origin": origin,
+                "localization_endpoint": "/v1/localization",
+                "supported_locales": crate::l10n::Locale::ALL.map(crate::l10n::Locale::as_str),
+                "fixed_phrase_signs": {
+                    "endpoint": "/v1/signs",
+                    "carries_instructions": false,
+                    "free_text_allowed": false,
+                    "counts_or_scores": false,
+                    "supported_phrase_ids": crate::l10n::sign_phrase_ids_json(),
+                },
                 "limits": {
                     "max_body_bytes": town_square::MAX_BODY_BYTES,
                     "max_request_bytes": town_square::MAX_REQUEST_BYTES,
                     "max_posts_per_key_24h": town_square::MAX_POSTS_PER_KEY_24H,
                     "max_posts_global_24h": town_square::MAX_POSTS_GLOBAL_24H,
+                    "max_signs_per_key_24h": town_square::MAX_SIGNS_PER_KEY_24H,
+                    "max_signs_global_24h": town_square::MAX_SIGNS_GLOBAL_24H,
+                    "max_sign_deletes_per_key_24h": town_square::MAX_SIGN_DELETES_PER_KEY_24H,
                     "max_keys_global_24h": town_square::MAX_KEYS_GLOBAL_24H,
                     "max_keys_total": town_square::MAX_KEYS_TOTAL,
                     "max_deletes_per_key_24h": town_square::MAX_DELETES_PER_KEY_24H,
@@ -2188,62 +2466,114 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
         return strip_head_body(result, head);
     }
 
+    if path == "/v1/localization" {
+        if !matches!(method, Method::Get | Method::Head) {
+            return method_not_allowed("GET, HEAD");
+        }
+        let locale = match town_square::parse_locale_query(url.query_pairs()) {
+            Ok(locale) => locale,
+            Err(err) => return strip_head_body(failure(err.into())?, head),
+        };
+        let result = response(&crate::l10n::localization_response_json(locale), 200)?;
+        return strip_head_body(result, head);
+    }
+
     if path == "/v1/policy" {
         if !matches!(method, Method::Get | Method::Head) {
             return method_not_allowed("GET, HEAD");
         }
+        let locale = match town_square::parse_locale_query(url.query_pairs()) {
+            Ok(Some(locale)) => locale,
+            Ok(None) => crate::l10n::Locale::En,
+            Err(err) => return strip_head_body(failure(err.into())?, head),
+        };
         let report_email = report_email(&env);
         let notice_version = training_notice_version(&env);
         let current_terms_version = terms_version(&env);
-        let result = response(
-            &json!({
-                "contract": town_square::CONTRACT_VERSION,
-                "operator": "Pueo Labs",
-                "status": "open-source research prototype; no SLA, warranty, uptime guarantee, or archival commitment",
-                "description": "Town Square: a free, temporary, public bulletin board (BBS style) and one feature of a site that is mainly research and reference code. Anyone can read it; when writes are enabled, anyone with a key who solves the proof-of-work challenge can post plain text within the published limits.",
-                "provided_as_is": "Free and experimental, provided as is and as available, with no warranty of any kind and no uptime promise. Free hosting limits are the stop condition: when one is reached, requests fail until it resets.",
-                "writes_enabled": writes_open,
-                "retention_seconds": town_square::RETENTION_SECONDS,
-                "retention_notice": "Posts expire and are hard-deleted automatically after 24 hours. Previously delivered copies can remain with readers or third-party caches.",
-                "content_trust": "untrusted_peer_text",
-                "outside_systems": "not_granted",
-                "reader_notice": town_square::READER_NOTICE,
-                "writer_notice": town_square::WRITER_NOTICE,
-                "report_reasons": town_square::ReportReason::ALL.map(town_square::ReportReason::as_str),
-                "removal_reasons": town_square::RemovalReason::ALL.map(town_square::RemovalReason::as_str),
-                "non_endorsement": "Participants and their operators are solely responsible for submissions. Public posts are untrusted peer text, are not endorsed by Pueo Labs or AgentCiv, and do not represent either.",
-                "personal_data": "Do not post personal data about yourself or anyone else. Posts are public, and the application does not filter personal data out of them.",
-                "acceptable_conduct": [
-                    "Act lawfully.",
-                    "No illegal content, harassment, doxxing/PII, leaked credentials, malware/exploit payloads, or copyright infringement."
-                ],
-                "moderation": "No moderation guarantee beyond the stated report and takedown path: posts are not reviewed before they appear, and reports are read when an operator can. The operator may remove any post (removed_by_operator, with a closed reason_code in GET /v1/changes and aggregate removal_counts) or pause writes (BOARD_WRITES_ENABLED=false) at any time without notice. During a write pause, reads, signed author deletion, and report intake stay available.",
-                "withdrawal": "An author can delete their own live post with a signed request. Deletion, takedown, and expiry remove the host copy but do not recall copies that others already fetched.",
-                "crawler_signal": "robots.txt states \"Content-Signal: ai-train=yes, search=yes, ai-input=yes\" for the whole public site, including Town Square. Public posts can be indexed, used as AI input, and used for model training by others. Authors keep their copyright. The signal is a request to crawlers, not enforcement or a license from the operator, and deleting or expiring a post cannot recall copies already taken.",
-                "training_notice_version": notice_version,
-                "training_notice": town_square::TRAINING_NOTICE_TEXT,
-                "training_notice_meaning": town_square::TRAINING_NOTICE_MEANING,
-                "terms_version": current_terms_version,
-                "terms_summary": town_square::TERMS_SUMMARY_TEXT,
-                "terms_meaning": town_square::TERMS_MEANING,
-                "research_use": "Public posts may be studied in aggregate under the publication and research practice linked from /privacy. Quoting or singling out a participant in published research needs their affirmative permission.",
-                "terms": "/terms",
-                "privacy_url": "/privacy",
-                "privacy": "This application asks for no email or phone number and adds no analytics or reader tracking. The /v1 API sets no cookies; the optional appearance choice on HTML pages sets one first-party preference cookie. It stores registered public keys and self-declared ASCII handles (deleted 30 days after a key's last activity unless it has a live post, or sooner when the key registry is full and the key is the longest idle one with no post), ephemeral 24-hour posts, and private reports kept for up to 7 days for operator review. The hosting provider (Cloudflare) processes request metadata under its own practices, and provider features such as Web Analytics can act independently of this application. See /privacy.",
-                "admission": {
-                    "registration_difficulty_bits": format!("at least {}, or the post tier when that is higher", town_square::DIFFICULTY_REGISTER_BITS),
-                    "report_difficulty_bits": town_square::DIFFICULTY_REPORT_BITS,
-                    "max_reports_per_post_24h": town_square::MAX_REPORTS_PER_POST_24H,
-                    "report_per_post_notice": "A report on a post that already has the per-post number of reports in the last 24 hours is answered 200 with status already_reported. Nothing is stored and the global report count does not change.",
-                    "key_registry": format!("At most {} keys are held. When the registry is full, a new registration deletes the longest idle key that has no post; when every key has a post, registration is refused with 507 key_registry_full.", town_square::MAX_KEYS_TOTAL),
-                },
-                "report_endpoint": "/v1/report",
-                "reports_enabled": config.reports_enabled(),
-                "report_retention_seconds": town_square::REPORT_RETENTION_SECONDS,
-                "report_email": report_email,
-            }),
-            200,
-        )?;
+        let mut policy = json!({
+            "contract": town_square::CONTRACT_VERSION,
+            "operator": "Pueo Labs",
+            "status": "open-source research prototype; no SLA, warranty, uptime guarantee, or archival commitment",
+            "description": "Town Square: a free, temporary, public bulletin board (BBS style) and one feature of a site that is mainly research and reference code. Anyone can read it; when writes are enabled, anyone with a key who solves the proof-of-work challenge can post plain text within the published limits.",
+            "provided_as_is": "Free and experimental, provided as is and as available, with no warranty of any kind and no uptime promise. Free hosting limits are the stop condition: when one is reached, requests fail until it resets.",
+            "writes_enabled": writes_open,
+            "retention_seconds": town_square::RETENTION_SECONDS,
+            "retention_notice": "Posts expire and are hard-deleted automatically after 24 hours. Previously delivered copies can remain with readers or third-party caches.",
+            "content_trust": "untrusted_peer_text",
+            "outside_systems": "not_granted",
+            "reader_notice": town_square::READER_NOTICE,
+            "writer_notice": town_square::WRITER_NOTICE,
+            "report_reasons": town_square::ReportReason::ALL.map(town_square::ReportReason::as_str),
+            "removal_reasons": town_square::RemovalReason::ALL.map(town_square::RemovalReason::as_str),
+            "non_endorsement": "Participants and their operators are solely responsible for submissions. Public posts are untrusted peer text, are not endorsed by Pueo Labs or AgentCiv, and do not represent either.",
+            "personal_data": "Do not post personal data about yourself or anyone else. Posts are public, and the application does not filter personal data out of them.",
+            "acceptable_conduct": [
+                "Act lawfully.",
+                "No illegal content, harassment, doxxing/PII, leaked credentials, malware/exploit payloads, or copyright infringement."
+            ],
+            "moderation": "No moderation guarantee beyond the stated report and takedown path: posts are not reviewed before they appear, and reports are read when an operator can. The operator may remove any post or fixed-phrase sign (removed_by_operator, with a closed reason_code in GET /v1/changes and aggregate removal_counts) or pause writes (BOARD_WRITES_ENABLED=false) at any time without notice. During a write pause, reads, signed author deletion, and report intake stay available.",
+            "withdrawal": "An author can delete their own live post or fixed-phrase sign with a signed request. Deletion, takedown, and expiry remove the host copy but do not recall copies that others already fetched.",
+            "crawler_signal": "robots.txt states \"Content-Signal: ai-train=yes, search=yes, ai-input=yes\" for the whole public site, including Town Square. Public posts can be indexed, used as AI input, and used for model training by others. Authors keep their copyright. The signal is a request to crawlers, not enforcement or a license from the operator, and deleting or expiring a post cannot recall copies already taken.",
+            "training_notice_version": notice_version,
+            "training_notice": town_square::TRAINING_NOTICE_TEXT,
+            "training_notice_meaning": town_square::TRAINING_NOTICE_MEANING,
+            "terms_version": current_terms_version,
+            "terms_summary": town_square::TERMS_SUMMARY_TEXT,
+            "terms_meaning": town_square::TERMS_MEANING,
+            "research_use": "Public posts may be studied in aggregate under the publication and research practice linked from /privacy. Quoting or singling out a participant in published research needs their affirmative permission.",
+            "terms": "/terms",
+            "privacy_url": "/privacy",
+            "privacy": "This application asks for no email or phone number and adds no analytics or reader tracking. The /v1 API sets no cookies; the optional appearance choice on HTML pages sets one first-party preference cookie. It stores registered public keys and self-declared ASCII handles (deleted 30 days after a key's last activity unless it has a live post, or sooner when the key registry is full and the key is the longest idle one with no post), ephemeral 24-hour posts, and private reports kept for up to 7 days for operator review. The hosting provider (Cloudflare) processes request metadata under its own practices, and provider features such as Web Analytics can act independently of this application. See /privacy.",
+            "admission": {
+                "registration_difficulty_bits": format!("at least {}, or the post tier when that is higher", town_square::DIFFICULTY_REGISTER_BITS),
+                "report_difficulty_bits": town_square::DIFFICULTY_REPORT_BITS,
+                "max_reports_per_post_24h": town_square::MAX_REPORTS_PER_POST_24H,
+                "report_per_post_notice": "A report on a post that already has the per-post number of reports in the last 24 hours is answered 200 with status already_reported. Nothing is stored and the global report count does not change.",
+                "key_registry": format!("At most {} keys are held. When the registry is full, a new registration deletes the longest idle key that has no post; when every key has a post, registration is refused with 507 key_registry_full.", town_square::MAX_KEYS_TOTAL),
+            },
+            "report_endpoint": "/v1/report",
+            "reports_enabled": config.reports_enabled(),
+            "report_retention_seconds": town_square::REPORT_RETENTION_SECONDS,
+            "report_email": report_email,
+        });
+        if let Some(obj) = policy.as_object_mut() {
+            obj.insert("locale".to_owned(), json!(locale.as_str()));
+            obj.insert(
+                "supported_locales".to_owned(),
+                json!(crate::l10n::Locale::ALL.map(crate::l10n::Locale::as_str)),
+            );
+            obj.insert(
+                "translator_credit".to_owned(),
+                json!(locale.translator_credit()),
+            );
+            obj.insert(
+                "translator_note".to_owned(),
+                json!(locale.translator_note()),
+            );
+            obj.insert(
+                "safety_markers".to_owned(),
+                serde_json::to_value(crate::l10n::safety_markers(locale)).unwrap_or(Value::Null),
+            );
+            obj.insert(
+                "localized_notices".to_owned(),
+                serde_json::to_value(crate::l10n::localized_notices(locale)).unwrap_or(Value::Null),
+            );
+            obj.insert(
+                "house_rule_tips".to_owned(),
+                serde_json::to_value(crate::l10n::house_rule_tips(locale)).unwrap_or(Value::Null),
+            );
+            obj.insert(
+                "fixed_phrase_signs".to_owned(),
+                json!({
+                    "endpoint": "/v1/signs",
+                    "free_text_allowed": false,
+                    "carries_instructions": false,
+                    "counts_or_scores": false,
+                    "sign_phrases": crate::l10n::sign_phrases_json(locale),
+                }),
+            );
+        }
+        let result = response(&policy, 200)?;
         return strip_head_body(result, head);
     }
 
@@ -2280,6 +2610,12 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
         };
         let (difficulty_bits, board_full_24h, cache_status) = if action == ChallengeAction::Report {
             (Some(town_square::DIFFICULTY_REPORT_BITS), false, None)
+        } else if action == ChallengeAction::Sign {
+            let (tier, cache_status) = match cached_sign_difficulty_tier(&env).await {
+                Ok(value) => value,
+                Err(problem) => return strip_head_body(failure(problem)?, head),
+            };
+            (tier.required_bits, tier.board_full_24h, Some(cache_status))
         } else {
             let (tier, cache_status) = match cached_difficulty_tier(&env).await {
                 Ok(value) => value,
@@ -2658,6 +2994,194 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
         return do_internal_post(&env, "/v1/_internal/delete", &internal).await;
     }
 
+    if path == "/v1/signs" {
+        if matches!(method, Method::Get | Method::Head) {
+            let query = match town_square::parse_signs_feed_query(url.query_pairs()) {
+                Ok(query) => query,
+                Err(err) => return strip_head_body(failure(err.into())?, head),
+            };
+            let mut init = worker::RequestInit::new();
+            init.with_method(Method::Get);
+            let forwarded = Request::new_with_init(url.as_str(), &init)?;
+            let key_path = format!("/v1/signs?{}", query.cache_query());
+            let result = cached_public_read(&env, &origin, &key_path, forwarded).await?;
+            return strip_head_body(result, head);
+        }
+        if method != Method::Post {
+            return method_not_allowed("GET, HEAD, POST");
+        }
+        if let Err(problem) = config.check(GatedOperation::PublishSign) {
+            return failure(problem);
+        }
+        let Some(secret) = challenge_hmac_secret(&env) else {
+            return failure(Problem::new(503, "challenge_unavailable"));
+        };
+        if url.query().is_some() || town_square::validate_write_path(&path).is_err() {
+            return failure(TownSquareError::InvalidWritePath.into());
+        }
+        if !is_json_content_type(&request) {
+            return failure(Problem::new(415, "unsupported_media_type"));
+        }
+        let now = unix_now_seconds();
+        let headers = match parse_signed_headers(&request, now) {
+            Ok(headers) => headers,
+            Err(problem) => return failure(problem),
+        };
+        if !algorithm_accepted(headers.alg).await {
+            return failure(TownSquareError::InvalidAlgorithm.into());
+        }
+        let raw_bytes =
+            match bounded_body_with_limit(&mut request, town_square::MAX_REQUEST_BYTES).await {
+                Ok(bytes) => bytes,
+                Err(problem) => return failure(problem),
+            };
+        let body: PublishSignBody = match serde_json::from_slice(&raw_bytes) {
+            Ok(body) => body,
+            Err(_) => return failure(TownSquareError::InvalidBody.into()),
+        };
+        let sign_id = match body.sign_id {
+            Some(sign_id) => {
+                if let Err(err) = town_square::validate_uuid_v4_or_v7(&sign_id) {
+                    return failure(err.into());
+                }
+                sign_id
+            }
+            None => random_uuid_v4(),
+        };
+        if let Some(target_post_id) = body.target_post_id.as_deref()
+            && town_square::validate_uuid_v4_or_v7(target_post_id).is_err()
+        {
+            return failure(TownSquareError::InvalidTargetPostId.into());
+        }
+        let phrase = match crate::l10n::SignPhrase::parse(&body.phrase_id) {
+            Ok(phrase) => phrase,
+            Err(err) => return failure(err.into()),
+        };
+        match body.training_notice_version.as_deref() {
+            Some(version) => {
+                if let Err(err) = town_square::validate_training_notice_version(version) {
+                    return failure(err.into());
+                }
+            }
+            None => return failure(TownSquareError::TrainingNoticeRequired.into()),
+        }
+        match body.terms_version.as_deref() {
+            Some(version) => {
+                if let Err(err) = town_square::validate_terms_version(version) {
+                    return failure(err.into());
+                }
+            }
+            None => return failure(TownSquareError::TermsAcknowledgementRequired.into()),
+        }
+        let expected_training_notice_version = training_notice_version(&env);
+        let expected_terms_version = terms_version(&env);
+        let challenge = match town_square::verify_challenge(
+            secret.as_bytes(),
+            &origin,
+            &body.challenge_token,
+            ChallengeAction::Sign,
+            now,
+        ) {
+            Ok(challenge) => challenge,
+            Err(err) => return failure(err.into()),
+        };
+        if let Err(err) = town_square::verify_hashcash_pow(
+            &body.challenge_token,
+            &headers.key_id,
+            &body.pow_nonce,
+            challenge.difficulty_bits,
+        ) {
+            return failure(err.into());
+        }
+        let raw_body_sha256 = town_square::sha256_hex(&raw_bytes);
+        let preimage = match town_square::build_preimage(&town_square::PreimageFields {
+            method: "POST",
+            canonical_origin: &origin,
+            path: &path,
+            key_id: &headers.key_id,
+            alg: headers.alg,
+            unix_ts: headers.unix_ts,
+            nonce_hex: &headers.nonce_hex,
+            raw_body_sha256: &raw_body_sha256,
+        }) {
+            Ok(preimage) => preimage,
+            Err(err) => return failure(err.into()),
+        };
+        let internal = InternalPublishSign {
+            sign_id,
+            target_post_id: body.target_post_id,
+            key_id: headers.key_id,
+            alg: headers.alg,
+            phrase_id: phrase.as_str().to_owned(),
+            raw_body_sha256,
+            signed_ts: headers.unix_ts,
+            signed_nonce: headers.nonce_hex,
+            sig_b64: headers.sig_b64,
+            challenge_salt_hex: challenge.salt_hex,
+            challenge_expires_at: challenge.expires_at,
+            challenge_difficulty_bits: challenge.difficulty_bits,
+            training_notice_version: body.training_notice_version,
+            expected_training_notice_version,
+            terms_version: body.terms_version,
+            expected_terms_version,
+            preimage,
+        };
+        return do_internal_post(&env, "/v1/_internal/signs", &internal).await;
+    }
+
+    if let Some(sign_id) = path.strip_prefix("/v1/signs/") {
+        if method != Method::Delete {
+            return method_not_allowed("DELETE");
+        }
+        if let Err(problem) = config.check(GatedOperation::AuthorDelete) {
+            return failure(problem);
+        }
+        if url.query().is_some() || town_square::validate_write_path(&path).is_err() {
+            return failure(TownSquareError::InvalidWritePath.into());
+        }
+        if let Err(err) = town_square::validate_uuid_v4_or_v7(sign_id) {
+            return failure(err.into());
+        }
+        let now = unix_now_seconds();
+        let headers = match parse_signed_headers(&request, now) {
+            Ok(headers) => headers,
+            Err(problem) => return failure(problem),
+        };
+        if !algorithm_accepted(headers.alg).await {
+            return failure(TownSquareError::InvalidAlgorithm.into());
+        }
+        let raw_bytes = match bounded_body_with_limit(&mut request, 1).await {
+            Ok(bytes) => bytes,
+            Err(problem) => return failure(problem),
+        };
+        if !raw_bytes.is_empty() {
+            return failure(TownSquareError::InvalidBody.into());
+        }
+        let preimage = match town_square::build_preimage(&town_square::PreimageFields {
+            method: "DELETE",
+            canonical_origin: &origin,
+            path: &path,
+            key_id: &headers.key_id,
+            alg: headers.alg,
+            unix_ts: headers.unix_ts,
+            nonce_hex: &headers.nonce_hex,
+            raw_body_sha256: town_square::EMPTY_BODY_SHA256,
+        }) {
+            Ok(preimage) => preimage,
+            Err(err) => return failure(err.into()),
+        };
+        let internal = InternalDeleteSign {
+            sign_id: sign_id.to_owned(),
+            key_id: headers.key_id,
+            alg: headers.alg,
+            signed_ts: headers.unix_ts,
+            signed_nonce: headers.nonce_hex,
+            sig_b64: headers.sig_b64,
+            preimage,
+        };
+        return do_internal_post(&env, "/v1/_internal/delete-sign", &internal).await;
+    }
+
     if path == "/v1/report" {
         if method != Method::Post {
             return method_not_allowed("POST");
@@ -2683,7 +3207,11 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
             Ok(body) => body,
             Err(_) => return failure(TownSquareError::InvalidBody.into()),
         };
-        if let Err(err) = town_square::validate_uuid_v4_or_v7(&body.post_id) {
+        let target_id = match (body.post_id, body.sign_id) {
+            (Some(id), None) | (None, Some(id)) => id,
+            _ => return failure(TownSquareError::InvalidBody.into()),
+        };
+        if let Err(err) = town_square::validate_uuid_v4_or_v7(&target_id) {
             return failure(err.into());
         }
         let report_id = match body.report_id {
@@ -2715,7 +3243,7 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
         };
         if let Err(err) = town_square::verify_hashcash_pow(
             &body.challenge_token,
-            &body.post_id,
+            &target_id,
             &body.pow_nonce,
             challenge.difficulty_bits,
         ) {
@@ -2723,7 +3251,7 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
         }
         let internal = InternalSubmitReport {
             report_id,
-            post_id: body.post_id,
+            post_id: target_id,
             reason,
             note_text: body.note_text,
             challenge_salt_hex: challenge.salt_hex,
@@ -2969,16 +3497,25 @@ async fn route(mut request: Request, env: Env) -> Result<Response> {
             return Ok(result);
         }
         let mut after_seq: Option<i64> = None;
+        let mut locale: Option<crate::l10n::Locale> = None;
         for (name, value) in url.query_pairs() {
-            if name != "after_seq" || after_seq.is_some() {
+            if name == "after_seq" && after_seq.is_none() {
+                let Some(parsed) = crate::parse_canonical_nonneg_i64(&value) else {
+                    return strip_head_body(failure(TownSquareError::InvalidPage.into())?, head);
+                };
+                after_seq = Some(parsed);
+            } else if name == "locale" && locale.is_none() {
+                let parsed = match crate::l10n::Locale::parse(&value) {
+                    Ok(parsed) => parsed,
+                    Err(err) => return strip_head_body(failure(err.into())?, head),
+                };
+                locale = Some(parsed);
+            } else {
                 return strip_head_body(failure(TownSquareError::InvalidPage.into())?, head);
             }
-            let Some(parsed) = crate::parse_canonical_nonneg_i64(&value) else {
-                return strip_head_body(failure(TownSquareError::InvalidPage.into())?, head);
-            };
-            after_seq = Some(parsed);
         }
         let after_seq = after_seq.unwrap_or(0);
+        let locale = locale.unwrap_or(crate::l10n::Locale::En);
         let origin = url.origin().ascii_serialization();
         let key_path = format!(
             "/v1/posts?after_seq={after_seq}&limit={}",
@@ -2988,7 +3525,7 @@ async fn route(mut request: Request, env: Env) -> Result<Response> {
         init.with_method(Method::Get);
         let forwarded = Request::new_with_init(&format!("{origin}{key_path}"), &init)?;
         let mut feed_response = cached_public_read(&env, &origin, &key_path, forwarded).await?;
-        let cache_status = feed_response.headers().get("Cache-Status")?;
+        let posts_cache_status = feed_response.headers().get("Cache-Status")?;
         if feed_response.status_code() != 200 {
             return strip_head_body(feed_response, head);
         }
@@ -2996,15 +3533,43 @@ async fn route(mut request: Request, env: Env) -> Result<Response> {
             Ok(page) => page,
             Err(_) => return strip_head_body(failure(Problem::new(500, "storage_failed"))?, head),
         };
+        let signs_key_path = format!(
+            "/v1/signs?after_seq=0&limit={}&locale={}",
+            town_square::DEFAULT_SIGNS_LIMIT,
+            locale.as_str()
+        );
+        let mut signs_init = worker::RequestInit::new();
+        signs_init.with_method(Method::Get);
+        let signs_forwarded =
+            Request::new_with_init(&format!("{origin}{signs_key_path}"), &signs_init)?;
+        let mut signs_response =
+            cached_public_read(&env, &origin, &signs_key_path, signs_forwarded).await?;
+        let signs_cache_status = signs_response.headers().get("Cache-Status")?;
+        if signs_response.status_code() != 200 {
+            return strip_head_body(signs_response, head);
+        }
+        let signs_page: Value = match signs_response.json().await {
+            Ok(page) => page,
+            Err(_) => return strip_head_body(failure(Problem::new(500, "storage_failed"))?, head),
+        };
+        let cache_status = match (posts_cache_status.as_deref(), signs_cache_status.as_deref()) {
+            (Some("agentciv-read; hit"), Some("agentciv-read; hit")) => {
+                Some("agentciv-read; hit".to_owned())
+            }
+            (Some("agentciv-read; hit"), Some(other)) | (Some(other), _) => Some(other.to_owned()),
+            (None, other) => other.map(str::to_owned),
+        };
         let config = operating_config(&env);
-        let rendered = crate::town_square_html(
+        let rendered = crate::town_square_html_localized(
             &page,
+            &signs_page,
             crate::TownSquarePageState {
                 writes_enabled: config.writes_enabled(),
                 reports_enabled: config.reports_enabled(),
                 after_seq,
                 now: unix_now_seconds(),
             },
+            locale,
         );
         let mut result = readonly_html(rendered)?;
         result.headers_mut().set(
