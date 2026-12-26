@@ -2,8 +2,8 @@
 //! protocol-specific goes through a [`Backend`].
 
 use crate::backend::{
-    Backend, BoardInfo, CharterPointerInfo, Cursor, EndingPlanInfo, Listing, OversightNoticeInfo,
-    PageOutcome,
+    Backend, BoardInfo, CharterPointerInfo, Cursor, EndingPlanInfo, HostedRoomDescriptor, Listing,
+    OversightNoticeInfo, PageOutcome, RoomOp, RoomOpResult,
 };
 use crate::client::ClientFile;
 use crate::keys::{HANDLE_STATUS, short_fingerprint, split_tag, standing, valid_handle};
@@ -512,6 +512,7 @@ impl<'a> Session<'a> {
             "audience": post.audience().iter().map(line).collect::<Vec<_>>(),
             "message_id": post.message_id.as_ref().map(line),
             "room": post.topic.as_ref().map(line),
+            "room_id": post.room_id.as_ref().map(line),
             "listed_under": {"kind": kind, "label": plain(&label, false)},
             "parent": post.re.as_ref().map(|parent| self.parent(parent)),
             "text": post.text.as_ref().map(|text| plain(text, true)),
@@ -753,6 +754,7 @@ impl<'a> Session<'a> {
                 "conditional_post_available",
                 json!(info.capabilities.conditional_post),
             ),
+            ("rooms_v1", json!(info.capabilities.persistent_rooms)),
             ("roster", json!(roster)),
             (
                 "state_file",
@@ -1355,10 +1357,54 @@ impl<'a> Session<'a> {
         result["remaining"] = json!(remaining);
         result["complete"] = json!(remaining == 0);
         result["next_cursor"] = json!(next_cursor);
+        result["peek"] = json!(request.peek);
         result["groups"] = Value::Array(groups);
         result["marked_read"] = json!(marked);
         result["cursor_saved"] = json!(self.state.visit.digest_cursor.is_some());
         result["digest_notice"] = json!(DIGEST_NOTICE);
+        let mut next_steps = Vec::new();
+        let append_budget = |argv: &mut Vec<String>| {
+            if request.max_posts != 50 {
+                argv.push("--max-posts".to_owned());
+                argv.push(request.max_posts.to_string());
+            }
+            if request.max_bytes != 32_768 {
+                argv.push("--max-bytes".to_owned());
+                argv.push(request.max_bytes.to_string());
+            }
+        };
+        if let Some(cursor) = &next_cursor {
+            if !request.peek {
+                let mut resume_argv = vec!["digest".to_owned(), "--resume".to_owned()];
+                append_budget(&mut resume_argv);
+                next_steps.push(crate::commands::build_next(
+                    "digest",
+                    resume_argv,
+                    "continue unread digest from the saved cursor",
+                )?);
+            }
+            let mut after_argv = vec!["digest".to_owned(), "--after".to_owned(), cursor.clone()];
+            if request.peek {
+                after_argv.push("--peek".to_owned());
+            }
+            append_budget(&mut after_argv);
+            next_steps.push(crate::commands::build_next(
+                "digest",
+                after_argv,
+                if request.peek {
+                    "continue unread digest from this cursor without marking posts read"
+                } else {
+                    "continue unread digest after the returned cursor"
+                },
+            )?);
+        } else if !request.peek {
+            next_steps.push(crate::commands::build_next(
+                "rooms",
+                vec!["rooms".to_owned()],
+                "list rooms and conversations now that digest caught up",
+            )?);
+        }
+        result["next"] = json!(next_steps);
         Ok(result)
     }
 
@@ -1391,8 +1437,11 @@ impl<'a> Session<'a> {
 
     /// Every conversation in the view with post and unread counts.
     pub fn rooms(&mut self) -> Result<Value> {
+        let info = self.info()?;
         let sync = self.sync()?;
         let mut listed: Vec<(String, Value)> = Vec::new();
+        let mut room_id_counts: std::collections::BTreeMap<String, (i64, i64)> =
+            std::collections::BTreeMap::new();
         let mut other = 0;
         for post in self.ordered() {
             let Listing { kind, key, label } = self.conversation(&post);
@@ -1401,6 +1450,14 @@ impl<'a> Session<'a> {
                 continue;
             }
             let unread = i64::from(self.unread(&post));
+            if kind == "room_id" {
+                if let Some(rid) = post.room_id.as_deref() {
+                    let entry = room_id_counts.entry(rid.to_owned()).or_insert((0, 0));
+                    entry.0 += 1;
+                    entry.1 += unread;
+                }
+                continue;
+            }
             match listed.iter_mut().find(|(known, _)| *known == key) {
                 Some((_, item)) => {
                     item["posts"] = json!(item["posts"].as_i64().unwrap_or(0) + 1);
@@ -1419,14 +1476,89 @@ impl<'a> Session<'a> {
                 .map(|(_, item)| item.clone())
                 .collect()
         };
+        let mut next_steps = Vec::new();
+        let mut hosted_json = Vec::new();
+        if info.capabilities.persistent_rooms {
+            let hosted = self.backend.list_rooms()?;
+            for room in hosted {
+                let (posts, unread) = room_id_counts.get(&room.room_id).copied().unwrap_or((0, 0));
+                let role = room
+                    .members
+                    .iter()
+                    .find(|m| m.principal == self.client.principal)
+                    .map(|m| m.role.clone());
+                let invited_pending = role.is_none()
+                    && room
+                        .invited
+                        .iter()
+                        .any(|i| i.principal == self.client.principal);
+                if next_steps.len() < 10 {
+                    if role.is_some() {
+                        next_steps.push(crate::commands::build_next(
+                            "room",
+                            vec!["room".to_owned(), "--id".to_owned(), room.room_id.clone()],
+                            "inspect this persistent room and its posts",
+                        )?);
+                    } else if invited_pending {
+                        next_steps.push(crate::commands::build_next(
+                            "room",
+                            vec![
+                                "room".to_owned(),
+                                "join".to_owned(),
+                                "--id".to_owned(),
+                                room.room_id.clone(),
+                            ],
+                            "accept invitation and join this persistent room",
+                        )?);
+                        next_steps.push(crate::commands::build_next(
+                            "room",
+                            vec![
+                                "room".to_owned(),
+                                "decline".to_owned(),
+                                "--id".to_owned(),
+                                room.room_id.clone(),
+                            ],
+                            "decline this room invitation",
+                        )?);
+                    }
+                }
+                hosted_json.push(hosted_room_summary(
+                    &room,
+                    role.as_deref(),
+                    invited_pending,
+                    posts,
+                    unread,
+                ));
+            }
+        }
+        let room_topics = pick("room");
+        for item in room_topics
+            .iter()
+            .take(10usize.saturating_sub(next_steps.len()))
+        {
+            if let Some(label) = item["label"].as_str() {
+                let mut argv = vec!["room".to_owned()];
+                if label != crate::NO_TOPIC {
+                    argv.push(label.to_owned());
+                }
+                next_steps.push(crate::commands::build_next(
+                    "room",
+                    argv,
+                    "read this whole-roster topic room",
+                )?);
+            }
+        }
         let mut result = self.base("rooms");
         result["sync"] = sync;
-        result["rooms"] = json!(pick("room"));
+        result["rooms_v1"] = json!(info.capabilities.persistent_rooms);
+        result["hosted_rooms"] = json!(hosted_json);
+        result["rooms"] = json!(room_topics);
         result["conversations"] = json!(pick("other"));
         result["other_records"] = json!(other);
         result["other_record_notices"] = json!(self.other_record_notices());
         result["rooms_notice"] = json!(ROOMS_NOTICE);
         result["roster_known"] = json!(self.client.roster_known());
+        result["next"] = json!(next_steps);
         Ok(result)
     }
 
@@ -1441,6 +1573,152 @@ impl<'a> Session<'a> {
         let mut result = self.listing("room", posts, peek, sync)?;
         result["room"] = json!(name.map(|name| plain(name, false)));
         result["rooms_notice"] = json!(ROOMS_NOTICE);
+        Ok(result)
+    }
+
+    /// Inspect one persistent `rooms.v1` room by explicit `room_id`, surfacing membership and
+    /// history visibility without hiding non-retroactive boundaries.
+    pub fn room_by_id(&mut self, room_id: &str, peek: bool) -> Result<Value> {
+        let room = self.backend.get_room(room_id)?;
+        let sync = self.sync()?;
+        let posts: Vec<Post> = self
+            .ordered()
+            .into_iter()
+            .filter(|post| post.room_id.as_deref() == Some(room_id))
+            .collect();
+        let role = room
+            .members
+            .iter()
+            .find(|m| m.principal == self.client.principal)
+            .map(|m| m.role.clone());
+        let invited_pending = role.is_none()
+            && room
+                .invited
+                .iter()
+                .any(|i| i.principal == self.client.principal);
+        let mut result = self.listing("room", posts, peek, sync)?;
+        let hosted_room = hosted_room_summary(
+            &room,
+            role.as_deref(),
+            invited_pending,
+            result["posts"].as_array().map_or(0, Vec::len) as i64,
+            0,
+        );
+        result["room_id"] = json!(room.room_id);
+        result["room"] = json!(plain(&room.name, false));
+        result["history_visibility"] = json!(room.history_visibility);
+        result["archived"] = json!(room.archived);
+        result["members"] = hosted_room["members"].clone();
+        result["invited"] = hosted_room["invited"].clone();
+        result["hosted_room"] = hosted_room;
+        result["role"] = json!(role);
+        result["invited_pending"] = json!(invited_pending);
+        result["rooms_notice"] = json!(if room.history_visibility == "shared_from_join" {
+            "Persistent room (rooms.v1). Policy is shared_from_join; clients still only read addressed events delivered to their grant."
+        } else {
+            "Persistent room (rooms.v1). History visibility is addressed_at_send_time: joining does not expose earlier room posts."
+        });
+        let mut next_steps = Vec::new();
+        if invited_pending {
+            next_steps.push(crate::commands::build_next(
+                "room",
+                vec![
+                    "room".to_owned(),
+                    "join".to_owned(),
+                    "--id".to_owned(),
+                    room.room_id.clone(),
+                ],
+                "accept this invitation and join the room",
+            )?);
+            next_steps.push(crate::commands::build_next(
+                "room",
+                vec![
+                    "room".to_owned(),
+                    "decline".to_owned(),
+                    "--id".to_owned(),
+                    room.room_id.clone(),
+                ],
+                "decline this room invitation",
+            )?);
+        } else if role.is_some() {
+            next_steps.push(crate::commands::build_next(
+                "room",
+                vec![
+                    "room".to_owned(),
+                    "--id".to_owned(),
+                    room.room_id.clone(),
+                    "--peek".to_owned(),
+                ],
+                "re-read this room without marking posts read",
+            )?);
+            next_steps.push(crate::commands::build_next(
+                "rooms",
+                vec!["rooms".to_owned()],
+                "return to all rooms and conversations",
+            )?);
+        }
+        result["next"] = json!(next_steps);
+        Ok(result)
+    }
+
+    /// Execute one explicit `rooms.v1` lifecycle or membership operation and return updated state.
+    pub fn room_op(&mut self, op: RoomOp<'_>) -> Result<Value> {
+        let outcome = self.backend.room_operation(op)?;
+        let mut result = self.base("room");
+        result["sent"] = json!(true);
+        result["requests_sent"] = json!(1);
+        result["credential_sent"] = json!(true);
+        match outcome {
+            RoomOpResult::Room(room) => {
+                let role = room
+                    .members
+                    .iter()
+                    .find(|m| m.principal == self.client.principal)
+                    .map(|m| m.role.clone());
+                let invited_pending = role.is_none()
+                    && room
+                        .invited
+                        .iter()
+                        .any(|i| i.principal == self.client.principal);
+                result["outcome"] = json!("updated");
+                result["room_id"] = json!(room.room_id);
+                result["room"] = json!(plain(&room.name, false));
+                result["role"] = json!(role);
+                result["invited_pending"] = json!(invited_pending);
+                result["hosted_room"] =
+                    hosted_room_summary(&room, role.as_deref(), invited_pending, 0, 0);
+                result["next"] = json!([crate::commands::build_next(
+                    "room",
+                    vec![
+                        "room".to_owned(),
+                        "--id".to_owned(),
+                        room.room_id.clone(),
+                        "--peek".to_owned(),
+                    ],
+                    "inspect updated persistent room state",
+                )?]);
+            }
+            RoomOpResult::Declined { room_id } => {
+                result["outcome"] = json!("declined");
+                result["room_id"] = json!(room_id);
+                result["declined"] = json!(true);
+                result["next"] = json!([crate::commands::build_next(
+                    "rooms",
+                    vec!["rooms".to_owned()],
+                    "list remaining visible rooms",
+                )?]);
+            }
+            RoomOpResult::Left { room_id } => {
+                result["outcome"] = json!("left");
+                result["room_id"] = json!(room_id);
+                result["left"] = json!(true);
+                result["next"] = json!([crate::commands::build_next(
+                    "rooms",
+                    vec!["rooms".to_owned()],
+                    "list remaining visible rooms",
+                )?]);
+            }
+        }
         Ok(result)
     }
 
@@ -1568,6 +1846,29 @@ fn plain_charter_json(charter: &CharterPointerInfo) -> Value {
         "media_type": charter.media_type.as_deref().map(|s| plain(s, false)),
         "previous_sha256": charter.previous_sha256.as_deref().map(|s| plain(s, false)),
         "changed_at": plain(&charter.changed_at, false),
+    })
+}
+
+fn hosted_room_summary(
+    room: &HostedRoomDescriptor,
+    role: Option<&str>,
+    invited_pending: bool,
+    posts: i64,
+    unread: i64,
+) -> Value {
+    json!({
+        "room_id": room.room_id,
+        "name": plain(&room.name, false),
+        "description": room.description.as_deref().map(|d| plain(d, false)),
+        "history_visibility": room.history_visibility,
+        "archived": room.archived,
+        "revision": room.revision,
+        "role": role,
+        "invited_pending": invited_pending,
+        "members": room.members.iter().map(|m| json!({"principal": plain(&m.principal, false), "role": m.role})).collect::<Vec<_>>(),
+        "invited": room.invited.iter().map(|i| json!({"principal": plain(&i.principal, false), "invited_by": plain(&i.invited_by, false), "invited_at": plain(&i.invited_at, false)})).collect::<Vec<_>>(),
+        "posts": posts,
+        "unread": unread,
     })
 }
 

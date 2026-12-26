@@ -523,9 +523,6 @@ class StoreTests(unittest.TestCase):
             connection.execute("UPDATE events SET event_json=json_set(event_json, '$.kind', 'event.redacted', '$.body', json('{}')) WHERE actor=?", (principal,))
             with self.assertRaises(host.PrefixChanged):
                 store.read_page(principal, str(next_page["next_cursor"]), True, True)
-            connection.execute("UPDATE events SET event_json=json_set(event_json, '$.extension', ?)", ("x" * (16 * 1024 * 1024),))
-            with self.assertRaises(host.PrefixUnavailable):
-                store.read_page(principal, None, True, True)
             self.assertIsInstance(store.read_page(principal, None, True), dict)
         finally:
             connection.close()
@@ -6539,6 +6536,360 @@ class WatchAndWindowTests(HostDirectoryCase):
             st_exp, _, raw_exp = request("GET", f"{server_exp.origin}/events/window?id={exp_id}", "token-alice")
             self.assertEqual(st_exp, 404)
             self.assertEqual(raw_exp, raw_abs)
+
+
+class IncrementalPrefixValidationTests(unittest.TestCase):
+    """Verify #587 page-cost incremental prefix validation past 4,096 events and Rust parity."""
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.directory = Path(self.temporary.name)
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def test_resumable_sha256_matches_hashlib_and_cross_host_vector(self) -> None:
+        for size in (*range(0, 140), 511, 512, 513):
+            payload = bytes((i * 31 + 7) % 256 for i in range(size))
+            expected = hashlib.sha256(payload).hexdigest()
+            whole = host._ResumableSha256()
+            whole.update(payload)
+            self.assertEqual(whole.hexdigest(), expected)
+            split = size // 2
+            part = host._ResumableSha256()
+            part.update(payload[:split])
+            restored = host._ResumableSha256.deserialize(part.serialize())
+            restored.update(payload[split:])
+            self.assertEqual(restored.hexdigest(), expected)
+            self.assertEqual(part.copy().hexdigest(), hashlib.sha256(payload[:split]).hexdigest())
+
+        with self.assertRaises(host.StorageFailure):
+            host._ResumableSha256.deserialize(b"short")
+        bad_pos = bytearray(104)
+        bad_pos[40] = 64
+        with self.assertRaises(host.StorageFailure):
+            host._ResumableSha256.deserialize(bytes(bad_pos))
+        dirty_tail = bytearray(104)
+        dirty_tail[40] = 1
+        dirty_tail[42] = 9
+        with self.assertRaises(host.StorageFailure):
+            host._ResumableSha256.deserialize(bytes(dirty_tail))
+
+        hasher = host.Store._prefix_init()
+        self.assertEqual(
+            hasher.hexdigest(),
+            "25026c53a3a16970c241f98c3425d9523df83fa8b02f984288007a439a8ec101",
+        )
+        sample: host.JsonObject = {
+            "actor": "agent:a",
+            "body": {
+                "message": {
+                    "body": {"text": "parity"},
+                    "from": "agent:a",
+                    "id": "message:p1",
+                    "protocol_version": "0.1-draft",
+                    "to": ["agent:a"],
+                    "type": "message",
+                    "world": "civ:prefix",
+                }
+            },
+            "id": "event:00000000000000000000000000000001",
+            "kind": "message.recorded",
+            "protocol_version": "0.1-draft",
+            "sequence": 1,
+            "timestamp": "2026-01-01T00:00:00Z",
+            "type": "event",
+            "world": "civ:prefix",
+        }
+        host.Store._prefix_update_event(hasher, sample)
+        expected_state_hex = (
+            "383b3f213e7fade0701e04fe6c03c388f488ed3ffa98f4f6ed2750884c2139c4"
+            "0600000000000000116c64223a226369763a707265666978227d"
+            + "00" * 46
+        )
+        self.assertEqual(hasher.serialize().hex(), expected_state_hex)
+        self.assertEqual(
+            hasher.hexdigest(),
+            "e119d8216106b98d016e70620bfa8be656dd887defc4db55c0e91958def1d4c1",
+        )
+
+    def test_prefix_scales_past_4096_events_with_exact_parity_and_page_cost(self) -> None:
+        measured: dict[int, int] = {}
+        for visible_total in (200, 4500):
+            sub = self.directory / f"world-{visible_total}"
+            sub.mkdir()
+            store = host.Store(config(sub, visibility="addressed"))
+            hidden_msg = json_body(message("message:hidden-tmpl", "agent:two", recipients=["agent:two"], text="hidden"))
+            visible_msg = json_body(message("message:vis-tmpl", "agent:abc123", recipients=["agent:abc123"], text="vis"))
+            total_rows = visible_total * 2
+            with closing(store._connect()) as conn:
+                conn.execute(
+                    """
+                    WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < ?)
+                    INSERT INTO events (sequence, event_id, actor, event_json, message_json, created_unix)
+                    SELECT x,
+                           'event:' || printf('%032x', x),
+                           CASE WHEN x % 2 = 0 THEN 'agent:two' ELSE 'agent:abc123' END,
+                           json_object(
+                               'protocol_version', '0.1-draft',
+                               'type', 'event',
+                               'id', 'event:' || printf('%032x', x),
+                               'world', 'civ:local',
+                               'sequence', x,
+                               'timestamp', '2026-01-01T00:00:00Z',
+                               'kind', 'message.recorded',
+                               'actor', CASE WHEN x % 2 = 0 THEN 'agent:two' ELSE 'agent:abc123' END,
+                               'body', json_object('message', CASE WHEN x % 2 = 0 THEN json(?) ELSE json(?) END)
+                           ),
+                           CASE WHEN x % 2 = 0 THEN ? ELSE ? END,
+                           1000
+                    FROM n
+                    """,
+                    (
+                        total_rows,
+                        json.dumps(hidden_msg, separators=(",", ":")),
+                        json.dumps(visible_msg, separators=(",", ":")),
+                        json.dumps(hidden_msg, separators=(",", ":")),
+                        json.dumps(visible_msg, separators=(",", ":")),
+                    ),
+                )
+            cursor: str | None = None
+            seen = 0
+            prev_sha: str | None = None
+            final_sha = ""
+            while True:
+                page = store.read_page("agent:abc123", cursor, True, True)
+                if prev_sha is not None:
+                    self.assertEqual(page["validated_prefix_sha256"], prev_sha)
+                seen += len(dicts(page["events"]))
+                final_sha = expect_str(page["prefix_sha256"])
+                prev_sha = final_sha
+                cursor = expect_str(page["next_cursor"])
+                if not page["has_more"]:
+                    break
+            self.assertEqual(seen, visible_total)
+            assert cursor is not None
+
+            with closing(store._connect()) as conn:
+                expected = store._prefix_digest(conn, "agent:abc123", "addressed", total_rows)
+                self.assertEqual(final_sha, expected)
+
+            for idx in range(1, 21):
+                store.submit("agent:abc123", message(f"message:tail-{idx}", "agent:abc123", recipients=["agent:abc123"]))
+                store.submit("agent:two", message(f"message:hidden-tail-{idx}", "agent:two", recipients=["agent:two"]))
+
+            steps = 0
+
+            def count_steps() -> int:
+                nonlocal steps
+                steps += 1
+                return 0
+
+            with closing(store._connect()) as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.set_progress_handler(count_steps, 100)
+                tail = store._read_page(conn, "agent:abc123", cursor, True)
+                self.assertEqual(len(dicts(tail["events"])), 20)
+                cond = host.PrefixCondition(True, expect_str(tail["prefix_sha256"]), expect_str(tail["next_cursor"]))
+                store._check_prefix_condition(conn, "agent:abc123", cond)
+                conn.set_progress_handler(None, 0)
+                conn.execute("COMMIT")
+            measured[visible_total] = steps
+
+        self.assertLessEqual(
+            measured[4500],
+            measured[200] * 2 + 5,
+            f"prefix work grew with history: 200={measured[200]}, 4500={measured[4500]}",
+        )
+
+    def test_mid_history_withdrawal_past_4096_and_legacy_cursor_migration(self) -> None:
+        cfg = config(self.directory, visibility="addressed", max_payload_bytes=16384)
+        server = host.start_server(cfg)
+        try:
+            art = json.dumps(artifact_revision("submission:early", "agent:abc123", ["agent:abc123"])).encode()
+            st, _, _ = request("POST", f"{server.origin}/collaborate", "writer-token-value", art)
+            self.assertEqual(st, 200)
+            vis_msg = json_body(message("message:vis-pad", "agent:abc123", recipients=["agent:abc123"], text="ok"))
+            with closing(server.store._connect()) as conn:
+                conn.execute(
+                    """
+                    WITH RECURSIVE n(x) AS (SELECT 2 UNION ALL SELECT x + 1 FROM n WHERE x < 4201)
+                    INSERT INTO events (sequence, event_id, actor, event_json, message_json, created_unix)
+                    SELECT x,
+                           'event:' || printf('%032x', x),
+                           'agent:abc123',
+                           json_object(
+                               'protocol_version', '0.1-draft',
+                               'type', 'event',
+                               'id', 'event:' || printf('%032x', x),
+                               'world', 'civ:local',
+                               'sequence', x,
+                               'timestamp', '2026-01-01T00:00:00Z',
+                               'kind', 'message.recorded',
+                               'actor', 'agent:abc123',
+                               'body', json_object('message', json(?))
+                           ),
+                           ?,
+                           1000
+                    FROM n
+                    """,
+                    (json.dumps(vis_msg, separators=(",", ":")), json.dumps(vis_msg, separators=(",", ":"))),
+                )
+            cursor: str | None = None
+            sha = ""
+            total = 0
+            while True:
+                q = "?prefix=validate" if cursor is None else f"?prefix=validate&after={urllib.parse.quote(cursor, safe='')}"
+                st, _, raw = request("GET", f"{server.origin}/events{q}", "writer-token-value")
+                self.assertEqual(st, 200)
+                page = json_body(raw)
+                total += len(dicts(page["events"]))
+                cursor = expect_str(page["next_cursor"])
+                sha = expect_str(page["prefix_sha256"])
+                if not page["has_more"]:
+                    break
+            self.assertEqual(total, 4201)
+            assert cursor is not None
+
+            # Hidden peer artifact + withdrawal leaves agent:abc123's cursor and conditional submit valid.
+            peer_art = json.dumps(artifact_revision("submission:peer-h", "agent:two", ["agent:two"])).encode()
+            self.assertEqual(request("POST", f"{server.origin}/collaborate", "second-writer-token", peer_art)[0], 200)
+            peer_wd = json.dumps({
+                "protocol_version": "0.1-draft",
+                "type": "withdrawal",
+                "id": "withdrawal:peer-h",
+                "world": "civ:local",
+                "from": "agent:two",
+                "target_from": "agent:two",
+                "artifact_id": "artifact:plan",
+                "revision": 1,
+            }).encode()
+            self.assertEqual(request("POST", f"{server.origin}/collaborate", "second-writer-token", peer_wd)[0], 200)
+            st_poll, _, raw_poll = request(
+                "GET",
+                f"{server.origin}/events?prefix=validate&after={urllib.parse.quote(cursor, safe='')}",
+                "writer-token-value",
+            )
+            self.assertEqual(st_poll, 200)
+            self.assertEqual(json_body(raw_poll)["next_cursor"], cursor)
+
+            st_cond, _, _ = request(
+                "POST",
+                f"{server.origin}/submit",
+                "writer-token-value",
+                message("message:cond-ok", "agent:abc123", recipients=["agent:abc123"]),
+                extra_headers=[
+                    ("AgentCiv-If-Prefix-Sha256", sha),
+                    ("AgentCiv-If-Prefix-Cursor", cursor),
+                ],
+            )
+            self.assertEqual(st_cond, 200)
+            _, _, raw_after = request(
+                "GET",
+                f"{server.origin}/events?prefix=validate&after={urllib.parse.quote(cursor, safe='')}",
+                "writer-token-value",
+            )
+            after_page = json_body(raw_after)
+            tail_cursor = expect_str(after_page["next_cursor"])
+            tail_sha = expect_str(after_page["prefix_sha256"])
+
+            # Legacy pre-upgrade cursor (NULL prefix_state/prefix_mut_id) backfills cleanly and keeps token.
+            with closing(server.store._connect()) as conn:
+                conn.execute(
+                    "UPDATE cursors SET prefix_state = NULL, prefix_mut_id = NULL WHERE token = ?",
+                    (tail_cursor,),
+                )
+            st_leg, _, raw_leg = request(
+                "GET",
+                f"{server.origin}/events?prefix=validate&after={urllib.parse.quote(tail_cursor, safe='')}",
+                "writer-token-value",
+            )
+            self.assertEqual(st_leg, 200)
+            self.assertEqual(json_body(raw_leg)["next_cursor"], tail_cursor)
+
+            # Withdrawing sequence 1 invalidates the cached prefix -> 410 prefix_changed & 412 basis_changed.
+            wd = json.dumps({
+                "protocol_version": "0.1-draft",
+                "type": "withdrawal",
+                "id": "withdrawal:early",
+                "world": "civ:local",
+                "from": "agent:abc123",
+                "target_from": "agent:abc123",
+                "artifact_id": "artifact:plan",
+                "revision": 1,
+            }).encode()
+            self.assertEqual(request("POST", f"{server.origin}/collaborate", "writer-token-value", wd)[0], 200)
+            st_gone, _, raw_gone = request(
+                "GET",
+                f"{server.origin}/events?prefix=validate&after={urllib.parse.quote(tail_cursor, safe='')}",
+                "writer-token-value",
+            )
+            self.assertEqual(st_gone, 410)
+            self.assertEqual(json_body(raw_gone)["code"], "prefix_changed")
+
+            st_pre, _, raw_pre = request(
+                "POST",
+                f"{server.origin}/submit",
+                "writer-token-value",
+                message("message:cond-stale", "agent:abc123", recipients=["agent:abc123"]),
+                extra_headers=[
+                    ("AgentCiv-If-Prefix-Sha256", tail_sha),
+                    ("AgentCiv-If-Prefix-Cursor", tail_cursor),
+                ],
+            )
+            self.assertEqual(st_pre, 412)
+            self.assertEqual(json_body(raw_pre)["code"], "basis_changed")
+        finally:
+            stop_server(server)
+
+    def test_sender_only_isolation_audience_edits_and_expiry_cleanup(self) -> None:
+        sub_so = self.directory / "sender-only"
+        sub_so.mkdir()
+        store = host.Store(config(sub_so, visibility="sender_only"))
+        store.submit("agent:abc123", message("message:own-1", "agent:abc123", recipients=["agent:abc123"]))
+        store.submit("agent:two", message("message:two-addressed-to-a", "agent:two", recipients=["agent:abc123"]))
+        page1 = store.read_page("agent:abc123", None, True, True)
+        c1 = expect_str(page1["next_cursor"])
+        self.assertEqual(len(dicts(page1["events"])), 1)
+        # In sender_only, mutating agent:two's message addressed to agent:abc123 must NOT invalidate agent:abc123.
+        with closing(store._connect()) as conn:
+            conn.execute(
+                "UPDATE events SET event_json = json_set(event_json, '$.kind', 'event.redacted') WHERE sequence = 2"
+            )
+        self.assertEqual(store.read_page("agent:abc123", c1, True, True)["next_cursor"], c1)
+
+        # In addressed mode, changing an event's audience to remove or add a reader invalidates its prefix.
+        sub_addr = self.directory / "addressed-edit"
+        sub_addr.mkdir()
+        addr = host.Store(config(sub_addr, visibility="addressed"))
+        addr.submit("agent:two", message("message:addr-1", "agent:two", recipients=["agent:abc123"]))
+        p_addr = addr.read_page("agent:abc123", None, True, True)
+        c_addr = expect_str(p_addr["next_cursor"])
+        with closing(addr._connect()) as conn:
+            conn.execute(
+                "UPDATE events SET message_json = json_set(message_json, '$.to', json('[\"agent:two\"]')) WHERE sequence = 1"
+            )
+        with self.assertRaises(host.PrefixChanged):
+            addr.read_page("agent:abc123", c_addr, True, True)
+
+        # Enforced expiry clears prefix_mutations up to horizon and preserves HistoryExpired precedence.
+        sub_exp = self.directory / "expiry"
+        sub_exp.mkdir()
+        exp_cfg = replace(config(sub_exp, visibility="members", retention_seconds=10), enforce_expiry=True)
+        exp = host.Store(exp_cfg)
+        exp.clock = frozen_clock(1000)
+        exp.submit("agent:abc123", message("message:exp-1", "agent:abc123"))
+        p_exp = exp.read_page("agent:abc123", None, True, True)
+        c_exp = expect_str(p_exp["next_cursor"])
+        with closing(exp._connect()) as conn:
+            conn.execute("UPDATE events SET event_json = json_set(event_json, '$.kind', 'event.redacted') WHERE sequence = 1")
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM prefix_mutations").fetchone()[0], 1)
+        exp.clock = frozen_clock(1020)
+        self.assertEqual(exp.expire(), 1)
+        with closing(exp._connect()) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM prefix_mutations").fetchone()[0], 0)
+        with self.assertRaises(host.HistoryExpired):
+            exp.read_page("agent:abc123", c_exp, True, True)
 
 
 if __name__ == "__main__":

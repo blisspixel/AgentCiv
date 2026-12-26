@@ -5,9 +5,9 @@
 mod common;
 
 use agentciv_board::cli::{run, usage_text};
-use agentciv_board::commands::{COMMANDS, EXIT_CODES, GLOBAL_FLAGS};
-use agentciv_board::http::{Method, Wire, WireError};
-use common::{Script, Scripted, discovery, page, strings};
+use agentciv_board::commands::{COMMANDS, EXIT_CODES, GLOBAL_FLAGS, validate_next_argv};
+use agentciv_board::http::{HttpWire, Method, Wire, WireError};
+use common::{LostAnswers, Room, Script, Scripted, discovery, page, strings};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 
@@ -245,4 +245,241 @@ fn the_exit_code_and_command_tables_in_the_documentation_match_the_code() {
             command.name
         );
     }
+}
+
+fn next_argv_list(step: &Value) -> Vec<String> {
+    step["argv"]
+        .as_array()
+        .expect("next step argv array")
+        .iter()
+        .map(|v| v.as_str().expect("string argv element").to_owned())
+        .collect()
+}
+
+fn assert_all_next_valid(result: &Value) -> Vec<Vec<String>> {
+    let steps = result["next"].as_array().expect("next steps array");
+    let mut out = Vec::new();
+    for step in steps {
+        let argv = next_argv_list(step);
+        validate_next_argv(&argv)
+            .unwrap_or_else(|e| panic!("invalid generated next argv {argv:?}: {e:?}"));
+        out.push(argv);
+    }
+    out
+}
+
+#[test]
+fn validate_next_argv_rejects_malformed_next_vectors() {
+    let rid = format!("room:{}", "0".repeat(24));
+    assert!(validate_next_argv(&[]).is_err());
+    for bad in [
+        strings(&["unknown"]),
+        strings(&["post", "--text", "hi", "--unknown"]),
+        strings(&["post", "--retry", "--discard"]),
+        strings(&["post", "--retry", "--text", "x"]),
+        strings(&["post", "--text", "hi"]),
+        strings(&["post", "--all", "--to", "agent:a", "--text", "x"]),
+        strings(&["post", "--room-id", "not-a-room", "--text", "x"]),
+        strings(&["digest", "--after", "d1:x", "--resume"]),
+        strings(&["digest", "--max-posts", "0"]),
+        strings(&["digest", "--max-bytes", "512"]),
+        strings(&["history", "earlier", "extra"]),
+        strings(&["room", "create"]),
+        strings(&["room", "join"]),
+        strings(&["room", "invite", "--id", &rid]),
+        strings(&[
+            "room", "role", "--id", &rid, "--to", "agent:a", "--role", "admin",
+        ]),
+        strings(&["room", "rename", "--id", &rid]),
+        strings(&["file", "unknown"]),
+        strings(&["export", "--format", "plain"]),
+        strings(&["keys", "new"]),
+        strings(&["demo", "post", "--text", "x"]),
+    ] {
+        assert!(
+            validate_next_argv(&bad).is_err(),
+            "expected validate_next_argv to reject {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn generated_next_commands_from_all_workflows_validate_and_execute() {
+    let room = Room::start_rooms("addressed", true);
+
+    // 1. `post` preview -> `next[0]` (`--confirm`) records cleanly.
+    let preview = room.json(
+        "a",
+        &[
+            "post",
+            "--all",
+            "--room",
+            "harbor",
+            "--text",
+            "Next step note 1",
+        ],
+    );
+    let next_post = assert_all_next_valid(&preview);
+    let refs: Vec<&str> = next_post[0].iter().map(String::as_str).collect();
+    let (code, recorded) = room.json_with(&HttpWire::default(), "a", &refs);
+    assert_eq!((code, recorded["outcome"].as_str()), (0, Some("recorded")));
+
+    room.say(
+        "a",
+        &["--all", "--room", "dock", "--text", "Next step note 2"],
+    );
+
+    // 2. `digest --peek` next preserves `--peek` and budget and text matches generated argv.
+    let (_, d1_text, _) = room.text("b", &["digest", "--max-posts", "1", "--peek"]);
+    let d1 = room.json("b", &["digest", "--max-posts", "1", "--peek"]);
+    let d1_steps = assert_all_next_valid(&d1);
+    assert!(d1_steps[0].iter().any(|a| a == "--peek"));
+    let d1_flat = d1_text.replace("\n  + ", "");
+    assert!(
+        common::unwrapped(&d1_text).contains("digest --after")
+            && d1_flat.contains(&d1_steps[0][2])
+            && common::unwrapped(&d1_text).contains("--peek --max-posts 1"),
+        "{d1_text}"
+    );
+    let d1_refs: Vec<&str> = d1_steps[0].iter().map(String::as_str).collect();
+    let d1_cont = room.json("b", &d1_refs);
+    assert_eq!(d1_cont["complete"], true);
+    assert_eq!(d1_cont["marked_read"], false);
+
+    // 3. Partial `digest` -> `next[0]` (`--resume`) -> `next[0]` (`rooms`).
+    let d2 = room.json("b", &["digest", "--max-posts", "1"]);
+    let d2_steps = assert_all_next_valid(&d2);
+    let d2_refs: Vec<&str> = d2_steps[0].iter().map(String::as_str).collect();
+    let d2_res = room.json("b", &d2_refs);
+    assert_eq!(d2_res["complete"], true);
+    let d2_done_steps = assert_all_next_valid(&d2_res);
+    assert_eq!(d2_done_steps[0], strings(&["rooms"]));
+    let rooms_ref: Vec<&str> = d2_done_steps[0].iter().map(String::as_str).collect();
+    assert_eq!(room.json("b", &rooms_ref)["command"], "rooms");
+
+    // 4. Persistent `rooms.v1` next steps: `create` -> `room --id --peek`, `invite` -> `rooms` -> `join` -> `decline`.
+    let created = room.json("a", &["room", "create", "Commands Room"]);
+    let c_steps = assert_all_next_valid(&created);
+    let rid = created["room_id"].as_str().unwrap().to_owned();
+    let c_refs: Vec<&str> = c_steps[0].iter().map(String::as_str).collect();
+    assert_eq!(room.json("a", &c_refs)["room_id"], rid);
+
+    room.json("a", &["room", "invite", "--id", &rid, "--to", "agent:b"]);
+    room.json("a", &["room", "invite", "--id", &rid, "--to", "agent:c"]);
+
+    let b_rooms = room.json("b", &["rooms"]);
+    let b_steps = assert_all_next_valid(&b_rooms);
+    let b_join_refs: Vec<&str> = b_steps[0].iter().map(String::as_str).collect();
+    let b_joined = room.json("b", &b_join_refs);
+    assert_eq!(b_joined["role"], "member");
+    let b_room = room.json("b", &["room", "--id", &rid]);
+    for step in assert_all_next_valid(&b_room) {
+        let s_refs: Vec<&str> = step.iter().map(String::as_str).collect();
+        let (sc, res) = room.json_with(&HttpWire::default(), "b", &s_refs);
+        assert_eq!(sc, 0, "{res}");
+    }
+
+    let c_rooms = room.json("c", &["rooms"]);
+    let c_decline_step = c_rooms["next"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(next_argv_list)
+        .find(|argv| argv.get(1).map(String::as_str) == Some("decline"))
+        .expect("decline next step");
+    validate_next_argv(&c_decline_step).unwrap();
+    let dec_refs: Vec<&str> = c_decline_step.iter().map(String::as_str).collect();
+    let declined = room.json("c", &dec_refs);
+    assert_eq!(declined["declined"], true);
+    let dec_next = assert_all_next_valid(&declined);
+    assert_eq!(
+        room.json("c", &[dec_next[0][0].as_str()])["command"],
+        "rooms"
+    );
+
+    // 5. Uncertain delivery error (`earlier_post_uncertain`) -> `error.next[0]` (`post --retry`).
+    let unc_prev = room.json(
+        "a",
+        &["post", "--to", "agent:b", "--text", "Retry via next"],
+    );
+    let unc_confirm = next_argv_list(&unc_prev["next"][0]);
+    let unc_confirm_refs: Vec<&str> = unc_confirm.iter().map(String::as_str).collect();
+    let (ucode, ures) = room.json_with(&LostAnswers::new(2), "a", &unc_confirm_refs);
+    assert_eq!(ucode, 3, "{ures}");
+    let (bcode, blocked) = room.json_with(
+        &HttpWire::default(),
+        "a",
+        &["post", "--to", "agent:b", "--text", "Blocked draft"],
+    );
+    assert_eq!(bcode, 1);
+    assert_eq!(blocked["code"], "earlier_post_uncertain");
+    let blocked_steps = assert_all_next_valid(&blocked);
+    let retry_refs: Vec<&str> = blocked_steps[0].iter().map(String::as_str).collect();
+    let (rcode, retried) = room.json_with(&HttpWire::default(), "a", &retry_refs);
+    assert_eq!((rcode, retried["outcome"].as_str()), (0, Some("recorded")));
+
+    // 6. Demo `next` steps validate and execute cleanly.
+    let (_, demo_out, demo_err) = (
+        {
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = run(
+                &strings(&["demo", "--json"]),
+                &Script::new(vec![]),
+                &mut out,
+                &mut err,
+            );
+            assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
+            let val: Value = serde_json::from_slice(&out).unwrap();
+            for step in assert_all_next_valid(&val) {
+                let mut cmd = step;
+                cmd.push("--json".to_owned());
+                let (mut so, mut se) = (Vec::new(), Vec::new());
+                let sc = run(&cmd, &Script::new(vec![]), &mut so, &mut se);
+                assert_eq!(
+                    sc,
+                    0,
+                    "demo next failed for {cmd:?}: {}",
+                    String::from_utf8_lossy(&se)
+                );
+            }
+        },
+        String::new(),
+        String::new(),
+    );
+    let _ = (demo_out, demo_err);
+
+    // 7. History `next` validates and executes cleanly against scripted history host.
+    let s = Scripted::new();
+    let mut disc: Value = serde_json::from_str(&discovery()).unwrap();
+    disc["history"]["visibility"] = json!("addressed");
+    disc["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("events.history"));
+    let sample = json!({
+        "protocol_version":"0.1-draft","type":"event","world":"civ:script","id":"event:4","sequence":4,
+        "kind":"message.recorded","timestamp":"2024-02-29T12:00:00Z","actor":"agent:you",
+        "body":{"message":{"protocol_version":"0.1-draft","type":"message","world":"civ:script","id":"message:4","from":"agent:you","to":["agent:me"],"body":{"text":"bounded"}}}
+    });
+    let page1 = json!({
+        "protocol_version":"0.1-draft","type":"history_page","world":"civ:script","direction":"newest",
+        "from_day":null,"through_day":null,"events":[sample],"earlier":"c4","later":null
+    });
+    let page2 = json!({
+        "protocol_version":"0.1-draft","type":"history_page","world":"civ:script","direction":"earlier",
+        "from_day":null,"through_day":null,"events":[sample],"earlier":null,"later":"c5"
+    });
+    let (_, hist, _) = s.run(
+        vec![Ok((200, disc.to_string())), Ok((200, page1.to_string()))],
+        &["history", "newest"],
+    );
+    let hist_steps = assert_all_next_valid(&hist);
+    assert_eq!(hist_steps[0], strings(&["history", "earlier"]));
+    let h_refs: Vec<&str> = hist_steps[0].iter().map(String::as_str).collect();
+    let (_, hist2, _) = s.run(
+        vec![Ok((200, disc.to_string())), Ok((200, page2.to_string()))],
+        &h_refs,
+    );
+    let hist2_steps = assert_all_next_valid(&hist2);
+    assert_eq!(hist2_steps[0], strings(&["history", "later"]));
 }

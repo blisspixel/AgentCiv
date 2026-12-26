@@ -7,7 +7,7 @@ use super::editor::Editor;
 use super::keymap::{ACTIONS, ARGUMENT_COMMANDS, Action, Key, KeyMap, fuzzy};
 use super::store::{MAX_HIGHLIGHTS, MAX_LIST, SavedDraft, Store};
 use super::theme::{ColorMode, MONOCHROME_THEME, TERMINAL_THEME, Theme};
-use super::worker::Command;
+use super::worker::{Command, RoomOpOwned};
 use crate::post::DraftInput;
 use crate::text::{plain, shorten};
 use serde_json::Value;
@@ -176,6 +176,7 @@ pub struct ViewPost {
     pub parent_visible: bool,
     pub to: Vec<String>,
     pub room: Option<String>,
+    pub room_id: Option<String>,
     pub expires_in: Option<String>,
     pub warnings: Vec<String>,
     pub links: Vec<LinkView>,
@@ -193,12 +194,78 @@ pub enum Posting {
     Closed(String),
 }
 
+/// Hosted persistent room view derived from `rooms.v1`.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct HostedRoomView {
+    pub room_id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub history_visibility: String,
+    pub archived: bool,
+    pub members: Vec<(String, String)>,
+    pub invited: Vec<(String, String)>,
+    pub revision: u64,
+}
+
+impl HostedRoomView {
+    pub fn from_descriptor(desc: crate::backend::HostedRoomDescriptor) -> Self {
+        Self {
+            room_id: desc.room_id,
+            name: plain(&desc.name, false),
+            description: desc.description.map(|d| plain(&d, false)),
+            history_visibility: desc.history_visibility,
+            archived: desc.archived,
+            members: desc
+                .members
+                .into_iter()
+                .map(|m| (plain(&m.principal, false), m.role))
+                .collect(),
+            invited: desc
+                .invited
+                .into_iter()
+                .map(|i| (plain(&i.principal, false), plain(&i.invited_by, false)))
+                .collect(),
+            revision: desc.revision,
+        }
+    }
+
+    pub fn role_of(&self, principal: &str) -> Option<&str> {
+        self.members
+            .iter()
+            .find(|(p, _)| p == principal)
+            .map(|(_, role)| role.as_str())
+    }
+
+    pub fn is_invited(&self, principal: &str) -> bool {
+        self.invited.iter().any(|(p, _)| p == principal)
+    }
+
+    pub fn badge(&self, principal: &str) -> String {
+        let mut tags = Vec::new();
+        if let Some(role) = self.role_of(principal) {
+            tags.push(role.to_owned());
+        } else if self.is_invited(principal) {
+            tags.push("INVITED".to_owned());
+        }
+        if self.archived {
+            tags.push("archived".to_owned());
+        }
+        if tags.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", tags.join(", "))
+        }
+    }
+}
+
 /// One board as the screen shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoardView {
     pub history: Option<crate::history::Position>,
     pub activities: Vec<crate::activities::Activity>,
     pub file_limit: Option<u64>,
+    pub rooms_v1: bool,
+    pub hosted_rooms: Vec<HostedRoomView>,
     pub name: String,
     pub kind: BoardKind,
     pub title: String,
@@ -233,6 +300,8 @@ impl BoardView {
             history: None,
             activities: vec![],
             file_limit: None,
+            rooms_v1: false,
+            hosted_rooms: Vec::new(),
             name: name.to_owned(),
             kind,
             title: name.to_owned(),
@@ -273,6 +342,12 @@ impl BoardView {
 
     pub fn post(&self, id: &str) -> Option<&ViewPost> {
         self.posts.iter().find(|post| post.id == id)
+    }
+
+    pub fn hosted_room(&self, room_id: &str) -> Option<&HostedRoomView> {
+        self.hosted_rooms
+            .iter()
+            .find(|room| room.room_id == room_id)
     }
 
     /// The header words: always the board kind in words, never colour alone.
@@ -351,6 +426,7 @@ pub struct Area {
     pub key: String,
     pub kind: String,
     pub label: String,
+    pub room_id: Option<String>,
     pub posts: usize,
     pub unread: usize,
     pub muted: usize,
@@ -422,6 +498,7 @@ pub struct Composer {
     pub to: Vec<String>,
     pub everyone: bool,
     pub room: Option<String>,
+    pub room_id: Option<String>,
     pub editor: Editor,
 }
 
@@ -432,6 +509,7 @@ impl Composer {
             to: self.to.clone(),
             everyone: self.everyone && self.to.is_empty(),
             room: self.room.clone(),
+            room_id: self.room_id.clone(),
             re: self.re.clone(),
             if_unchanged: false,
         }
@@ -445,6 +523,7 @@ impl Composer {
             to: self.to.clone(),
             everyone: self.everyone && self.to.is_empty(),
             room: self.room.clone(),
+            room_id: self.room_id.clone(),
         }
     }
 
@@ -557,6 +636,10 @@ pub enum Event {
     /// The clock, in Unix seconds.
     Tick(i64),
     Board(Box<BoardView>),
+    RoomDone {
+        board: String,
+        result: Result<String, (String, String)>,
+    },
     /// The worker finished a local read marker change, successfully or otherwise.
     MarkSaved(bool),
     Previewed {
@@ -731,6 +814,7 @@ impl App {
                         key: post.area.clone(),
                         kind: post.area_kind.clone(),
                         label: post.area_label.clone(),
+                        room_id: post.room_id.clone(),
                         posts: 0,
                         unread: 0,
                         muted: 0,
@@ -745,6 +829,25 @@ impl App {
             }
             area.posts += 1;
             area.unread += usize::from(post.unread);
+        }
+        if board.rooms_v1 {
+            for hosted in &board.hosted_rooms {
+                let key = format!("room_id:{}", hosted.room_id);
+                if let Some(existing) = areas.iter_mut().find(|area| area.key == key) {
+                    existing.label = hosted.name.clone();
+                    existing.room_id = Some(hosted.room_id.clone());
+                } else {
+                    areas.push(Area {
+                        key,
+                        kind: "room_id".to_owned(),
+                        label: hosted.name.clone(),
+                        room_id: Some(hosted.room_id.clone()),
+                        posts: 0,
+                        unread: 0,
+                        muted: 0,
+                    });
+                }
+            }
         }
         areas
     }
@@ -914,6 +1017,10 @@ pub fn step(app: &mut App, event: Event) -> Vec<Effect> {
             }
         }
         Event::Posted { board, result } => posted(app, &board, result, &mut effects),
+        Event::RoomDone { board: _, result } => match result {
+            Ok(message) => app.status = message,
+            Err((_, detail)) => app.status = detail,
+        },
         Event::EditorDone(result) => match (&mut app.overlay, result) {
             (Some(Overlay::Composer(composer)), Ok(text)) => {
                 let resumed = composer.editor.resumed;
@@ -1291,6 +1398,7 @@ fn blank_composer(app: &App) -> Composer {
         to: Vec::new(),
         everyone: false,
         room: None,
+        room_id: None,
         editor: Editor::new(""),
     }
 }
@@ -1664,11 +1772,44 @@ fn compose(app: &mut App, mode: Mode, quote: bool) {
         area.as_deref()
             .and_then(|key| board.posts.iter().find(|post| post.area == key))
     });
-    let (mut everyone, mut to, room) = match sample {
-        Some(post) if post.area_kind == "room" && mode == Mode::Post => {
+    let hosted_room_id = area
+        .as_deref()
+        .and_then(|k| k.strip_prefix("room_id:"))
+        .map(str::to_owned)
+        .or_else(|| sample.and_then(|p| p.room_id.clone()));
+    if let Some(ref rid) = hosted_room_id
+        && let Some(hosted) = board.hosted_room(rid)
+    {
+        if hosted.archived {
+            app.overlay = Some(Overlay::Notice {
+                title: format!("{} is archived", hosted.name),
+                lines: vec![
+                    format!("Room id: {}", hosted.room_id),
+                    "This persistent room is archived and read-only.".to_owned(),
+                ],
+            });
+            return;
+        }
+        if hosted.role_of(&board.principal).is_none() {
+            app.status = format!(
+                "Join {} before posting (:room join).",
+                shorten(&hosted.name, 32)
+            );
+            return;
+        }
+    }
+    let (mut everyone, mut to, room) = match (&hosted_room_id, sample) {
+        (Some(rid), _) if mode == Mode::Post => {
+            let members = board
+                .hosted_room(rid)
+                .map(|r| r.members.iter().map(|(p, _)| p.clone()).collect())
+                .unwrap_or_default();
+            (false, members, None)
+        }
+        (_, Some(post)) if post.area_kind == "room" && mode == Mode::Post => {
             (true, Vec::new(), post.room.clone())
         }
-        Some(post) => (
+        (_, Some(post)) => (
             false,
             post.to
                 .iter()
@@ -1680,7 +1821,7 @@ fn compose(app: &mut App, mode: Mode, quote: bool) {
                 .collect(),
             post.room.clone(),
         ),
-        None => (true, Vec::new(), None),
+        (_, None) => (true, Vec::new(), None),
     };
     if mode == Mode::Private {
         let Some(author) = selected.as_ref().and_then(|post| post.principal.clone()) else {
@@ -1696,7 +1837,13 @@ fn compose(app: &mut App, mode: Mode, quote: bool) {
     let parent = (mode != Mode::Post)
         .then(|| selected.as_ref().map(|post| post.id.clone()))
         .flatten();
-    let key = draft_key(&board, &to, room.as_deref(), parent.as_deref());
+    let key = draft_key_with_room_id(
+        &board,
+        &to,
+        room.as_deref(),
+        hosted_room_id.as_deref(),
+        parent.as_deref(),
+    );
     let kept = app
         .store
         .board_ref(&board.name)
@@ -1715,6 +1862,7 @@ fn compose(app: &mut App, mode: Mode, quote: bool) {
         to,
         everyone,
         room,
+        room_id: hosted_room_id,
         editor: Editor::new(""),
     };
     match kept {
@@ -1786,8 +1934,32 @@ pub(super) fn draft_key(
     )
 }
 
+fn draft_key_with_room_id(
+    board: &BoardView,
+    to: &[String],
+    room: Option<&str>,
+    room_id: Option<&str>,
+    parent: Option<&str>,
+) -> String {
+    match room_id {
+        Some(rid) => {
+            let scoped = room
+                .map(|r| format!("{r}|{rid}"))
+                .unwrap_or_else(|| rid.to_owned());
+            draft_key(board, to, Some(&scoped), parent)
+        }
+        None => draft_key(board, to, room, parent),
+    }
+}
+
 fn key_for_draft(board: &BoardView, d: &SavedDraft) -> String {
-    draft_key(board, &d.to, d.room.as_deref(), d.re.as_deref())
+    draft_key_with_room_id(
+        board,
+        &d.to,
+        d.room.as_deref(),
+        d.room_id.as_deref(),
+        d.re.as_deref(),
+    )
 }
 
 fn belongs(board: &BoardView, key: &str, d: &SavedDraft) -> bool {
@@ -1805,6 +1977,7 @@ fn resume(board: &BoardView, area: String, d: SavedDraft) -> Composer {
         to: d.to,
         everyone: false,
         room: d.room,
+        room_id: d.room_id,
         editor,
     }
 }
@@ -2154,6 +2327,82 @@ pub fn run_command(app: &mut App, line: &str, effects: &mut Vec<Effect>) {
             effects.push(Effect::SaveStore);
         }
         "search" if !rest.is_empty() => search(app, rest),
+        "room" => {
+            let Some(board) = app
+                .board()
+                .filter(|b| b.kind == BoardKind::Private && b.loaded)
+            else {
+                app.status = "Open a loaded private board first.".to_owned();
+                return;
+            };
+            if !board.rooms_v1 {
+                app.status =
+                    "This board does not advertise persistent rooms (rooms.v1).".to_owned();
+                return;
+            }
+            let selected_room_id = match &app.view {
+                View::Conversation(c) => c.area.strip_prefix("room_id:").map(str::to_owned),
+                View::Areas { selected } => app
+                    .areas(board)
+                    .get(*selected)
+                    .and_then(|area| area.room_id.clone()),
+                _ => None,
+            };
+            let mut parts = rest.splitn(2, char::is_whitespace);
+            let sub = parts.next().unwrap_or_default().trim();
+            let arg = parts.next().map(str::trim).unwrap_or_default();
+            let board_name = board.name.clone();
+            let op = match sub {
+                "create" if !arg.is_empty() => RoomOpOwned::Create {
+                    name: arg.to_owned(),
+                    description: None,
+                    history_visibility: Some("addressed_at_send_time".to_owned()),
+                },
+                "join" | "decline" | "leave" | "archive" => {
+                    let Some(rid) = selected_room_id else {
+                        app.status = "Select or open a persistent room first.".to_owned();
+                        return;
+                    };
+                    match sub {
+                        "join" => RoomOpOwned::Join { room_id: rid },
+                        "decline" => RoomOpOwned::Decline { room_id: rid },
+                        "leave" => RoomOpOwned::Leave { room_id: rid },
+                        _ => RoomOpOwned::Archive { room_id: rid },
+                    }
+                }
+                "rename" if !arg.is_empty() => {
+                    let Some(rid) = selected_room_id else {
+                        app.status = "Select or open a persistent room first.".to_owned();
+                        return;
+                    };
+                    RoomOpOwned::Rename {
+                        room_id: rid,
+                        name: arg.to_owned(),
+                    }
+                }
+                "invite" if !arg.is_empty() => {
+                    let Some(rid) = selected_room_id else {
+                        app.status = "Select or open a persistent room first.".to_owned();
+                        return;
+                    };
+                    RoomOpOwned::Invite {
+                        room_id: rid,
+                        target_principal: arg.to_owned(),
+                    }
+                }
+                _ => {
+                    app.status =
+                        "Use :room create NAME | join | decline | leave | rename NAME | invite PRINCIPAL | archive"
+                            .to_owned();
+                    return;
+                }
+            };
+            app.status = "Sending room operation...".to_owned();
+            effects.push(Effect::Command(Command::RoomOp {
+                board: board_name,
+                op,
+            }));
+        }
         "board" => match app.boards.iter().position(|board| board.name == rest) {
             Some(index) => {
                 switch_board(app, index);

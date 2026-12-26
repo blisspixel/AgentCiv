@@ -169,6 +169,7 @@ impl Backend for DemoBackend {
                 fresh_proof_per_retry: false,
                 conditional_post: false,
                 prefix_read: false,
+                persistent_rooms: false,
                 proof_of_work_bits: None,
                 accepted_algorithms: Vec::new(),
             },

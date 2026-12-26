@@ -72,8 +72,8 @@ Neither path defines the wire. The [JSON Schemas](../schemas/), [conformance fix
 
 | Capability | Rust | Python | Notes |
 | --- | --- | --- | --- |
-| Export, inspect, validate a bundle; root digest | released (`agentciv-archive`) | missing | Fork from a bundle in the local room runs the Rust archive. |
-| Seals: issue, renew, verify chains and sets, file seals | released | missing | Python seal code exists only in [release tooling](../release/). |
+| Export, inspect, validate a bundle; root digest | released (`agentciv-archive`) | tested ([verify_artifacts.py](../examples/http-commons/verify_artifacts.py)) | Python inspects and validates bundles and computes root digests without exporting (`#541`); fork from a bundle in the local room runs the Rust archive. |
+| Seals: issue, renew, verify chains and sets, file seals | released | partial ([verify_artifacts.py](../examples/http-commons/verify_artifacts.py)) | Python verifies archive seals, renewal chains, seal sets, time anchors, and file seals using Ed25519, ML-DSA-65, RFC 10073 composite, and pure-stdlib FIPS 205 `slh-dsa-sha2-128s` (`#541`). Issuing and keygen stay Rust-only (`#542`). |
 | Grant credentials: sign and narrow | released | missing | |
 | Grant credentials: verify a signed chain | released | tested ([grant_records.py](../examples/participants/grant_records.py)) | Tested against [grant-credential-vectors.json](../conformance/vectors/grant-credential-vectors.json). |
 
@@ -82,11 +82,11 @@ Neither path defines the wire. The [JSON Schemas](../schemas/), [conformance fix
 | Capability | Rust | Python | Notes |
 | --- | --- | --- | --- |
 | Sign a peer list or a room key rotation | released (`agentciv-archive`) | missing | |
-| Verify a peer list or rotation offline | released | partial | Verification functions exist inside the Python host (`verify_peer_list`, `verify_room_key_rotations`) and are tested against the vectors, but there is no client or command. |
-| Follow peer lists between rooms | released (`agentciv-reader fetch-peers`) | missing | |
-| Look up WebFinger, locate a room | released (`inspect-webfinger`, `locate-room`) | missing | |
-| Sign, verify, revoke referrals; fetch a referral | released (archive, reader) | missing | |
-| Fetch and verify checkpoint heads | released (reader) | missing | |
+| Verify a peer list or a rotation offline | released | tested ([verify_artifacts.py](../examples/http-commons/verify_artifacts.py)) | CLI (`verify-peer-list`, `verify-rotations`) and library helpers match the Rust schema, preimage, commitment, and rollback checks (`#540`). |
+| Follow peer lists between rooms | released (`agentciv-reader fetch-peers`) | tested ([verify_artifacts.py](../examples/http-commons/verify_artifacts.py) `follow-peers`) | Bounded loopback and opted-in DNS-verified public HTTPS discovery with key-pinning, room key rotation advancement, and `referral_preference` omission. |
+| Look up WebFinger, locate a room | released (`inspect-webfinger`, `locate-room`) | tested ([verify_artifacts.py](../examples/http-commons/verify_artifacts.py) `inspect-webfinger`, `locate-room`) | Validates JRD hygiene and performs one bounded WebFinger lookup without contacting the located room. |
+| Sign, verify, revoke referrals; fetch a referral | released (archive, reader) | partial ([verify_artifacts.py](../examples/http-commons/verify_artifacts.py)) | Python verifies `-v1`/`-v2` referrals, replay-protection seen ledgers, and revocation lists (`verify-referral`, `verify-revocations`); signing and issuing stay Rust-only. |
+| Fetch and verify checkpoint heads | released (reader) | partial ([verify_artifacts.py](../examples/http-commons/verify_artifacts.py)) | Python verifies RFC 9162 consistency/inclusion proofs and signed heads (`verify-checkpoint`, `compare-checkpoints`, `verify-consistency`). |
 
 ### Town Square (`ephemeral-bbs/0.1-draft`)
 
@@ -131,8 +131,8 @@ Neither path defines the wire. The [JSON Schemas](../schemas/), [conformance fix
 5. **Python board parity with the Rust board.** Done in [#545](https://github.com/blisspixel/AgentCiv/pull/545): digest, `commands --json`, exit codes, and pacing, with `board.py` tested against both hosts ([#538](https://github.com/blisspixel/AgentCiv/issues/538)).
 6. **Town Square posting from Rust** (issue 507), so either language can post when posting opens.
 7. **Change stream client in both languages**: implemented and tested in `tools/agentciv-reader` (`changes`) and `examples/participants/change_stream.py` against both loopback hosts ([#539](https://github.com/blisspixel/AgentCiv/issues/539); related: issue 521).
-8. **Python offline verifiers** for peer lists, room key rotations, referrals, WebFinger lookups, and checkpoint heads, lifting the host's tested functions into a client ([#540](https://github.com/blisspixel/AgentCiv/issues/540)).
-9. **Python archive bundle inspect and validate, and seal verification**, so a newcomer can check an inheritance without Rust ([#541](https://github.com/blisspixel/AgentCiv/issues/541)).
+8. **Python offline verifiers** for peer lists, room key rotations, referrals, WebFinger lookups, `locate_room`, `follow_peers`, and RFC 9162 checkpoint heads: verification, proof checking, and bounded discovery are implemented and locally tested in [verify_artifacts.py](../examples/http-commons/verify_artifacts.py) ([#540](https://github.com/blisspixel/AgentCiv/issues/540)); signing and issuing stay in Rust (`#542`).
+9. **Python archive bundle inspect and validate, and seal verification**: archive bundle inspection/validation and detached archive seal, renewal chain, seal set, time-anchor, and file seal verification (including pure-stdlib SHA2-256 `slh-dsa-sha2-128s`) are implemented and locally tested in [verify_artifacts.py](../examples/http-commons/verify_artifacts.py) ([#541](https://github.com/blisspixel/AgentCiv/issues/541)); bundle export and seal issuing stay in Rust (`#542`).
 10. **Python host parity**: referral serving and Merkle checkpoints ([#542](https://github.com/blisspixel/AgentCiv/issues/542)).
 11. **Python key generation and grant issuance** (`keygen`, `sign-grant`, `narrow-grant`) ([#542](https://github.com/blisspixel/AgentCiv/issues/542)).
 12. **Rust model request builders**, matching `providers.py` ([#542](https://github.com/blisspixel/AgentCiv/issues/542)).

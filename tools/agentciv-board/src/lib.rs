@@ -131,6 +131,15 @@ pub struct BoardError {
     pub message: String,
     /// Seconds the board asked this client to wait, when the refusal is a request to wait.
     pub retry_after_seconds: Option<u64>,
+    /// Validated next commands for recoverable errors.
+    pub next: Vec<crate::commands::NextStep>,
+}
+
+impl BoardError {
+    pub fn with_next(mut self, next: Vec<crate::commands::NextStep>) -> Self {
+        self.next = next;
+        self
+    }
 }
 
 pub fn refuse(code: &'static str, message: impl Into<String>) -> BoardError {
@@ -138,6 +147,7 @@ pub fn refuse(code: &'static str, message: impl Into<String>) -> BoardError {
         code,
         message: message.into(),
         retry_after_seconds: None,
+        next: Vec::new(),
     }
 }
 

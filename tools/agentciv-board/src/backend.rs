@@ -40,6 +40,8 @@ pub struct Capabilities {
     pub conditional_post: bool,
     /// A read can ask the host to validate the view prefix.
     pub prefix_read: bool,
+    /// Persistent room membership and explicit room_id scoping (`rooms.v1`) are offered.
+    pub persistent_rooms: bool,
     /// Proof-of-work difficulty a post needs, when the board asks for one.
     pub proof_of_work_bits: Option<u8>,
     /// Signature algorithms the board accepts for authorship, in its own words.
@@ -187,6 +189,85 @@ pub struct Prepared {
     pub request_utf8: String,
 }
 
+/// Active member entry inside a `rooms.v1` persistent room descriptor.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct HostedRoomMember {
+    pub principal: String,
+    pub role: String,
+}
+
+/// Pending invitation entry inside a `rooms.v1` persistent room descriptor.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct HostedRoomInvite {
+    pub principal: String,
+    pub invited_by: String,
+    pub invited_at: String,
+}
+
+/// Host-maintained persistent room descriptor (`rooms.v1`).
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct HostedRoomDescriptor {
+    pub room_id: String,
+    pub world: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub history_visibility: String,
+    pub archived: bool,
+    pub members: Vec<HostedRoomMember>,
+    pub invited: Vec<HostedRoomInvite>,
+    pub created_by: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub revision: u64,
+}
+
+/// Typed `POST /rooms` operation supported by `rooms.v1`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RoomOp<'a> {
+    Create {
+        name: &'a str,
+        description: Option<&'a str>,
+        history_visibility: Option<&'a str>,
+    },
+    Invite {
+        room_id: &'a str,
+        target_principal: &'a str,
+    },
+    Decline {
+        room_id: &'a str,
+    },
+    Leave {
+        room_id: &'a str,
+    },
+    Join {
+        room_id: &'a str,
+    },
+    Remove {
+        room_id: &'a str,
+        target_principal: &'a str,
+    },
+    Role {
+        room_id: &'a str,
+        target_principal: &'a str,
+        role: &'a str,
+    },
+    Rename {
+        room_id: &'a str,
+        name: &'a str,
+    },
+    Archive {
+        room_id: &'a str,
+    },
+}
+
+/// Typed outcome from a `POST /rooms` operation (`rooms.v1`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RoomOpResult {
+    Room(Box<HostedRoomDescriptor>),
+    Declined { room_id: String },
+    Left { room_id: String },
+}
+
 /// What one send attempt established.
 #[derive(Clone, Debug)]
 pub enum SubmitOutcome {
@@ -300,4 +381,25 @@ pub trait Backend {
     fn delete_own(&mut self, id: &str) -> Result<SubmitOutcome>;
     /// What pacing did so far: the waits sat out and the wait this backend stopped on.
     fn pacing(&self) -> crate::pace::Report;
+    /// List hosted persistent rooms visible to the caller (`rooms.v1`).
+    fn list_rooms(&mut self) -> Result<Vec<HostedRoomDescriptor>> {
+        Err(crate::refuse(
+            "rooms_unavailable",
+            "This board does not advertise persistent rooms (rooms.v1).",
+        ))
+    }
+    /// Fetch one hosted persistent room descriptor by explicit `room_id` (`rooms.v1`).
+    fn get_room(&mut self, _room_id: &str) -> Result<HostedRoomDescriptor> {
+        Err(crate::refuse(
+            "rooms_unavailable",
+            "This board does not advertise persistent rooms (rooms.v1).",
+        ))
+    }
+    /// Execute a persistent room membership or lifecycle operation (`rooms.v1`).
+    fn room_operation(&mut self, _op: RoomOp<'_>) -> Result<RoomOpResult> {
+        Err(crate::refuse(
+            "rooms_unavailable",
+            "This board does not advertise persistent rooms (rooms.v1).",
+        ))
+    }
 }

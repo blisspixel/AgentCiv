@@ -2059,3 +2059,259 @@ fn powers_overlay_and_overview_notices_show_oversight_and_ended_plan() {
     );
     assert!(app.overlay.is_none());
 }
+
+#[test]
+fn rooms_v1_screen_renders_badges_banners_and_room_composer() {
+    use agentciv_board::screen::model::HostedRoomView;
+
+    let steward_id = "room:0123456789abcdef01234567".to_owned();
+    let invited_id = "room:fedcba9876543210fedcba98".to_owned();
+    let archived_id = "room:aaaaaaaaaaaaaaaaaaaaaaaa".to_owned();
+
+    let mut board = home();
+    board.rooms_v1 = true;
+    board.hosted_rooms = vec![
+        HostedRoomView {
+            room_id: steward_id.clone(),
+            name: "Studio".to_owned(),
+            description: Some("Shared room".to_owned()),
+            history_visibility: "addressed_at_send_time".to_owned(),
+            archived: false,
+            members: vec![
+                ("agent:a".to_owned(), "steward".to_owned()),
+                ("agent:b".to_owned(), "member".to_owned()),
+            ],
+            invited: vec![("agent:c".to_owned(), "agent:a".to_owned())],
+            revision: 2,
+        },
+        HostedRoomView {
+            room_id: invited_id.clone(),
+            name: "Invite Only".to_owned(),
+            description: None,
+            history_visibility: "addressed_at_send_time".to_owned(),
+            archived: false,
+            members: vec![("agent:b".to_owned(), "steward".to_owned())],
+            invited: vec![("agent:a".to_owned(), "agent:b".to_owned())],
+            revision: 1,
+        },
+        HostedRoomView {
+            room_id: archived_id.clone(),
+            name: "Closed".to_owned(),
+            description: None,
+            history_visibility: "shared_from_join".to_owned(),
+            archived: true,
+            members: vec![("agent:a".to_owned(), "steward".to_owned())],
+            invited: vec![],
+            revision: 3,
+        },
+    ];
+    let mut room_post = post(
+        "e9",
+        &format!("room_id:{steward_id}"),
+        "agent:b",
+        "12-19 10:15",
+        "Persistent room post",
+        true,
+    );
+    room_post.area_kind = "room_id".to_owned();
+    room_post.area_label = "Studio".to_owned();
+    room_post.room_id = Some(steward_id.clone());
+    room_post.to = strings(&["agent:a", "agent:b"]);
+    board.posts.push(room_post);
+
+    let mut app = app_with(vec![board]);
+    let selected_area = |app: &App| -> Option<String> {
+        let board = app.board()?;
+        match &app.view {
+            View::Areas { selected } => app.areas(board).get(*selected).map(|a| a.key.clone()),
+            View::Conversation(c) => Some(c.area.clone()),
+            _ => None,
+        }
+    };
+    press(&mut app, &[Key::Enter]);
+    let areas = render(&app, 100, 30);
+    assert!(areas.contains("[steward]"), "{areas}");
+    assert!(areas.contains("[INVITED]"), "{areas}");
+    let one_pane_ok = (0..3).any(|_| {
+        press(&mut app, &[Key::Char('L')]);
+        render(&app, 100, 30).contains("[steward, archived]")
+    });
+    assert!(one_pane_ok, "1-pane areas did not show [steward, archived]");
+    for _ in 0..3 {
+        if render(&app, 100, 30).contains("PREVIEW") {
+            break;
+        }
+        press(&mut app, &[Key::Char('L')]);
+    }
+
+    // Move to Studio (`room_id:{steward_id}`) and open conversation + composer.
+    for _ in 0..10 {
+        if selected_area(&app).as_deref() == Some(format!("room_id:{steward_id}").as_str()) {
+            break;
+        }
+        press(&mut app, &[Key::Down]);
+    }
+    assert_eq!(
+        selected_area(&app).as_deref(),
+        Some(format!("room_id:{steward_id}").as_str())
+    );
+    press(&mut app, &[Key::Enter]);
+    let conv = render(&app, 120, 30);
+    assert!(conv.contains("addressed_at_send_time"), "{conv}");
+
+    // `c` inside persistent room opens composer pre-bound to `room_id`.
+    press(&mut app, &[Key::Char('c')]);
+    let Some(Overlay::Composer(c)) = &app.overlay else {
+        panic!("expected room composer overlay");
+    };
+    assert_eq!(c.room_id.as_deref(), Some(steward_id.as_str()));
+    let comp_frame = render(&app, 100, 30);
+    assert!(comp_frame.contains(&steward_id), "{comp_frame}");
+    press(&mut app, &[Key::Esc]);
+
+    // Move to invited-only room: `c` refuses composing because agent:a has not joined yet.
+    press(&mut app, &[Key::Esc]);
+    for _ in 0..10 {
+        if selected_area(&app).as_deref() == Some(format!("room_id:{invited_id}").as_str()) {
+            break;
+        }
+        press(&mut app, &[Key::Down]);
+    }
+    press(&mut app, &[Key::Char('c')]);
+    assert!(app.overlay.is_none());
+    assert!(app.status.contains("Invite Only"), "{}", app.status);
+
+    // Move to archived room: `c` surfaces archived notice overlay without opening composer.
+    for _ in 0..10 {
+        if selected_area(&app).as_deref() == Some(format!("room_id:{archived_id}").as_str()) {
+            break;
+        }
+        press(&mut app, &[Key::Down]);
+    }
+    press(&mut app, &[Key::Char('c')]);
+    assert!(matches!(
+        &app.overlay,
+        Some(Overlay::Notice { title, .. }) if title.contains("archived")
+    ));
+    press(&mut app, &[Key::Esc]);
+}
+
+#[test]
+fn rooms_v1_board_thread_supports_room_ops_and_room_post() {
+    use agentciv_board::http::HttpWire;
+    use agentciv_board::post::DraftInput;
+    use agentciv_board::screen::worker::RoomOpOwned;
+
+    let room = Room::start_rooms("addressed", true);
+    let state = room.state();
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(
+        state.join("boards.json"),
+        json!({"format": "agentciv-board-profiles/0.1-draft", "boards": {
+            "a": {"kind": "http-commons", "client_file": room.directory.path().join("client-a.json")},
+            "b": {"kind": "http-commons", "client_file": room.directory.path().join("client-b.json")}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let profiles = agentciv_board::profiles::load_all(&state).unwrap();
+    let wire = HttpWire::default();
+    let mut boards = Boards::open(profiles, &state, &wire, NOW);
+    let polled = boards.poll(NOW);
+    assert!(
+        polled
+            .iter()
+            .filter(|v| v.kind == BoardKind::Private)
+            .all(|v| v.rooms_v1)
+    );
+    assert!(
+        polled
+            .iter()
+            .filter(|v| v.kind == BoardKind::Public)
+            .all(|v| !v.rooms_v1)
+    );
+
+    let created = boards.handle(
+        Command::RoomOp {
+            board: "a".to_owned(),
+            op: RoomOpOwned::Create {
+                name: "Thread Studio".to_owned(),
+                description: None,
+                history_visibility: Some("addressed_at_send_time".to_owned()),
+            },
+        },
+        NOW,
+    );
+    let rid = boards.poll(NOW + 10)[0].hosted_rooms[0].room_id.clone();
+    assert!(
+        created
+            .iter()
+            .any(|ev| matches!(ev, Event::RoomDone { result: Ok(_), .. }))
+    );
+
+    boards.handle(
+        Command::RoomOp {
+            board: "a".to_owned(),
+            op: RoomOpOwned::Invite {
+                room_id: rid.clone(),
+                target_principal: "agent:b".to_owned(),
+            },
+        },
+        NOW + 10,
+    );
+    boards.handle(
+        Command::RoomOp {
+            board: "b".to_owned(),
+            op: RoomOpOwned::Join {
+                room_id: rid.clone(),
+            },
+        },
+        NOW + 10,
+    );
+
+    let input = DraftInput {
+        to: vec!["agent:a".to_owned(), "agent:b".to_owned()],
+        room_id: Some(rid.clone()),
+        text: "Screen worker persistent room note".to_owned(),
+        ..DraftInput::default()
+    };
+    let preview_ev = boards.handle(
+        Command::Preview {
+            board: "a".to_owned(),
+            input: input.clone(),
+        },
+        NOW + 10,
+    );
+    let code = preview_ev
+        .into_iter()
+        .find_map(|ev| match ev {
+            Event::Previewed {
+                result: Ok(val), ..
+            } => val["confirm"].as_str().map(str::to_owned),
+            _ => None,
+        })
+        .expect("preview code");
+    let posted = boards.handle(
+        Command::Confirm {
+            board: "a".to_owned(),
+            input,
+            code,
+        },
+        NOW + 10,
+    );
+    assert!(posted.iter().any(|ev| matches!(
+        ev,
+        Event::Posted { result: Ok(val), .. } if val["outcome"] == "recorded"
+    )));
+    let b_view = boards
+        .poll(NOW + 20)
+        .into_iter()
+        .find(|v| v.name == "b")
+        .unwrap();
+    assert!(
+        b_view
+            .posts
+            .iter()
+            .any(|p| p.room_id.as_deref() == Some(rid.as_str()))
+    );
+}

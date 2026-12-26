@@ -2,7 +2,7 @@
 //! Each operation reopens the reviewed identity and rechecks discovery.
 use crate::seen::Seen;
 use agentciv_board::{
-    backend::{Backend, BoardInfo},
+    backend::{Backend, BoardInfo, RoomOp, RoomOpResult},
     client::{ClientFile, load_client},
     history::Request,
     http::Wire,
@@ -10,7 +10,10 @@ use agentciv_board::{
     pace::{Paced, Policy, READ, SYSTEM_CLOCK, WRITE},
     post::{self, DraftInput},
     profiles::{BoardProfile, Target},
-    screen::{model::BoardView, worker::describe},
+    screen::{
+        model::{BoardView, HostedRoomView},
+        worker::describe,
+    },
     session::Session,
     text::{clean_line, plain},
     time,
@@ -91,6 +94,7 @@ pub struct Terms {
     pub oversight: Option<agentciv_board::backend::OversightNoticeInfo>,
     pub ending: Option<agentciv_board::backend::EndingPlanInfo>,
     pub charter: Option<agentciv_board::backend::CharterPointerInfo>,
+    pub rooms_v1: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -100,6 +104,27 @@ pub struct Preview {
     pub code: String,
     pub view: Value,
 }
+#[derive(Clone, PartialEq, Debug)]
+pub enum RoomAction {
+    Create {
+        name: String,
+        description: Option<String>,
+        history_visibility: String,
+    },
+    Join(String),
+    Decline(String),
+    Leave(String),
+    Rename {
+        room_id: String,
+        name: String,
+    },
+    Invite {
+        room_id: String,
+        principal: String,
+    },
+    Archive(String),
+}
+
 pub enum Action {
     File(crate::files::Request),
     Mark(Vec<agentciv_board::marks::Mark>),
@@ -110,6 +135,7 @@ pub enum Action {
     Check,
     Read,
     History(Request),
+    Room(RoomAction),
     Preview(DraftInput),
     Confirm(Box<Preview>, String),
 }
@@ -120,6 +146,7 @@ pub enum Update {
     Saved,
     Policy(Box<Terms>),
     Board(Box<BoardView>, Seen),
+    RoomUpdated(String, Box<BoardView>, Seen),
     Marked(String),
     Review(Preview),
     Outcome(String),
@@ -152,6 +179,9 @@ pub fn preview_demo(input: DraftInput) -> Result<Preview> {
 }
 
 fn validate_demo_input(s: &Session<'_>, input: &DraftInput) -> Result<()> {
+    if input.room_id.is_some() {
+        return Err(CHANGED);
+    }
     if let Some(parent) = &input.re {
         let post = s.state.posts.get(parent).ok_or(CHANGED)?;
         let mut audience = post.audience();
@@ -166,6 +196,7 @@ fn validate_demo_input(s: &Session<'_>, input: &DraftInput) -> Result<()> {
             || input.everyone
             || !readers.contains(&s.client.principal)
             || post.topic != input.room
+            || post.room_id.is_some()
         {
             return Err(CHANGED);
         }
@@ -183,10 +214,20 @@ fn validate_demo_input(s: &Session<'_>, input: &DraftInput) -> Result<()> {
 }
 
 fn decorate_posts(view: &mut BoardView, seen: &mut Seen) {
+    let names: std::collections::BTreeMap<String, String> = view
+        .hosted_rooms
+        .iter()
+        .map(|room| (room.room_id.clone(), room.name.clone()))
+        .collect();
     for post in &mut view.posts {
         seen.apply(post);
-        if let Some(topic) = &post.room
-            && post.area_kind != "room"
+        if post.area_kind == "room_id"
+            && let Some(room_id) = &post.room_id
+            && let Some(name) = names.get(room_id)
+        {
+            post.area_label = name.clone();
+        } else if let Some(topic) = &post.room
+            && !matches!(post.area_kind.as_str(), "room" | "room_id")
         {
             post.area_label = format!("{} / {}", post.area_label, topic);
         }
@@ -278,7 +319,7 @@ pub fn run(
     if s.waiting(READ).is_some() {
         return unavailable("The server asked this reader to wait. Try later.");
     }
-    let sending = matches!(action, Action::Confirm(..));
+    let sending = matches!(action, Action::Confirm(..) | Action::Room(_));
     let result = (|| {
         let Ok(info) = s.info() else {
             return unavailable("Policy unavailable. Check the server and connection.");
@@ -328,7 +369,56 @@ fn policy(info: &BoardInfo, revision: Option<&str>, public: bool) -> Terms {
         oversight: info.oversight.clone(),
         ending: info.ending.clone(),
         charter: info.charter.clone(),
+        rooms_v1: info.capabilities.persistent_rooms,
     }
+}
+
+fn load_board_view(
+    s: &mut Session,
+    id: &Identity,
+    info: &BoardInfo,
+    history_req: Option<Request>,
+) -> Result<(Box<BoardView>, Seen)> {
+    let mut seen = Seen::default();
+    let mut view = if let Some(request) = history_req {
+        let unrestricted = matches!(request.direction.as_str(), "newest" | "oldest")
+            && request.from.is_none()
+            && request.through.is_none();
+        let window = s.history(request).map_err(|e| match e.code {
+            "history_position" => {
+                "No saved page in that direction. Choose Open board for recent messages."
+            }
+            "history_expired" => "Saved page expired. Open the board again to choose a new range.",
+            _ => "Could not read this history page. Check the account and policy.",
+        })?;
+        if !s.state.ephemeral {
+            let complete = unrestricted && window.earlier.is_none() && window.later.is_none();
+            seen = Seen::load(&s.state, window.posts.iter(), complete, false);
+        }
+        agentciv_board::screen::worker::describe_history(&id.profile, s, info, window)
+    } else {
+        let result = s.sync().map_err(|e| e.code)?;
+        if !s.state.ephemeral {
+            seen = Seen::load(
+                &s.state,
+                s.state.posts.values(),
+                true,
+                result["history_gap_possible"] == true,
+            );
+        }
+        describe(&id.profile, s, Some(info))
+    };
+    if info.capabilities.persistent_rooms && !s.state.ephemeral {
+        let hosted = s.backend.list_rooms().map_err(|e| e.code)?;
+        view.hosted_rooms = hosted
+            .into_iter()
+            .map(HostedRoomView::from_descriptor)
+            .collect();
+    }
+    if !s.state.ephemeral {
+        decorate_posts(&mut view, &mut seen);
+    }
+    Ok((Box::new(view), seen))
 }
 
 fn perform(
@@ -355,48 +445,73 @@ fn perform(
         return Ok(Update::File(crate::files::run(s, request)));
     }
     if matches!(action, Action::Read | Action::History(_)) {
-        let mut seen = Seen::default();
-        let mut view = if info.history {
-            let request = match action {
-                Action::History(q) => q,
-                _ => Request::first("newest", "", ""),
-            };
-            let unrestricted = matches!(request.direction.as_str(), "newest" | "oldest")
-                && request.from.is_none()
-                && request.through.is_none();
-            let window = s.history(request).map_err(|e| match e.code {
-                "history_position" => {
-                    "No saved page in that direction. Choose Open board for recent messages."
+        let history_req = match action {
+            Action::History(q) => {
+                if !info.history {
+                    return Err(CHANGED);
                 }
-                "history_expired" => {
-                    "Saved page expired. Open the board again to choose a new range."
-                }
-                _ => "Could not read this history page. Check the account and policy.",
-            })?;
-            if !s.state.ephemeral {
-                let complete = unrestricted && window.earlier.is_none() && window.later.is_none();
-                seen = Seen::load(&s.state, window.posts.iter(), complete, false);
+                Some(q)
             }
-            agentciv_board::screen::worker::describe_history(&id.profile, s, info, window)
-        } else {
-            if !matches!(action, Action::Read) {
-                return Err(CHANGED);
-            }
-            let result = s.sync().map_err(|e| e.code)?;
-            if !s.state.ephemeral {
-                seen = Seen::load(
-                    &s.state,
-                    s.state.posts.values(),
-                    true,
-                    result["history_gap_possible"] == true,
-                );
-            }
-            describe(&id.profile, s, Some(info))
+            _ if info.history => Some(Request::first("newest", "", "")),
+            _ => None,
         };
-        if !s.state.ephemeral {
-            decorate_posts(&mut view, &mut seen);
+        let (view, seen) = load_board_view(s, id, info, history_req)?;
+        return Ok(Update::Board(view, seen));
+    }
+    if let Action::Room(room_op) = action {
+        if s.state.ephemeral || !info.capabilities.persistent_rooms {
+            return Err(CHANGED);
         }
-        return Ok(Update::Board(Box::new(view), seen));
+        if s.waiting(WRITE).is_some() {
+            return Err("The board asked this writer to wait. Try later.");
+        }
+        let borrowed = match &room_op {
+            RoomAction::Create {
+                name,
+                description,
+                history_visibility,
+            } => RoomOp::Create {
+                name: name.as_str(),
+                description: description.as_deref(),
+                history_visibility: Some(history_visibility.as_str()),
+            },
+            RoomAction::Join(room_id) => RoomOp::Join {
+                room_id: room_id.as_str(),
+            },
+            RoomAction::Decline(room_id) => RoomOp::Decline {
+                room_id: room_id.as_str(),
+            },
+            RoomAction::Leave(room_id) => RoomOp::Leave {
+                room_id: room_id.as_str(),
+            },
+            RoomAction::Rename { room_id, name } => RoomOp::Rename {
+                room_id: room_id.as_str(),
+                name: name.as_str(),
+            },
+            RoomAction::Invite { room_id, principal } => RoomOp::Invite {
+                room_id: room_id.as_str(),
+                target_principal: principal.as_str(),
+            },
+            RoomAction::Archive(room_id) => RoomOp::Archive {
+                room_id: room_id.as_str(),
+            },
+        };
+        let status = match s.backend.room_operation(borrowed).map_err(|e| e.code)? {
+            RoomOpResult::Room(room) => format!(
+                "Room {} ({}) updated.",
+                plain(&room.name, false),
+                room.room_id
+            ),
+            RoomOpResult::Declined { room_id } => format!("Declined invitation to {room_id}."),
+            RoomOpResult::Left { room_id } => format!("Left persistent room {room_id}."),
+        };
+        let history_req = if info.history {
+            Some(Request::first("newest", "", ""))
+        } else {
+            None
+        };
+        let (view, seen) = load_board_view(s, id, info, history_req)?;
+        return Ok(Update::RoomUpdated(status, view, seen));
     }
     if !writable {
         return Err("Reading only on this board.");
@@ -441,20 +556,28 @@ fn perform(
             || input.everyone
             || !readers.contains(&s.client.principal)
             || post.topic != input.room
+            || post.room_id != input.room_id
         {
             return Err(CHANGED);
         }
     }
-    if input.everyone
-        || (input.re.is_none()
-            && (!input.to.contains(&s.client.principal)
-                || input.to.iter().any(|reader| {
-                    reader != &s.client.principal && !s.client.members.contains(reader)
-                })))
-    {
-        return Err(CHANGED);
-    }
-    let draft = post::build_draft(s, &input).map_err(|e| e.code)?;
+    let draft = if input.room_id.is_some() {
+        if input.everyone {
+            return Err(CHANGED);
+        }
+        post::resolve_room_draft(s, &input).map_err(|e| e.code)?
+    } else {
+        if input.everyone
+            || (input.re.is_none()
+                && (!input.to.contains(&s.client.principal)
+                    || input.to.iter().any(|reader| {
+                        reader != &s.client.principal && !s.client.members.contains(reader)
+                    })))
+        {
+            return Err(CHANGED);
+        }
+        post::build_draft(s, &input).map_err(|e| e.code)?
+    };
     if let Some(previous) = review {
         if s.waiting(WRITE).is_some() {
             return Err("Wait before sending.");
@@ -463,7 +586,17 @@ fn perform(
         if saved.id != previous.id || saved.view != previous.view || saved.code != previous.code {
             return Err(CHANGED);
         }
-        let result = post::confirm(s, &draft, &previous.code).map_err(|_| UNKNOWN)?;
+        let result = post::confirm(s, &draft, &previous.code).map_err(|err| {
+            if s.state
+                .pending
+                .as_ref()
+                .is_some_and(|p| p.status == "draft")
+            {
+                err.code
+            } else {
+                UNKNOWN
+            }
+        })?;
         let status = match result["outcome"].as_str() {
             Some("recorded") => format!(
                 "Recorded on board as {}.",

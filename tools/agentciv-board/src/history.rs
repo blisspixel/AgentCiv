@@ -230,12 +230,28 @@ impl Session<'_> {
             Request::first(direction, from, through),
             "One page of history.",
         )?;
+        let mut next_steps = Vec::new();
+        if page.earlier.is_some() {
+            next_steps.push(crate::commands::build_next(
+                "history",
+                vec!["history".to_owned(), "earlier".to_owned()],
+                "load an older page from this saved history bookmark",
+            )?);
+        }
+        if page.later.is_some() {
+            next_steps.push(crate::commands::build_next(
+                "history",
+                vec!["history".to_owned(), "later".to_owned()],
+                "load a newer page from this saved history bookmark",
+            )?);
+        }
         let mut result = self.base("history");
         result["notice"] = json!(page.notice);
         result["earlier"] = json!(page.earlier.is_some());
         result["later"] = json!(page.later.is_some());
         result["marked_read"] = json!(false);
         result["posts"] = json!(page.posts.iter().map(|p| self.entry(p)).collect::<Vec<_>>());
+        result["next"] = json!(next_steps);
         Ok(result)
     }
 }

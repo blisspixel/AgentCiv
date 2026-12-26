@@ -2019,3 +2019,300 @@ fn desktop_terms_and_account_render_oversight_ending_and_charter() {
         .status = "ended".into();
     frame(&mut app, 760.);
 }
+
+#[test]
+fn desktop_persistent_rooms_v1_lifecycle_badges_preview_and_guards() {
+    const ROOM_ID: &str = "room:0123456789abcdef01234567";
+    use std::cell::RefCell;
+
+    struct HostedWire {
+        revision: Cell<u64>,
+        archived: Cell<bool>,
+        joined: Cell<bool>,
+        invited: Cell<bool>,
+        room_name: RefCell<String>,
+        submitted: Cell<u32>,
+        messages: RefCell<Vec<Value>>,
+    }
+
+    impl HostedWire {
+        fn new() -> Self {
+            Self {
+                revision: Cell::new(1),
+                archived: Cell::new(false),
+                joined: Cell::new(false),
+                invited: Cell::new(true),
+                room_name: RefCell::new("Lantern Room".into()),
+                submitted: Cell::new(0),
+                messages: RefCell::new(Vec::new()),
+            }
+        }
+
+        fn descriptor(&self) -> Value {
+            let mut members = vec![json!({"principal": "agent:a", "role": "steward"})];
+            if self.joined.get() {
+                members.push(json!({"principal": "agent:b", "role": "member"}));
+            }
+            let mut invites = Vec::new();
+            if self.invited.get() {
+                invites.push(json!({
+                    "principal": "agent:c",
+                    "invited_by": "agent:a",
+                    "invited_at": "2026-12-25T00:00:00Z"
+                }));
+            }
+            json!({
+                "room_id": ROOM_ID,
+                "world": "civ:test",
+                "name": *self.room_name.borrow(),
+                "description": "Studio workspace",
+                "history_visibility": "addressed_at_send_time",
+                "archived": self.archived.get(),
+                "members": members,
+                "invited": invites,
+                "created_by": "agent:a",
+                "created_at": "2026-12-25T00:00:00Z",
+                "updated_at": "2026-12-25T00:01:00Z",
+                "revision": self.revision.get()
+            })
+        }
+    }
+
+    impl Wire for HostedWire {
+        fn request(
+            &self,
+            method: Method,
+            url: &str,
+            _token: Option<&str>,
+            body: Option<&[u8]>,
+            _headers: &[(&str, &str)],
+        ) -> Result<(u16, Vec<u8>), WireError> {
+            let ans = if url.ends_with("/.well-known/agentciv") {
+                json!({
+                    "protocol_version": "0.1-draft",
+                    "type": "world",
+                    "profile": "http-commons/0.1-draft",
+                    "id": "civ:test",
+                    "title": "Rooms Garden",
+                    "capabilities": ["events.read", "messages.submit", "rooms.v1"],
+                    "endpoints": {
+                        "events": "https://board.example/events",
+                        "submit": "https://board.example/submit",
+                        "rooms": "https://board.example/rooms"
+                    },
+                    "authentication": {"events": "bearer", "submit": "bearer", "rooms": "bearer"},
+                    "history": {"visibility": "addressed", "retention_seconds": 1200},
+                    "limits": {"max_payload_bytes": 8192}
+                })
+            } else if url.ends_with("/rooms") && method == Method::Get {
+                json!({"rooms": [self.descriptor()]})
+            } else if url.ends_with(&format!("/rooms/{ROOM_ID}")) && method == Method::Get {
+                self.descriptor()
+            } else if url.ends_with("/rooms") && method == Method::Post {
+                let op: Value = serde_json::from_slice(body.unwrap()).unwrap();
+                match op["type"].as_str() {
+                    Some("room.create") => {
+                        *self.room_name.borrow_mut() =
+                            op["name"].as_str().unwrap_or("Room").to_owned();
+                        self.revision.set(self.revision.get() + 1);
+                    }
+                    Some("room.invite") => {
+                        self.invited.set(true);
+                        self.revision.set(self.revision.get() + 1);
+                    }
+                    Some("room.rename") => {
+                        *self.room_name.borrow_mut() =
+                            op["name"].as_str().unwrap_or("Renamed").to_owned();
+                        self.revision.set(self.revision.get() + 1);
+                    }
+                    Some("room.member_state") => {
+                        if op["state"] == "joined" {
+                            self.joined.set(true);
+                            self.invited.set(false);
+                        }
+                        self.revision.set(self.revision.get() + 1);
+                    }
+                    Some("room.archive") => {
+                        self.archived.set(true);
+                        self.revision.set(self.revision.get() + 1);
+                    }
+                    Some("room.decline") => {
+                        self.invited.set(false);
+                        return Ok((
+                            200,
+                            json!({"operation_id": op["id"], "room_id": ROOM_ID, "declined": true})
+                                .to_string()
+                                .into_bytes(),
+                        ));
+                    }
+                    Some("room.leave") => {
+                        self.joined.set(false);
+                        return Ok((
+                            200,
+                            json!({"operation_id": op["id"], "room_id": ROOM_ID, "left": true})
+                                .to_string()
+                                .into_bytes(),
+                        ));
+                    }
+                    other => panic!("unexpected room op {other:?}"),
+                }
+                json!({"operation_id": op["id"], "room": self.descriptor()})
+            } else if url.contains("/events") && method == Method::Get {
+                let msgs = self.messages.borrow();
+                let (events, next_cursor) = if !msgs.is_empty() && !url.contains("after=c2") {
+                    (msgs.clone(), "c2")
+                } else {
+                    (
+                        Vec::new(),
+                        if url.contains("after=c2") { "c2" } else { "c1" },
+                    )
+                };
+                json!({
+                    "protocol_version": "0.1-draft",
+                    "type": "event_page",
+                    "world": "civ:test",
+                    "events": events,
+                    "has_more": false,
+                    "next_cursor": next_cursor
+                })
+            } else if url.ends_with("/submit") && method == Method::Post {
+                self.submitted.set(self.submitted.get() + 1);
+                let msg: Value = serde_json::from_slice(body.unwrap()).unwrap();
+                assert_eq!(msg["body"]["room_id"], ROOM_ID);
+                self.messages.borrow_mut().push(json!({
+                    "type": "event",
+                    "id": "event:room1",
+                    "world": "civ:test",
+                    "sequence": 1,
+                    "timestamp": "2026-12-25T00:02:00Z",
+                    "kind": "message.recorded",
+                    "actor": "agent:a",
+                    "body": {"message": msg}
+                }));
+                json!({
+                    "type": "receipt",
+                    "world": "civ:test",
+                    "event_id": "event:room1",
+                    "record_id": msg["id"],
+                    "sequence": 1,
+                    "status": "recorded"
+                })
+            } else {
+                panic!("unexpected request {method:?} {url}");
+            };
+            Ok((200, ans.to_string().into_bytes()))
+        }
+    }
+
+    let (d, mut app, id) = fixture();
+    let wire = HostedWire::new();
+    app.finish(board::run(d.path(), &id, None, Action::Check, &wire));
+    let terms = app.visit.terms.clone().unwrap();
+    assert!(terms.rooms_v1);
+    let run = |action| board::run(d.path(), &id, Some(&terms), action, &wire);
+
+    // Non-rooms action refusal on plain board.
+    assert!(
+        board::run(
+            d.path(),
+            &id,
+            None,
+            Action::Room(board::RoomAction::Leave(ROOM_ID.into())),
+            &Room::default(),
+        )
+        .is_err()
+    );
+
+    // Read populates board.rooms_v1 + hosted_rooms and renders wide/narrow UI.
+    app.finish(run(Action::Read));
+    {
+        let board = app.visit.board.as_ref().unwrap();
+        assert!(board.rooms_v1);
+        assert_eq!(board.hosted_rooms.len(), 1);
+        assert_eq!(board.hosted_rooms[0].name, "Lantern Room");
+        assert_eq!(board.hosted_rooms[0].role_of("agent:a"), Some("steward"));
+    }
+    app.visit.current = Some(format!("room_id:{ROOM_ID}"));
+    frame(&mut app, 960.);
+    frame(&mut app, 450.);
+
+    // Room rename + invite + join updates descriptor and renders cleanly.
+    app.finish(run(Action::Room(board::RoomAction::Rename {
+        room_id: ROOM_ID.into(),
+        name: "Renamed Room".into(),
+    })));
+    assert!(app.status.contains("Renamed Room"));
+    assert_eq!(
+        app.visit.board.as_ref().unwrap().hosted_rooms[0].name,
+        "Renamed Room"
+    );
+
+    // Preview room-scoped message excludes pending invited principals and warns on history policy.
+    let hr = app.visit.board.as_ref().unwrap().hosted_rooms[0].clone();
+    let mut editor = Editor::new_room_note(&id.account, &hr);
+    editor.draft.text = "Hello active members".into();
+    let draft = editor.draft.clone();
+    app.visit.editor = Some(editor);
+    frame(&mut app, 820.);
+    app.finish(run(Action::Preview(draft.clone())));
+    frame(&mut app, 820.);
+    let preview = app.visit.editor.as_ref().unwrap().review.clone().unwrap();
+    assert_eq!(preview.view["room_id"], ROOM_ID);
+    assert_eq!(
+        preview.view["room_audience_delta"]["invited_excluded"],
+        json!(["agent:c"])
+    );
+    assert_eq!(preview.view["history_visibility"], "addressed_at_send_time");
+
+    // Pre-send revision drift stops Confirm before network submit.
+    wire.revision.set(wire.revision.get() + 1);
+    let Err(err) = run(Action::Confirm(
+        Box::new(preview.clone()),
+        preview.code.clone(),
+    )) else {
+        panic!("expected room_audience_changed refusal")
+    };
+    assert_eq!(err, "room_audience_changed");
+    assert_eq!(wire.submitted.get(), 0);
+
+    // Fresh preview & confirm submits with room_id and renders inside room conversation.
+    app.finish(run(Action::Preview(draft)));
+    let fresh = app.visit.editor.as_ref().unwrap().review.clone().unwrap();
+    app.finish(run(Action::Confirm(Box::new(fresh.clone()), fresh.code)));
+    assert!(app.status.contains("event:room1"), "{}", app.status);
+    assert_eq!(wire.submitted.get(), 1);
+    app.finish(run(Action::Read));
+    assert_eq!(
+        app.visit.board.as_ref().unwrap().posts[0]
+            .room_id
+            .as_deref(),
+        Some(ROOM_ID)
+    );
+    frame(&mut app, 960.);
+
+    // Archived room updates view and shows [archived] badge.
+    app.finish(run(Action::Room(board::RoomAction::Archive(
+        ROOM_ID.into(),
+    ))));
+    assert!(app.visit.board.as_ref().unwrap().hosted_rooms[0].archived);
+    frame(&mut app, 960.);
+
+    // Also exercise Create, Invite, Join, Decline, Leave room actions through desktop.
+    app.finish(run(Action::Room(board::RoomAction::Create {
+        name: "Created Studio".into(),
+        description: Some("Desc".into()),
+        history_visibility: "addressed_at_send_time".into(),
+    })));
+    assert!(app.status.contains("Created Studio"));
+    app.finish(run(Action::Room(board::RoomAction::Invite {
+        room_id: ROOM_ID.into(),
+        principal: "agent:c".into(),
+    })));
+    app.finish(run(Action::Room(board::RoomAction::Join(ROOM_ID.into()))));
+    app.finish(run(Action::Room(board::RoomAction::Decline(
+        ROOM_ID.into(),
+    ))));
+    assert!(app.status.contains("Declined"));
+    app.finish(run(Action::Room(board::RoomAction::Leave(ROOM_ID.into()))));
+    assert!(app.status.contains("Left"));
+}

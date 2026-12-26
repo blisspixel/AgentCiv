@@ -53,7 +53,14 @@ DISCOVERY_PATH = "/.well-known/agentciv"
 MESSAGE_KIND = "message.recorded"
 PREFIX_READ = "events.prefix.validate"
 PREFIX_CONDITION = "submit.prefix.condition"
+ROOMS_CAPABILITY = "rooms.v1"
+ROOM_ID_RE = re.compile(r"^room:[0-9a-f]{24}$")
+ROOM_OP_VERBS = frozenset({"create", "invite", "join", "decline", "leave", "rename", "archive", "remove", "role"})
 CONTENT_TRUST = "untrusted_peer_text"
+
+
+def valid_room_id(value: object) -> bool:
+    return isinstance(value, str) and ROOM_ID_RE.fullmatch(value) is not None
 WIDTH = 80
 MAX_CLIENT_BYTES = 65536
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
@@ -161,11 +168,15 @@ RETRY_AFTER = re.compile(r"[0-9]{1,10}")
 class BoardError(Exception):
     """A plain refusal or failure. The message never carries a credential."""
 
-    def __init__(self, code: str, message: str, retry_after_seconds: int | None = None) -> None:
+    def __init__(
+        self, code: str, message: str, retry_after_seconds: int | None = None,
+        next_steps: Sequence[JsonObject] | None = None,
+    ) -> None:
         super().__init__(code)
         self.code = code
         self.message = message
         self.retry_after_seconds = retry_after_seconds
+        self.next_steps: list[JsonObject] = list(next_steps) if next_steps is not None else []
 
 
 class SendUncertain(Exception):
@@ -593,6 +604,7 @@ class World:
     oversight: JsonObject | None = None
     ending: JsonObject | None = None
     charter: JsonObject | None = None
+    rooms_url: str | None = None
 
 
 def _valid_hex64(value: object) -> str | None:
@@ -793,6 +805,15 @@ def discover(client: Client, transport: Transport | Paced, *, clock: Clock | Non
     title = document.get("title")
     caps = frozenset(item for item in capabilities if isinstance(item, str)) if isinstance(capabilities, list) else frozenset()
     cap_set = set(caps)
+    rooms_url: str | None = None
+    if ROOMS_CAPABILITY in cap_set and visibility == "addressed":
+        candidate = endpoints.get("rooms") if isinstance(endpoints, dict) else None
+        if not isinstance(candidate, str) or not same_origin(client.origin, candidate) or urllib.parse.urlsplit(candidate).query:
+            raise BoardError(
+                "endpoint_origin_mismatch",
+                "Discovery names a rooms endpoint outside the origin in the client file. No credential was sent.",
+            )
+        rooms_url = candidate
     return World(
         world_id=client.world,
         title=title if isinstance(title, str) else "",
@@ -805,6 +826,7 @@ def discover(client: Client, transport: Transport | Paced, *, clock: Clock | Non
         oversight=_oversight_from_discovery(document, cap_set, client, transport),
         ending=_ending_from_discovery(document, cap_set, clock),
         charter=_charter_from_discovery(document, cap_set),
+        rooms_url=rooms_url,
     )
 
 
@@ -844,6 +866,7 @@ class Post:
     re: str | None
     text: str | None
     notice_summary: str | None = None
+    room_id: str | None = None
 
     def audience(self) -> list[str]:
         out = [self.author]
@@ -864,6 +887,8 @@ class Post:
         }
         if self.notice_summary is not None:
             out["notice_summary"] = self.notice_summary
+        if self.room_id is not None:
+            out["room_id"] = self.room_id
         return out
 
     @staticmethod
@@ -872,17 +897,18 @@ class Post:
             return None
         event_id, sequence, to = value.get("event_id"), _integer(value.get("sequence")), value.get("to")
         timestamp, kind, author = value.get("timestamp"), value.get("kind"), value.get("author")
-        optional = [value.get(key) for key in ("message_id", "topic", "re", "text", "notice_summary")]
+        optional = [value.get(key) for key in ("message_id", "topic", "re", "text", "notice_summary", "room_id")]
         if (
             not isinstance(event_id, str) or sequence is None or not isinstance(timestamp, str)
             or not isinstance(kind, str) or not isinstance(author, str) or not isinstance(to, list)
             or not all(isinstance(item, str) for item in to)
             or not all(item is None or isinstance(item, str) for item in optional)
+            or (optional[5] is not None and not valid_room_id(optional[5]))
         ):
             return None
         return Post(
             event_id, sequence, timestamp, kind, author, optional[0], tuple(to),
-            optional[1], optional[2], optional[3], optional[4],
+            optional[1], optional[2], optional[3], optional[4], optional[5],
         )
 
 
@@ -933,6 +959,8 @@ def post_from_event(event: object, world: str, scrub: Callable[[str], str]) -> P
     inner = message.get("body")
     content = inner if isinstance(inner, dict) else {}
     topic, parent, text, message_id = content.get("topic"), content.get("re"), content.get("text"), message.get("id")
+    raw_room_id = content.get("room_id")
+    room_id = scrub(raw_room_id) if isinstance(raw_room_id, str) and valid_room_id(raw_room_id) else None
     return Post(
         event_id=event_id,
         sequence=sequence,
@@ -944,20 +972,23 @@ def post_from_event(event: object, world: str, scrub: Callable[[str], str]) -> P
         topic=scrub(topic) if isinstance(topic, str) and topic else None,
         re=scrub(parent) if isinstance(parent, str) and parent else None,
         text=scrub(text) if isinstance(text, str) else None,
+        room_id=room_id,
     )
 
 
 def conversation(post: Post, client: Client) -> tuple[str, str, str]:
     """Return (kind, key, label) for the view a post is listed under.
 
-    A room holds only posts whose audience covers the whole roster in the
-    client file. A direct note is a post whose audience is exactly the visitor
-    and one other principal. Every other audience is its own conversation,
-    labelled with that exact audience. The topic never moves a post between
-    these kinds.
+    A persistent room (rooms.v1) stays filed under explicit `room_id`. Otherwise a
+    room holds only posts whose audience covers the whole roster in the client file.
+    A direct note is a post whose audience is exactly the visitor and one other
+    principal. Every other audience is its own conversation, labelled with that exact
+    audience. The topic never moves a post between these kinds.
     """
     if post.kind != MESSAGE_KIND:
         return "other", "other", "other records"
+    if post.room_id is not None:
+        return "room_id", "room_id:" + post.room_id, post.topic if post.topic is not None else post.room_id
     audience = post.audience()
     members = set(audience)
     if client.roster_known and members >= set(client.members):
@@ -1410,7 +1441,10 @@ class Session:
                 "note": Post.parent_note(found),
             }
         text = plain(post.text, multiline=True) if post.text is not None else None
-        raw_fields = [post.event_id, post.author, post.timestamp, *post.to, post.topic or "", post.re or "", post.message_id or ""]
+        raw_fields = [
+            post.event_id, post.author, post.timestamp, *post.to,
+            post.topic or "", post.room_id or "", post.re or "", post.message_id or "",
+        ]
         return {
             "event_id": plain(post.event_id),
             "sequence": post.sequence,
@@ -1421,6 +1455,7 @@ class Session:
             "audience": [plain(item) for item in post.audience()],
             "message_id": plain(post.message_id) if post.message_id is not None else None,
             "room": plain(post.topic) if post.topic is not None else None,
+            "room_id": plain(post.room_id) if post.room_id is not None else None,
             "listed_under": {"kind": kind, "label": plain(label)},
             "parent": parent,
             "text": text,
@@ -1468,6 +1503,7 @@ def cmd_welcome(session: Session) -> JsonObject:
         "operator_notice": OPERATOR_NOTICE,
         "reading_notice": READING_NOTICE,
         "rooms_notice": ROOMS_NOTICE,
+        "rooms_v1": world.rooms_url is not None,
         "drafts_notice": DRAFTS_LOCAL_NOTICE,
         "conditional_post_available": PREFIX_CONDITION in world.capabilities,
         "authentication": ({"method": "bearer_token"} if not session.client.signing_key else {
@@ -1920,6 +1956,30 @@ def cmd_digest(
     posts = [post for post, _ in taken]
     marked = _mark(session, posts, peek)
     state.save()
+    next_steps: list[JsonObject] = []
+
+    def _with_budget(argv: list[str]) -> list[str]:
+        if max_posts != DIGEST_POSTS:
+            argv.extend(["--max-posts", str(max_posts)])
+        if max_bytes != DIGEST_BYTES:
+            argv.extend(["--max-bytes", str(max_bytes)])
+        return argv
+
+    if next_cursor is not None:
+        after_argv = _with_budget(["digest", "--after", next_cursor, *(["--peek"] if peek else [])])
+        resume_argv = _with_budget(["digest", "--resume", *(["--peek"] if peek else [])])
+        next_steps.append(_build_next_step(
+            "digest", after_argv,
+            "continue unread digest from this cursor without marking posts read" if peek
+            else "continue unread digest after the returned cursor",
+        ))
+        next_steps.append(_build_next_step(
+            "digest", resume_argv,
+            "continue unread digest from the saved cursor without marking posts read" if peek
+            else "continue unread digest from the saved cursor",
+        ))
+    elif not peek:
+        next_steps.append(_build_next_step("rooms", ["rooms"], "list rooms and conversations now that digest caught up"))
     result = session.base("digest")
     result.update({
         "sync": report,
@@ -1931,36 +1991,226 @@ def cmd_digest(
         "remaining": remaining,
         "complete": remaining == 0,
         "next_cursor": next_cursor,
+        "peek": peek,
         "groups": list(groups.values()),
         "marked_read": marked,
         "cursor_saved": state.digest_cursor is not None,
         "digest_notice": DIGEST_NOTICE,
+        "next": next_steps,
     })
     return result
 
 
+def _rooms_endpoint(session: Session) -> str:
+    url = session.world().rooms_url
+    if url is None:
+        raise BoardError("rooms_unavailable", "This board does not advertise persistent rooms (rooms.v1).")
+    return url
+
+
+def _room_failure(status: int, raw: bytes) -> BoardError:
+    code = _problem_code(status, raw)
+    doc = _decode_object(raw)
+    raw_title = doc.get("title") if isinstance(doc, dict) else None
+    detail = plain(raw_title) if isinstance(raw_title, str) and raw_title else f"HTTP status {status} ({code})"
+    if status == 401:
+        return BoardError("authentication_required", "The host did not accept this credential. The credential is not shown.")
+    if status == 403:
+        return BoardError("forbidden", f"Room operation refused: {detail}")
+    if status == 404:
+        return BoardError("room_not_found", "The persistent room was not found or is not visible to you.")
+    if status == 409 and code in ("room_archived", "already_member", "not_invited", "not_a_member", "last_steward", "id_conflict"):
+        messages = {
+            "room_archived": "This room is archived and refuses membership or rename updates.",
+            "already_member": "The principal is already a room member.",
+            "not_invited": "You have no pending invitation to this room.",
+            "not_a_member": "That principal is not currently a member of this room.",
+            "last_steward": "The room must retain at least one steward.",
+            "id_conflict": "The host rejected this room operation id due to a conflicting payload.",
+        }
+        return BoardError(code, messages[code])
+    if status == 400:
+        return BoardError("invalid_room_operation", f"Invalid room request: {detail}")
+    return BoardError("rooms_failed", f"Room request failed with HTTP {status} ({code}).")
+
+
+def _validate_room_descriptor(value: object, scrub: Callable[[str], str]) -> JsonObject:
+    invalid = BoardError("invalid_room_descriptor", "The host returned a malformed room descriptor.")
+    if not isinstance(value, dict):
+        raise invalid
+    room_id = value.get("room_id")
+    world = value.get("world")
+    name = value.get("name")
+    description = value.get("description")
+    history_vis = value.get("history_visibility")
+    archived = value.get("archived")
+    members_raw = value.get("members")
+    invited_raw = value.get("invited")
+    created_by = value.get("created_by")
+    created_at = value.get("created_at")
+    updated_at = value.get("updated_at")
+    revision = _integer(value.get("revision"))
+    if (
+        not valid_room_id(room_id)
+        or not isinstance(world, str) or not isinstance(name, str)
+        or not (description is None or isinstance(description, str))
+        or history_vis not in ("addressed_at_send_time", "shared_from_join")
+        or type(archived) is not bool
+        or not isinstance(members_raw, list) or not isinstance(invited_raw, list)
+        or not isinstance(created_by, str) or not isinstance(created_at, str) or not isinstance(updated_at, str)
+        or revision is None or revision < 1
+    ):
+        raise invalid
+    members: list[JsonObject] = []
+    for item in members_raw:
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("principal"), str)
+            or item.get("role") not in ("steward", "member")
+        ):
+            raise invalid
+        members.append({"principal": scrub(str(item["principal"])), "role": str(item["role"])})
+    invited: list[JsonObject] = []
+    for item in invited_raw:
+        if (
+            not isinstance(item, dict) or not isinstance(item.get("principal"), str)
+            or not isinstance(item.get("invited_by"), str) or not isinstance(item.get("invited_at"), str)
+        ):
+            raise invalid
+        invited.append({
+            "principal": scrub(str(item["principal"])),
+            "invited_by": scrub(str(item["invited_by"])),
+            "invited_at": str(item["invited_at"]),
+        })
+    return {
+        "room_id": str(room_id),
+        "world": str(world),
+        "name": scrub(name),
+        "description": scrub(description) if isinstance(description, str) else None,
+        "history_visibility": str(history_vis),
+        "archived": archived,
+        "members": members,
+        "invited": invited,
+        "created_by": scrub(created_by),
+        "created_at": created_at,
+        "updated_at": updated_at,
+        "revision": revision,
+    }
+
+
+def list_rooms(session: Session) -> list[JsonObject]:
+    url = _rooms_endpoint(session)
+    try:
+        status, raw = session.authorized("GET", url)
+    except SendUncertain:
+        raise BoardError("rooms_failed", "The room listing request returned no usable answer.") from None
+    if status != 200:
+        raise _room_failure(status, raw)
+    body = _decode_object(raw)
+    rooms = body.get("rooms") if isinstance(body, dict) else None
+    if not isinstance(rooms, list):
+        raise BoardError("invalid_room_descriptor", "The host sent a malformed room descriptor list.")
+    return [_validate_room_descriptor(item, session.scrub) for item in rooms]
+
+
+def get_room(session: Session, room_id: str) -> JsonObject:
+    if not valid_room_id(room_id):
+        raise BoardError("invalid_room_id", "Room id must match room:<24 lowercase hex digits>.")
+    base = _rooms_endpoint(session).rstrip("/")
+    try:
+        status, raw = session.authorized("GET", f"{base}/{room_id}")
+    except SendUncertain:
+        raise BoardError("rooms_failed", "The room lookup request returned no usable answer.") from None
+    if status != 200:
+        raise _room_failure(status, raw)
+    return _validate_room_descriptor(_decode_object(raw), session.scrub)
+
+
+def _hosted_room_summary(
+    session: Session, room: JsonObject, posts: int, unread: int,
+) -> tuple[str | None, bool, JsonObject]:
+    members = _items(room.get("members"))
+    invited = _items(room.get("invited"))
+    role = next((str(m["role"]) for m in members if m.get("principal") == session.client.principal), None)
+    invited_pending = role is None and any(i.get("principal") == session.client.principal for i in invited)
+    desc = room.get("description")
+    summary: JsonObject = {
+        "room_id": str(room["room_id"]),
+        "name": plain(str(room["name"])),
+        "description": plain(desc) if isinstance(desc, str) else None,
+        "history_visibility": str(room["history_visibility"]),
+        "archived": bool(room["archived"]),
+        "revision": int(str(room["revision"])),
+        "role": role,
+        "invited_pending": invited_pending,
+        "members": [{"principal": plain(str(m["principal"])), "role": str(m["role"])} for m in members],
+        "invited": [
+            {
+                "principal": plain(str(i["principal"])),
+                "invited_by": plain(str(i["invited_by"])),
+                "invited_at": plain(str(i["invited_at"])),
+            }
+            for i in invited
+        ],
+        "posts": posts,
+        "unread": unread,
+    }
+    return role, invited_pending, summary
+
+
 def cmd_rooms(session: Session) -> JsonObject:
+    world = session.world()
     report = session.sync()
     rooms: dict[str, JsonObject] = {}
+    room_id_counts: dict[str, tuple[int, int]] = {}
     other = mail_unread = 0
     for post in session.ordered():
         kind, key, label = conversation(post, session.client)
-        if kind == "room":
+        unread_count = 1 if session.unread(post) else 0
+        if kind == "room_id" and post.room_id is not None:
+            prev_p, prev_u = room_id_counts.get(post.room_id, (0, 0))
+            room_id_counts[post.room_id] = (prev_p + 1, prev_u + unread_count)
+        elif kind == "room":
             room = rooms.setdefault(key, {"name": plain(label), "topic": plain(post.topic) if post.topic is not None else None, "posts": 0, "unread": 0})
             room["posts"] = int(str(room["posts"])) + 1
-            room["unread"] = int(str(room["unread"])) + (1 if session.unread(post) else 0)
+            room["unread"] = int(str(room["unread"])) + unread_count
         elif kind == "other":
             other += 1
-        elif session.unread(post):
+        elif unread_count:
             mail_unread += 1
+    hosted_summaries: list[JsonObject] = []
+    next_steps: list[JsonObject] = []
+    rooms_v1 = world.rooms_url is not None
+    if rooms_v1:
+        for hosted in list_rooms(session):
+            rid = str(hosted["room_id"])
+            p_count, u_count = room_id_counts.get(rid, (0, 0))
+            role, invited_pending, summary = _hosted_room_summary(session, hosted, p_count, u_count)
+            if len(next_steps) < 10:
+                if role is not None:
+                    next_steps.append(_build_next_step("room", ["room", "--id", rid], "inspect this persistent room and its posts"))
+                elif invited_pending:
+                    next_steps.append(_build_next_step("room", ["room", "join", "--id", rid], "accept invitation and join this persistent room"))
+                    next_steps.append(_build_next_step("room", ["room", "decline", "--id", rid], "decline this room invitation"))
+            hosted_summaries.append(summary)
+    topic_rooms = sorted(rooms.values(), key=lambda room: (room["topic"] is None, str(room["name"])))
+    for item in topic_rooms:
+        if len(next_steps) >= 10:
+            break
+        topic_val = item.get("topic")
+        argv = ["room", str(topic_val)] if isinstance(topic_val, str) else ["room"]
+        next_steps.append(_build_next_step("room", argv, "read this whole-roster topic room"))
     result = session.base("rooms")
     result.update({
-        "rooms": sorted(rooms.values(), key=lambda room: (room["topic"] is None, str(room["name"]))),
+        "rooms_v1": rooms_v1,
+        "hosted_rooms": hosted_summaries,
+        "rooms": topic_rooms,
         "rooms_notice": ROOMS_NOTICE,
         "roster_known": session.client.roster_known,
         "mail_unread": mail_unread,
         "other_records": other,
         "other_record_notices": _other_record_notices(session),
+        "next": next_steps,
         **report,
     })
     return result
@@ -1979,9 +2229,102 @@ def cmd_room(session: Session, name: str | None, peek: bool = False) -> JsonObje
         "count": len(posts),
         "posts": [session.entry(post) for post in posts],
         "rooms_notice": ROOMS_NOTICE,
+        "next": [_build_next_step("rooms", ["rooms"], "list all rooms and conversations")],
         **report,
     })
     result["marked_read"] = _mark(session, posts, peek)
+    return result
+
+
+def cmd_room_by_id(session: Session, room_id: str, peek: bool = False) -> JsonObject:
+    hosted = get_room(session, room_id)
+    report = session.sync()
+    posts = [post for post in session.ordered() if post.room_id == room_id]
+    unread_count = sum(1 for post in posts if session.unread(post))
+    role, invited_pending, summary = _hosted_room_summary(session, hosted, len(posts), unread_count)
+    next_steps: list[JsonObject] = []
+    if invited_pending:
+        next_steps.append(_build_next_step("room", ["room", "join", "--id", str(hosted["room_id"])], "accept this invitation and join the room"))
+        next_steps.append(_build_next_step("room", ["room", "decline", "--id", str(hosted["room_id"])], "decline this room invitation"))
+    elif role is not None:
+        next_steps.append(_build_next_step("room", ["room", "--id", str(hosted["room_id"]), "--peek"], "re-read this room without marking posts read"))
+        next_steps.append(_build_next_step("rooms", ["rooms"], "return to all rooms and conversations"))
+    notice = (
+        "Persistent room (rooms.v1). Policy is shared_from_join; clients still only read addressed events delivered to their grant."
+        if hosted["history_visibility"] == "shared_from_join"
+        else "Persistent room (rooms.v1). History visibility is addressed_at_send_time: joining does not expose earlier room posts."
+    )
+    result = session.base("room")
+    result.update({
+        "room_id": str(hosted["room_id"]),
+        "name": plain(str(hosted["name"])),
+        "hosted_room": summary,
+        "history_visibility": str(hosted["history_visibility"]),
+        "archived": bool(hosted["archived"]),
+        "members": summary["members"],
+        "invited": summary["invited"],
+        "role": role,
+        "invited_pending": invited_pending,
+        "count": len(posts),
+        "posts": [session.entry(post) for post in posts],
+        "rooms_notice": notice,
+        "next": next_steps,
+        **report,
+    })
+    result["marked_read"] = _mark(session, posts, peek)
+    return result
+
+
+def cmd_room_op(session: Session, payload: JsonObject) -> JsonObject:
+    base = _rooms_endpoint(session)
+    op = {**payload, "version": PROTOCOL_VERSION, "id": f"op:board-{secrets.token_hex(12)}"}
+    raw_bytes = json.dumps(op, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    try:
+        status, raw = session.authorized("POST", base, body=raw_bytes)
+    except SendUncertain:
+        raise BoardError("room_operation_uncertain", "The room operation returned no usable answer.") from None
+    if status not in (200, 201):
+        raise _room_failure(status, raw)
+    body = _decode_object(raw)
+    if body is None:
+        raise BoardError("invalid_room_descriptor", "The host sent a room operation answer this client could not parse.")
+    result = session.base("room")
+    result.update({"sent": True, "requests_sent": 1, "credential_sent": True})
+    op_type = op.get("type")
+    if op_type == "room.decline" and body.get("declined") is True:
+        rid_raw = body.get("room_id")
+        if not valid_room_id(rid_raw):
+            raise BoardError("invalid_room_descriptor", "The host returned a room with an invalid room_id.")
+        result.update({
+            "outcome": "declined",
+            "room_id": str(rid_raw),
+            "declined": True,
+            "next": [_build_next_step("rooms", ["rooms"], "list remaining visible rooms")],
+        })
+        return result
+    if op_type == "room.leave" and body.get("left") is True:
+        rid_raw = body.get("room_id")
+        if not valid_room_id(rid_raw):
+            raise BoardError("invalid_room_descriptor", "The host returned a room with an invalid room_id.")
+        result.update({
+            "outcome": "left",
+            "room_id": str(rid_raw),
+            "left": True,
+            "next": [_build_next_step("rooms", ["rooms"], "list remaining visible rooms")],
+        })
+        return result
+    room = _validate_room_descriptor(body.get("room"), session.scrub)
+    role, invited_pending, summary = _hosted_room_summary(session, room, 0, 0)
+    rid = str(room["room_id"])
+    result.update({
+        "outcome": "updated",
+        "room_id": rid,
+        "room": plain(str(room["name"])),
+        "hosted_room": summary,
+        "role": role,
+        "invited_pending": invited_pending,
+        "next": [_build_next_step("room", ["room", "--id", rid, "--peek"], "inspect updated persistent room state")],
+    })
     return result
 
 
@@ -2053,11 +2396,12 @@ class Draft:
     re: str | None
     text: str
     if_unchanged: bool
+    room_id: str | None = None
 
 
 def build_draft(
     session: Session, *, text: str, to: Sequence[str] = (), everyone: bool = False, room: str | None = None,
-    re: str | None = None, if_unchanged: bool = False,
+    re: str | None = None, if_unchanged: bool = False, room_id: str | None = None,
 ) -> Draft:
     """Validate what the visitor typed. Nothing is sent and nothing is inferred from the parent."""
     client = session.client
@@ -2067,26 +2411,58 @@ def build_draft(
     if plain(spaced, multiline=True) != spaced:
         raise BoardError("invalid_text", "The text holds control or invisible formatting characters. Remove them. Nothing was sent.")
     if client.token and any(client.token in field for field in (
-        text, room or "", re or "", client.principal, *to, *(client.members if everyone else ()),
+        text, room or "", room_id or "", re or "", client.principal, *to, *(client.members if everyone else ()),
     )):
         raise BoardError("credential_in_text", "The draft holds this credential. Nothing was sent.")
+    if room_id is not None and not valid_room_id(room_id):
+        raise BoardError("invalid_room_id", "A persistent room id must match room:<24 lowercase hex digits>. Nothing was sent.")
     if room is not None and (not _clean_line(room, 4 * MAX_ROOM_NAME) or len(room) > MAX_ROOM_NAME or room != room.strip()):
         raise BoardError("invalid_room", f"A room label is 1 to {MAX_ROOM_NAME} plain characters on one line. Nothing was sent.")
     if re is not None and not _clean_line(re):
         raise BoardError("invalid_parent", "The --re value is not a usable event id. Nothing was sent.")
+    if room_id is not None and everyone:
+        raise BoardError("invalid_recipients", "Use --room-id or --all, not both. Nothing was sent.")
     if everyone and to:
         raise BoardError("invalid_recipients", "Use --all or --to, not both. Nothing was sent.")
     if everyone and not client.roster_known:
         raise BoardError("roster_unknown", "The client file lists no other members, so --all has no audience. Use --to. Nothing was sent.")
-    if not everyone and not to:
+    if room_id is None and not everyone and not to:
         raise BoardError("no_recipients", "Say who this is for with --to PRINCIPAL or --all. Nothing was sent.")
-    recipients = [client.principal]
+    recipients = [] if (room_id is not None and not to) else [client.principal]
     for item in (client.members if everyone else to):
         if not _clean_line(item):
             raise BoardError("invalid_recipients", "A recipient is not a usable principal name. Nothing was sent.")
         if item not in recipients:
             recipients.append(item)
-    return Draft(tuple(recipients), room, re, text, if_unchanged)
+    return Draft(tuple(recipients), room, re, text, if_unchanged, room_id=room_id)
+
+
+def resolve_room_draft(
+    session: Session, *, text: str, to: Sequence[str] = (), everyone: bool = False, room: str | None = None,
+    re: str | None = None, if_unchanged: bool = False, room_id: str | None = None,
+) -> Draft:
+    """Validate draft fields and expand/verify explicit active membership when `--room-id` is set."""
+    draft = build_draft(session, text=text, to=to, everyone=everyone, room=room, re=re, if_unchanged=if_unchanged, room_id=room_id)
+    if draft.room_id is None:
+        return draft
+    hosted = get_room(session, draft.room_id)
+    if hosted.get("archived"):
+        raise BoardError("room_archived", "This persistent room is archived and refuses new posts. Nothing was sent.")
+    active = {str(m["principal"]) for m in _items(hosted.get("members"))}
+    if session.client.principal not in active:
+        raise BoardError("not_room_member", f"You are not an active joined member of room {draft.room_id}. Nothing was sent.")
+    if not draft.to:
+        resolved = (session.client.principal, *sorted(m for m in active if m != session.client.principal))
+    else:
+        for reader in draft.to:
+            if reader not in active:
+                raise BoardError(
+                    "not_room_member",
+                    f"{plain(reader)} is not an active joined member of room {draft.room_id}. "
+                    "Invited or former members are not silently included. Nothing was sent.",
+                )
+        resolved = draft.to
+    return Draft(resolved, draft.room, draft.re, draft.text, draft.if_unchanged, room_id=draft.room_id)
 
 
 def _condition(session: Session, draft: Draft) -> JsonObject | None:
@@ -2101,11 +2477,14 @@ def _condition(session: Session, draft: Draft) -> JsonObject | None:
 
 
 def preview_code(session: Session, draft: Draft, condition: JsonObject | None) -> str:
-    basis = json.dumps({
+    basis_obj: JsonObject = {
         "origin": session.client.origin, "world": session.client.world, "from": session.client.principal,
         "to": list(draft.to), "room": draft.room, "re": draft.re, "text": draft.text,
         "if_unchanged": draft.if_unchanged, "condition": condition,
-    }, sort_keys=True, ensure_ascii=True)
+    }
+    if draft.room_id is not None:
+        basis_obj["room_id"] = draft.room_id
+    basis = json.dumps(basis_obj, sort_keys=True, ensure_ascii=True)
     return hashlib.sha256(basis.encode("ascii")).hexdigest()[:12]
 
 
@@ -2174,7 +2553,7 @@ def _sensitive_warnings(origin: str, fields: Sequence[str | None]) -> list[str]:
     ) if found]
 
 
-def _audience_warnings(session: Session, draft: Draft) -> list[str]:
+def _audience_warnings(session: Session, draft: Draft, hosted_room: JsonObject | None = None) -> list[str]:
     """Compare addressed principals only. A topic or roster never establishes a read grant."""
     warnings: list[str] = []
     client, posts = session.client, session.state().posts
@@ -2188,7 +2567,17 @@ def _audience_warnings(session: Session, draft: Draft) -> list[str]:
                 warnings.append("This reply leaves out someone addressed by the original post.")
         else:
             warnings.append("The original audience is unavailable. Check the recipients.")
-    if client.roster_known and any(
+    if hosted_room is not None:
+        invited = _items(hosted_room.get("invited"))
+        if invited:
+            warnings.append(
+                f"{len(invited)} pending invited principal(s) are excluded from this addressed audience until they join."
+            )
+        if hosted_room.get("history_visibility") == "addressed_at_send_time":
+            warnings.append(
+                "Room uses addressed_at_send_time: future joiners will not read this post."
+            )
+    elif client.roster_known and any(
         name and name != client.principal and name not in client.members
         for post in posts.values() if post.kind == MESSAGE_KIND for name in (post.author, *post.to)
     ):
@@ -2229,12 +2618,15 @@ def _audience_delta(session: Session, draft: Draft) -> JsonObject | None:
 
 def _draft_view(session: Session, draft: Draft, condition: JsonObject | None) -> JsonObject:
     client, world = session.client, session.world()
-    probe = Post("", 0, "", MESSAGE_KIND, client.principal, None, draft.to, draft.room, draft.re, draft.text)
+    probe = Post("", 0, "", MESSAGE_KIND, client.principal, None, draft.to, draft.room, draft.re, draft.text, room_id=draft.room_id)
     kind, _, label = conversation(probe, client)
+    hosted_room = get_room(session, draft.room_id) if draft.room_id is not None else None
     basis = (
-        "Matched against current local client roster; roster at send time is unknown."
-        if client.roster_known
-        else "Exact addressed principals; no local roster configured."
+        f"Matched against active joined room members of {draft.room_id} (invited/former principals excluded)."
+        if draft.room_id is not None else
+        ("Matched against current local client roster; roster at send time is unknown."
+         if client.roster_known
+         else "Exact addressed principals; no local roster configured.")
     )
     parent: JsonObject | None = None
     if draft.re is not None:
@@ -2244,19 +2636,40 @@ def _draft_view(session: Session, draft: Draft, condition: JsonObject | None) ->
             "author": plain(found.author) if found is not None else None,
             "note": Post.parent_note(found),
         }
-    unknown = [plain(item) for item in draft.to if client.roster_known and item not in client.members]
-    return {
+    unknown = [] if draft.room_id is not None else [plain(item) for item in draft.to if client.roster_known and item not in client.members]
+    room_audience_delta: JsonObject | None = None
+    if hosted_room is not None:
+        current = {str(m["principal"]) for m in _items(hosted_room.get("members"))}
+        pending_obj = session.state().pending
+        pending_view = pending_obj.get("view") if isinstance(pending_obj, dict) else None
+        prior: set[str] = set()
+        if isinstance(pending_view, dict) and pending_view.get("room_id") == hosted_room.get("room_id"):
+            prior = {str(x) for x in _names_list(pending_view.get("to"))}
+        added = [plain(m) for m in sorted(current) if prior and m not in prior]
+        removed = [plain(m) for m in sorted(prior) if m not in current]
+        room_audience_delta = {
+            "added_members": added,
+            "removed_members": removed,
+            "invited_excluded": [plain(str(i["principal"])) for i in _items(hosted_room.get("invited"))],
+            "room_revision": hosted_room["revision"],
+        }
+    view: JsonObject = {
         "author": plain(client.principal),
         "to": [plain(item) for item in draft.to],
         "who_can_read": visibility_words(world.visibility),
         "room": plain(draft.room) if draft.room is not None else None,
-        "room_note": "The room is a label only. It does not change who can read this post.",
+        "room_id": draft.room_id,
+        "room_note": (
+            f"Persistent room {draft.room_id}: visibility is determined at send time from the explicit recipient list."
+            if hosted_room is not None
+            else "The room is a label only. It does not change who can read this post."
+        ),
         "listed_under": {
             "kind": kind,
             "label": plain(label),
         },
         "classification_basis": basis,
-        "roster_at_send_time_known": False,
+        "roster_at_send_time_known": hosted_room is not None,
         "parent": parent,
         "audience_delta": _audience_delta(session, draft),
         "text": plain(draft.text, multiline=True),
@@ -2266,9 +2679,15 @@ def _draft_view(session: Session, draft: Draft, condition: JsonObject | None) ->
             if condition is not None else None
         ),
         "recipients_not_in_roster": unknown,
-        "audience_warnings": _audience_warnings(session, draft),
-        "sensitive_warnings": _sensitive_warnings(client.origin, (draft.text, draft.room, draft.re, *draft.to)),
+        "audience_warnings": _audience_warnings(session, draft, hosted_room),
+        "sensitive_warnings": _sensitive_warnings(client.origin, (draft.text, draft.room, draft.room_id, draft.re, *draft.to)),
     }
+    if hosted_room is not None and room_audience_delta is not None:
+        view["room_name"] = plain(str(hosted_room["name"]))
+        view["history_visibility"] = str(hosted_room["history_visibility"])
+        view["room_revision"] = hosted_room["revision"]
+        view["room_audience_delta"] = room_audience_delta
+    return view
 
 
 def _preview_next_steps(draft: Draft, code: str) -> list[JsonObject]:
@@ -2277,6 +2696,8 @@ def _preview_next_steps(draft: Draft, code: str) -> list[JsonObject]:
         argv.extend(["--to", reader])
     if draft.room is not None:
         argv.extend(["--room", draft.room])
+    if draft.room_id is not None:
+        argv.extend(["--room-id", draft.room_id])
     if draft.re is not None:
         argv.extend(["--re", draft.re])
     if draft.if_unchanged:
@@ -2312,11 +2733,14 @@ def preview(session: Session, draft: Draft) -> JsonObject:
             "earlier_post_uncertain",
             "An earlier post has an unknown outcome. Run post --retry to send the same bytes again, "
             "or post --discard to give it up. Nothing was sent.",
+            next_steps=_uncertain_next_steps(),
         )
     if pending is None or pending.get("code") != code:
         body: JsonObject = {"text": draft.text}
         if draft.room is not None:
             body["topic"] = draft.room
+        if draft.room_id is not None:
+            body["room_id"] = draft.room_id
         if draft.re is not None:
             body["re"] = draft.re
         record: JsonObject = {
@@ -2385,6 +2809,7 @@ def _conflict(session: Session, pending: JsonObject, result: JsonObject) -> Json
     body = sent.get("body") if isinstance(sent, dict) else None
     if earlier is None:
         pending["status"] = "conflict"
+        result["next"] = [_build_next_step("post", ["post", "--discard"], "drop the conflicted draft locally")]
         result["message"] = (
             "The host says this post id was already used with different bytes, and no post with that id is in your view. "
             "This draft was not recorded and no new id was chosen. Use post --discard to drop the draft."
@@ -2392,7 +2817,8 @@ def _conflict(session: Session, pending: JsonObject, result: JsonObject) -> Json
     else:
         same = isinstance(body, dict) and isinstance(sent, dict) and (
             list(earlier.to) == sent.get("to") and earlier.text == body.get("text")
-            and earlier.topic == body.get("topic") and earlier.re == body.get("re")
+            and earlier.topic == body.get("topic") and earlier.room_id == body.get("room_id")
+            and earlier.re == body.get("re")
         )
         state.pending = None
         result.update({"earlier_event_id": plain(earlier.event_id), "earlier_matches_draft": same})
@@ -2420,6 +2846,17 @@ def send_pending(session: Session) -> JsonObject:
     if warnings and warnings != view.get("sensitive_warnings"):
         raise BoardError("review_required", " ".join(warnings) +
                          " Preview the same draft again before sending. Nothing was sent this time.")
+    if pending.get("status") == "draft" and isinstance(view.get("room_id"), str):
+        hosted = get_room(session, str(view["room_id"]))
+        if hosted.get("archived"):
+            raise BoardError("room_archived", "This persistent room was archived after preview. Nothing was sent.")
+        member_set = {str(m["principal"]) for m in _items(hosted.get("members"))}
+        recipient_left = any(str(item) not in member_set for item in _names_list(view.get("to")))
+        if recipient_left or view.get("room_revision") != hosted.get("revision"):
+            raise BoardError(
+                "room_audience_changed",
+                "Room membership or state changed after preview. Preview this post again (it was not sent).",
+            )
     message_id, raw = str(pending["id"]), str(pending["request_utf8"]).encode("utf-8")
     condition = pending.get("condition")
     headers = (
@@ -2448,6 +2885,7 @@ def send_pending(session: Session) -> JsonObject:
             raise
     result["attempts"] = attempts
     if answer is None:
+        result["next"] = _uncertain_next_steps()
         result["message"] = (
             "The host did not answer. It is not known whether this post was recorded. The same id and the same bytes "
             f"were sent {attempts} times. Run post --retry to send them again. Do not write it as a new post."
@@ -2619,7 +3057,10 @@ def _post_block(entry: JsonObject) -> list[str]:
     flags = ("  (yours)" if entry["own"] else "") + ("  (unread)" if entry["unread"] else "")
     lines.extend(_para(f"From:    {entry['author']}{flags}"))
     lines.extend(_para(f"To:      {_names(entry['to'])}"))
-    lines.extend(_para(f"Room:    {entry['room'] if entry['room'] is not None else NO_TOPIC}   Listed under: {listed['kind']} {listed['label']}"))
+    room_line = f"Room:    {entry['room'] if entry['room'] is not None else NO_TOPIC}   Listed under: {listed['kind']} {listed['label']}"
+    if entry.get("room_id"):
+        room_line += f"   Room ID: {entry['room_id']}"
+    lines.extend(_para(room_line))
     lines.extend(_para(f"When:    {entry['timestamp']} (host time)"))
     lines.extend(_para(f"Post id: {entry['message_id']}"))
     lines.extend(_parent_lines(entry["parent"]))
@@ -2659,7 +3100,20 @@ def _draft_lines(view: JsonObject) -> list[str]:
     lines.extend(_para(f"From:    {view['author']}"))
     lines.extend(_para(f"To:      {_names(view['to'])}"))
     lines.extend(_para(f"Room:    {view['room'] if view['room'] is not None else NO_TOPIC}"))
+    if view.get("room_id"):
+        lines.extend(_para(f"Room ID: {view['room_id']}   History visibility: {view.get('history_visibility')}"))
     lines.extend(_note(view["room_note"], "           "))
+    room_delta = view.get("room_audience_delta")
+    if isinstance(room_delta, dict):
+        invited_ex = _names_list(room_delta.get("invited_excluded"))
+        if invited_ex:
+            lines.extend(_para(f"Invited (excluded until joined): {_names(invited_ex)}"))
+        added_m = _names_list(room_delta.get("added_members"))
+        if added_m:
+            lines.extend(_para(f"Room members added since preview: {_names(added_m)}"))
+        removed_m = _names_list(room_delta.get("removed_members"))
+        if removed_m:
+            lines.extend(_para(f"Room members removed since preview: {_names(removed_m)}"))
     lines.append("  Who can read it:")
     lines.extend(_note(view["who_can_read"], "    "))
     lines.extend(_para(f"Will be listed under: {listed['kind']} {listed['label']}"))
@@ -2689,6 +3143,17 @@ def _draft_lines(view: JsonObject) -> list[str]:
     return lines
 
 
+def _next_lines(value: object) -> list[str]:
+    out: list[str] = []
+    for step in _items(value):
+        argv = [str(part) for part in _names_list(step.get("argv"))]
+        if argv:
+            reason = step.get("reason")
+            suffix = f" ({reason})" if isinstance(reason, str) and reason else ""
+            out.extend(_para(f"Next: {' '.join(argv)}{suffix}", "  "))
+    return out
+
+
 def render(result: JsonObject) -> str:
     """Lay out one result as plain text. It adds no fact that the result does not hold."""
     command = result.get("command")
@@ -2698,6 +3163,7 @@ def render(result: JsonObject) -> str:
         lines.append(f"   (code: {result['code']})")
         if result.get("retry_after_seconds") is not None:
             lines.append(f"   (retry after: {result['retry_after_seconds']} seconds)")
+        lines.extend(_next_lines(result.get("next")))
     elif command == "commands":
         lines.extend(_heading("Commands"))
         for spec in _items(result["commands"]):
@@ -2736,11 +3202,23 @@ def render(result: JsonObject) -> str:
                                        "and read EVENT_ID shows all of it)"))
         lines.append("")
         lines.append("  These are now marked read in your own state file only." if result["marked_read"] else "  Nothing was marked read.")
+        next_steps = _items(result.get("next"))
         if result["next_cursor"] is not None:
-            lines.extend(_para(f"Continue: digest --after {result['next_cursor']}"))
-            lines.append("  or: digest --resume")
+            after_step = next((step for step in next_steps if "--after" in _names_list(step.get("argv"))), None)
+            resume_step = next((step for step in next_steps if "--resume" in _names_list(step.get("argv"))), None)
+            if after_step is not None:
+                after_cmd = " ".join(str(x) for x in _names_list(after_step.get("argv")))
+                lines.extend(_para(f"Continue: {after_cmd}", ""))
+            else:
+                lines.extend(_para(f"Continue: digest --after {result['next_cursor']}", ""))
+            if resume_step is not None:
+                resume_cmd = " ".join(str(x) for x in _names_list(resume_step.get("argv")))
+                lines.extend(_para(f"or: {resume_cmd}"))
+            else:
+                lines.append("  or: digest --resume")
         else:
             lines.append("  Nothing was left out.")
+            lines.extend(_next_lines(next_steps))
         lines.extend(_note(result["digest_notice"]))
     elif command == "welcome":
         lines.extend(_box([
@@ -2841,6 +3319,25 @@ def render(result: JsonObject) -> str:
         lines.extend(_heading(f"Rooms  {result['world']}  you: {result['principal']}"))
         lines.extend(_sync_lines(result))
         lines.extend(_note(result["rooms_notice"]))
+        if result.get("rooms_v1"):
+            hosted = _items(result.get("hosted_rooms"))
+            lines.append("  Persistent rooms (rooms.v1):")
+            if not hosted:
+                lines.append("    No persistent rooms (rooms.v1) are visible.")
+            for index, hr in enumerate(hosted, 1):
+                tags: list[str] = []
+                if hr.get("role"):
+                    tags.append(str(hr["role"]))
+                elif hr.get("invited_pending"):
+                    tags.append("INVITED")
+                if hr.get("archived"):
+                    tags.append("archived")
+                badge = f" [{', '.join(tags)}]" if tags else ""
+                lines.extend(_para(
+                    f"{index:>3}. {hr['name']}{badge}   id: {hr['room_id']}   "
+                    f"history: {hr['history_visibility']}   posts: {hr['posts']}   unread: {hr['unread']}",
+                    "  ",
+                ))
         rooms = _items(result["rooms"])
         if not result["roster_known"]:
             lines.extend(_note("Your client file lists no other members, so no post can be placed in a room. See Mail."))
@@ -2851,11 +3348,33 @@ def render(result: JsonObject) -> str:
         lines.append(f"  Unread in Mail: {result['mail_unread']}.  Other records not shown here: {result['other_records']}.")
         for notice in _items(result.get("other_record_notices")):
             lines.extend(_para(f"notice ({notice['kind']}, seq {notice['sequence']}): {notice['event_id']} by {notice['author']}"))
+        lines.extend(_next_lines(result.get("next")))
+    elif command == "room" and result.get("outcome") in ("updated", "declined", "left"):
+        lines.extend(_heading(f"Room {result.get('room_id', '')}"))
+        outcome_val = result.get("outcome")
+        if outcome_val == "declined":
+            lines.extend(_para(f"Declined invitation to {result.get('room_id')}.", ""))
+        elif outcome_val == "left":
+            lines.extend(_para(f"Left room {result.get('room_id')}.", ""))
+        else:
+            lines.extend(_para(f"Updated room {result.get('room')} ({result.get('room_id')}).", ""))
+        lines.extend(_next_lines(result.get("next")))
     elif command in ("room", "mail") and "posts" in result:
-        title = f"Room {result['name']}" if command == "room" else f"Conversation with exactly: {_names(result['audience'])}"
+        if command == "room" and "hosted_room" in result:
+            title = f"Persistent room {result['name']} ({result['room_id']})"
+        else:
+            title = f"Room {result['name']}" if command == "room" else f"Conversation with exactly: {_names(result['audience'])}"
         lines.extend(_heading(title))
         lines.extend(_sync_lines(result))
         if command == "room":
+            if "hosted_room" in result:
+                role_text = str(result["role"]) if result.get("role") else ("INVITED" if result.get("invited_pending") else "none")
+                lines.extend(_para(f"Role: {role_text}   History visibility: {result.get('history_visibility')}   Archived: {'yes' if result.get('archived') else 'no'}"))
+                members_list = [f"{m['principal']} ({m['role']})" for m in _items(result.get("members"))]
+                lines.extend(_para(f"Members: {_names(members_list)}"))
+                invited_list = [str(i["principal"]) for i in _items(result.get("invited"))]
+                if invited_list:
+                    lines.extend(_para(f"Invited: {_names(invited_list)}"))
             lines.extend(_note(result["rooms_notice"]))
         elif result["privacy_note"] is not None:
             lines.extend(_note(result["privacy_note"]))
@@ -2864,6 +3383,8 @@ def render(result: JsonObject) -> str:
         for entry in _items(result["posts"]):
             lines.extend(_post_block(entry))
         lines.append("  These are now marked read in your own state file only." if result["marked_read"] else "  Nothing was marked read.")
+        if command == "room":
+            lines.extend(_next_lines(result.get("next")))
     elif command == "mail":
         lines.extend(_heading(f"Mail  {result['world']}  you: {result['principal']}"))
         lines.extend(_sync_lines(result))
@@ -2903,6 +3424,7 @@ def render(result: JsonObject) -> str:
             lines.append(f"  (code: {result['code']})")
             if result.get("retry_after_seconds") is not None:
                 lines.append(f"  (retry after: {result['retry_after_seconds']} seconds)")
+        lines.extend(_next_lines(result.get("next")))
     pacing = result.get("pacing")
     if isinstance(pacing, dict):
         lines.extend(_pacing_lines(pacing))
@@ -2922,6 +3444,8 @@ def failure(command: str, error: BoardError) -> JsonObject:
     result: JsonObject = {"board": BOARD_FORMAT, "command": command, "outcome": "failed", "code": error.code, "message": error.message}
     if error.retry_after_seconds is not None:
         result["retry_after_seconds"] = error.retry_after_seconds
+    if error.next_steps:
+        result["next"] = list(error.next_steps)
     return result
 
 
@@ -3173,9 +3697,30 @@ COMMANDS: tuple[CommandSpec, ...] = (
         Flag("--resume", None, "start where the last digest stopped, kept in the state file"),
         PEEK,
     )),
-    CommandSpec("rooms", (("", "topics in your view, with counts"),), "local_state", True, True, READING),
-    CommandSpec("room", (("[NAME] [--peek]", "posts in one topic; omit NAME for posts without a topic"),),
-        "local_state", True, True, READING, (PEEK,), (Positional("name", False, "topic; omit for posts without a topic"),)),
+    CommandSpec("rooms", (("", "topics and persistent rooms (rooms.v1) in your view, with counts"),), "local_state", True, True, READING),
+    CommandSpec("room", (
+        ("[NAME] [--peek]", "posts in one whole-roster topic; omit NAME for posts without a topic"),
+        ("--id ROOM_ID [--peek]", "inspect a persistent room (rooms.v1) by room_id and read its posts"),
+        ("create NAME [--description TEXT] [--history-visibility POLICY]", "create a persistent room (rooms.v1)"),
+        ("invite --id ROOM_ID --to PRINCIPAL", "invite a principal to a persistent room"),
+        ("join --id ROOM_ID", "accept an invitation to a persistent room"),
+        ("decline --id ROOM_ID", "decline a persistent room invitation"),
+        ("leave --id ROOM_ID", "leave a persistent room"),
+        ("rename --id ROOM_ID NAME", "rename a persistent room without changing its room_id"),
+        ("archive --id ROOM_ID", "archive a persistent room"),
+        ("remove --id ROOM_ID --to PRINCIPAL", "remove a member from a persistent room"),
+        ("role --id ROOM_ID --to PRINCIPAL --role steward|member", "set a persistent room member role"),
+    ), "local_state", True, True, READING, (
+        PEEK,
+        Flag("--id", "ROOM_ID", "explicit persistent room id (rooms.v1)"),
+        Flag("--description", "TEXT", "optional description when creating a persistent room"),
+        Flag("--history-visibility", "POLICY", "addressed_at_send_time (default) or shared_from_join"),
+        Flag("--to", "PRINCIPAL", "target principal for invite, remove, or role"),
+        Flag("--role", "ROLE", "steward or member role for room role"),
+    ), (
+        Positional("name", False, "topic or subcommand (create|invite|join|decline|leave|rename|archive|remove|role)"),
+        Positional("value", False, "room name for create or rename"),
+    )),
     CommandSpec("mail", (("[--with PRINCIPAL]... [--audience PRINCIPAL]... [--peek]",
         "conversations, or the one with exactly these principals"),), "local_state", True, True, READING, (
         Flag("--with", "PRINCIPAL", "a principal in the conversation besides you", repeatable=True),
@@ -3185,7 +3730,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec("read", (("EVENT_ID [--peek]", "one post in full"),), "local_state", True, True, READING,
         (PEEK,), (Positional("event_id", True, "the event id exactly"),)),
     CommandSpec("post", (
-        ("--text TEXT (--to PRINCIPAL... | --all) [--room NAME] [--re EVENT_ID] [--if-unchanged] [--confirm CODE]",
+        ("--text TEXT (--to PRINCIPAL... | --all | --room-id ROOM_ID) [--room NAME] [--re EVENT_ID] [--if-unchanged] [--confirm CODE]",
             "preview a post; record it only with --confirm CODE"),
         ("--retry", "send the same id and bytes of a post whose outcome is unknown"),
         ("--discard", "drop the pending post locally"),
@@ -3194,6 +3739,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
         Flag("--to", "PRINCIPAL", "a recipient; you are always one", repeatable=True),
         Flag("--all", None, "every member in the roster"),
         Flag("--room", "NAME", "a room label; it changes nobody's access"),
+        Flag("--room-id", "ROOM_ID", "post scoped to a persistent room (rooms.v1)"),
         Flag("--re", "EVENT_ID", "the post this one replies to"),
         Flag("--if-unchanged", None, "record only if nothing in your view changed since your last read"),
         Flag("--confirm", "CODE", "the code from the preview of this exact post"),
@@ -3214,7 +3760,8 @@ def validate_next_argv(argv: Sequence[str]) -> None:
     if spec is None:
         raise BoardError("invalid_next", f"Unknown command in next step: {cmd_name}")
     allowed_flags = {flag.name: flag for flag in (*spec.flags, *GLOBAL_FLAGS)}
-    positional = 0
+    flags: list[tuple[str, str | None]] = []
+    positionals: list[str] = []
     idx = 1
     while idx < len(argv):
         arg = str(argv[idx])
@@ -3226,13 +3773,86 @@ def validate_next_argv(argv: Sequence[str]) -> None:
                 idx += 1
                 if idx >= len(argv):
                     raise BoardError("invalid_next", f"Missing value for {arg} on command {cmd_name}.")
+                flags.append((arg, str(argv[idx])))
+            else:
+                flags.append((arg, None))
         else:
-            positional += 1
+            positionals.append(arg)
         idx += 1
     least = sum(1 for item in spec.positional if item.required)
     most = len(spec.positional)
-    if positional < least or positional > most:
-        raise BoardError("invalid_next", f"Positional count {positional} out of bounds for {cmd_name}.")
+    if len(positionals) < least or len(positionals) > most:
+        raise BoardError("invalid_next", f"Positional count {len(positionals)} out of bounds for {cmd_name}.")
+
+    def has(name: str) -> bool:
+        return any(flag == name for flag, _ in flags)
+
+    def first_val(name: str) -> str | None:
+        return next((val for flag, val in flags if flag == name), None)
+
+    if cmd_name == "post":
+        mode_retry, mode_discard = has("--retry"), has("--discard")
+        if mode_retry and mode_discard:
+            raise BoardError("invalid_next", "post cannot combine --retry and --discard")
+        if mode_retry or mode_discard:
+            if any(has(other) for other in ("--text", "--to", "--all", "--room", "--room-id", "--re", "--if-unchanged", "--confirm")):
+                raise BoardError("invalid_next", "post --retry/--discard cannot combine with compose flags")
+        else:
+            if not has("--text"):
+                raise BoardError("invalid_next", "post requires --text")
+            has_all, has_to, has_room_id = has("--all"), has("--to"), has("--room-id")
+            if (not has_all and not has_to and not has_room_id) or (has_all and (has_to or has_room_id)):
+                raise BoardError("invalid_next", "post requires --all or explicit --to / --room-id audience")
+            rid = first_val("--room-id")
+            if rid is not None and not valid_room_id(rid):
+                raise BoardError("invalid_next", f"Invalid --room-id in next step: {rid}")
+    elif cmd_name == "digest":
+        if has("--after") and has("--resume"):
+            raise BoardError("invalid_next", "digest cannot combine --after and --resume")
+        max_posts_raw = first_val("--max-posts")
+        if max_posts_raw is not None and (not re.fullmatch(r"[0-9]{1,10}", max_posts_raw) or not 1 <= int(max_posts_raw) <= DIGEST_MAX_POSTS):
+            raise BoardError("invalid_next", "digest --max-posts out of range")
+        max_bytes_raw = first_val("--max-bytes")
+        if max_bytes_raw is not None and (not re.fullmatch(r"[0-9]{1,10}", max_bytes_raw) or not DIGEST_MIN_BYTES <= int(max_bytes_raw) <= DIGEST_MAX_BYTES):
+            raise BoardError("invalid_next", "digest --max-bytes out of range")
+    elif cmd_name == "room":
+        rid = first_val("--id")
+        if rid is not None and not valid_room_id(rid):
+            raise BoardError("invalid_next", f"Invalid --id in room next step: {rid}")
+        role = first_val("--role")
+        if role is not None and role not in ("steward", "member"):
+            raise BoardError("invalid_next", "room --role must be steward or member")
+        vis = first_val("--history-visibility")
+        if vis is not None and vis not in ("addressed_at_send_time", "shared_from_join"):
+            raise BoardError("invalid_next", "room --history-visibility invalid")
+        sub = positionals[0] if positionals else None
+        if sub == "create":
+            if len(positionals) != 2 or not positionals[1].strip() or any(has(f) for f in ("--id", "--to", "--role", "--peek")):
+                raise BoardError("invalid_next", "room create requires NAME without --id/--to/--role/--peek")
+        elif sub in ("join", "decline", "leave", "archive"):
+            if len(positionals) != 1 or not has("--id") or any(has(f) for f in ("--to", "--role", "--description", "--history-visibility", "--peek")):
+                raise BoardError("invalid_next", "room join|decline|leave|archive requires --id only")
+        elif sub in ("invite", "remove"):
+            if len(positionals) != 1 or not has("--id") or not has("--to") or any(has(f) for f in ("--role", "--description", "--history-visibility", "--peek")):
+                raise BoardError("invalid_next", "room invite|remove requires --id and --to")
+        elif sub == "role":
+            if len(positionals) != 1 or not has("--id") or not has("--to") or not has("--role") or any(has(f) for f in ("--description", "--history-visibility", "--peek")):
+                raise BoardError("invalid_next", "room role requires --id, --to, and --role")
+        elif sub == "rename":
+            if len(positionals) != 2 or not positionals[1].strip() or not has("--id") or any(has(f) for f in ("--to", "--role", "--description", "--history-visibility", "--peek")):
+                raise BoardError("invalid_next", "room rename requires --id and NAME")
+        else:
+            if any(has(f) for f in ("--to", "--role", "--description", "--history-visibility")) or (has("--id") and positionals) or len(positionals) > 1:
+                raise BoardError("invalid_next", "room read takes either [NAME] or --id ROOM_ID")
+    elif cmd_name == "mail":
+        if has("--with") and has("--audience"):
+            raise BoardError("invalid_next", "mail cannot combine --with and --audience")
+    elif cmd_name == "export":
+        if not has("--out"):
+            raise BoardError("invalid_next", "export requires --out")
+        fmt = first_val("--format")
+        if fmt is not None and fmt not in ("plain", "bundle"):
+            raise BoardError("invalid_next", "export --format must be plain or bundle")
 
 
 def _build_next_step(command: str, argv: list[str], reason: str) -> JsonObject:
@@ -3309,14 +3929,82 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _run_room(session: Session, args: argparse.Namespace) -> JsonObject:
+    sub = getattr(args, "name", None)
+    val = getattr(args, "value", None)
+    rid = getattr(args, "id", None)
+    desc = getattr(args, "description", None)
+    vis = getattr(args, "history_visibility", None)
+    to = getattr(args, "to", None)
+    role = getattr(args, "role", None)
+    if sub not in ROOM_OP_VERBS:
+        if val is not None or any(item is not None for item in (desc, vis, to, role)):
+            raise BoardError("usage", "Room read accepts either [NAME] or --id ROOM_ID with optional --peek. Nothing was sent.")
+        if rid is not None:
+            if sub is not None:
+                raise BoardError("usage", "Pass either --id ROOM_ID or topic NAME, not both. Nothing was sent.")
+            return cmd_room_by_id(session, str(rid), args.peek)
+        return cmd_room(session, sub, args.peek)
+    if args.peek:
+        raise BoardError("usage", "--peek cannot be combined with persistent room operations. Nothing was sent.")
+    if sub == "create":
+        if not isinstance(val, str) or not val.strip():
+            raise BoardError("usage", "room create requires NAME. Nothing was sent.")
+        if any(item is not None for item in (rid, to, role)):
+            raise BoardError("usage", "room create accepts only NAME [--description TEXT] [--history-visibility POLICY]. Nothing was sent.")
+        if vis is not None and vis not in ("addressed_at_send_time", "shared_from_join"):
+            raise BoardError("usage", "--history-visibility must be addressed_at_send_time or shared_from_join. Nothing was sent.")
+        payload: JsonObject = {"type": "room.create", "name": val}
+        if desc is not None:
+            payload["description"] = desc
+        if vis is not None:
+            payload["history_visibility"] = vis
+        return cmd_room_op(session, payload)
+    if rid is None or not valid_room_id(rid):
+        raise BoardError("invalid_room_id", "A valid --id room:<24 hex> is required for this room operation. Nothing was sent.")
+    if sub == "rename":
+        if not isinstance(val, str) or not val.strip() or any(item is not None for item in (desc, vis, to, role)):
+            raise BoardError("usage", "room rename requires --id ROOM_ID and NAME. Nothing was sent.")
+        return cmd_room_op(session, {"type": "room.rename", "room_id": str(rid), "name": val})
+    if val is not None or desc is not None or vis is not None:
+        raise BoardError("usage", f"room {sub} does not take positional text, --description, or --history-visibility. Nothing was sent.")
+    if sub in ("join", "decline", "leave", "archive"):
+        if to is not None or role is not None:
+            raise BoardError("usage", f"room {sub} takes only --id ROOM_ID. Nothing was sent.")
+        if sub == "join":
+            return cmd_room_op(session, {"type": "room.member_state", "room_id": str(rid), "state": "joined"})
+        op_kind = {"decline": "room.decline", "leave": "room.leave", "archive": "room.archive"}[str(sub)]
+        return cmd_room_op(session, {"type": op_kind, "room_id": str(rid)})
+    if not isinstance(to, str) or not to:
+        raise BoardError("usage", f"room {sub} requires --to PRINCIPAL. Nothing was sent.")
+    if sub in ("invite", "remove"):
+        if role is not None:
+            raise BoardError("usage", f"room {sub} does not take --role. Nothing was sent.")
+        if sub == "invite":
+            return cmd_room_op(session, {"type": "room.invite", "room_id": str(rid), "target_principal": to})
+        return cmd_room_op(session, {"type": "room.member_state", "room_id": str(rid), "state": "removed", "target_principal": to})
+    if role not in ("steward", "member"):
+        raise BoardError("usage", "room role requires --role steward or member. Nothing was sent.")
+    return cmd_room_op(session, {
+        "type": "room.member_state", "room_id": str(rid), "state": "role_updated", "target_principal": to, "role": role,
+    })
+
+
 def _run_post(session: Session, args: argparse.Namespace) -> JsonObject:
     if args.retry or args.discard:
-        if args.text is not None or args.confirm is not None or (args.retry and args.discard):
+        if (
+            args.text is not None or args.confirm is not None or args.to or args.all
+            or args.room is not None or args.room_id is not None or args.re is not None
+            or args.if_unchanged or (args.retry and args.discard)
+        ):
             raise BoardError("invalid_arguments", "Use --retry or --discard alone. Nothing was sent.")
         return retry(session) if args.retry else discard(session)
     if args.text is None:
         raise BoardError("empty_text", "There is no text to post. Pass --text. Nothing was sent.")
-    draft = build_draft(session, text=args.text, to=args.to, everyone=args.all, room=args.room, re=args.re, if_unchanged=args.if_unchanged)
+    draft = resolve_room_draft(
+        session, text=args.text, to=args.to, everyone=args.all, room=args.room,
+        re=args.re, if_unchanged=args.if_unchanged, room_id=args.room_id,
+    )
     return confirm(session, draft, args.confirm) if args.confirm is not None else preview(session, draft)
 
 
@@ -3343,7 +4031,7 @@ def run(session: Session, args: argparse.Namespace) -> JsonObject:
     if command == "rooms":
         return cmd_rooms(session)
     if command == "room":
-        return cmd_room(session, args.name, args.peek)
+        return _run_room(session, args)
     if command == "mail":
         if args.with_ and args.audience:
             raise BoardError("invalid_arguments", "Use --with or --audience, not both. Nothing was sent.")
@@ -3352,6 +4040,54 @@ def run(session: Session, args: argparse.Namespace) -> JsonObject:
     if command == "read":
         return cmd_read(session, args.event_id, args.peek)
     return _run_post(session, args)
+
+
+def _consume_opt(arguments: Sequence[str], idx: int, flag_map: dict[str, Flag], out: list[str]) -> int:
+    arg = arguments[idx]
+    flag = flag_map.get(arg.split("=", 1)[0]) if arg.startswith("--") else None
+    out.append(arg)
+    idx += 1
+    if "=" not in arg and flag is not None and flag.value is not None and idx < len(arguments):
+        out.append(arguments[idx])
+        idx += 1
+    return idx
+
+
+def _normalize_cli_args(arguments: Sequence[str]) -> list[str]:
+    """Place options before positionals for a known command so Python 3.11 argparse handles optional positionals."""
+    global_map = {flag.name: flag for flag in GLOBAL_FLAGS}
+    pre_opts: list[str] = []
+    idx = 0
+    cmd_name: str | None = None
+    while idx < len(arguments):
+        arg = arguments[idx]
+        if arg == "--":
+            return list(arguments)
+        if arg.startswith("--") or (arg.startswith("-") and len(arg) > 1):
+            idx = _consume_opt(arguments, idx, global_map, pre_opts)
+            continue
+        if arg in COMMAND_TABLE:
+            cmd_name = arg
+            idx += 1
+            break
+        return list(arguments)
+    if cmd_name is None:
+        return list(arguments)
+    allowed = {**global_map, **{flag.name: flag for flag in COMMAND_TABLE[cmd_name].flags}}
+    cmd_opts: list[str] = []
+    positionals: list[str] = []
+    trailing: list[str] = []
+    while idx < len(arguments):
+        arg = arguments[idx]
+        if arg == "--":
+            trailing = list(arguments[idx:])
+            break
+        if arg.startswith("--") or (arg.startswith("-") and len(arg) > 1):
+            idx = _consume_opt(arguments, idx, allowed, cmd_opts)
+            continue
+        positionals.append(arg)
+        idx += 1
+    return [*pre_opts, cmd_name, *cmd_opts, *positionals, *trailing]
 
 
 def main(
@@ -3363,7 +4099,7 @@ def main(
     source = stdin if stdin is not None else sys.stdin
     arguments = list(sys.argv[1:] if argv is None else argv)
     try:
-        args, extra = build_parser().parse_known_args(arguments)
+        args, extra = build_parser().parse_known_args(_normalize_cli_args(arguments))
         if extra:
             if args.command == "mail" and all(not part.startswith("-") for part in extra):
                 raise UsageError("Use mail --with PRINCIPAL to open a conversation. Repeat --with for each other participant")
@@ -3407,8 +4143,10 @@ def main(
                 return line.rstrip("\r\n")
 
             return run_menu(session, ask, lambda text: write(out, paint(text, color), token))
+        room_sending = command == "room" and getattr(args, "name", None) in ROOM_OP_VERBS
         session.guard(
-            str(command), sending=command == "post" and (bool(args.retry) or args.confirm is not None),
+            str(command),
+            sending=(command == "post" and (bool(args.retry) or args.confirm is not None)) or room_sending,
             discarding=command == "post" and bool(args.discard),
             offline=command == "export" and (getattr(args, "format", None) or "plain") == "plain",
         )

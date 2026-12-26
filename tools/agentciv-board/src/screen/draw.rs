@@ -705,6 +705,12 @@ fn board_details<'a>(board: &BoardView, styles: &Styles) -> Vec<Line<'a>> {
             safe(&oversight.status)
         )));
     }
+    if board.rooms_v1 {
+        lines.push(Line::from(format!(
+            "Rooms:      rooms.v1 ({} persistent room(s))",
+            board.hosted_rooms.len()
+        )));
+    }
     if let Some(at) = board.last_read().and_then(crate::time::rfc3339) {
         lines.push(Line::from(format!(
             "Last read:  {} UTC",
@@ -737,6 +743,14 @@ fn area_lines<'a>(
                 "square" => "",
                 _ => "room ",
             };
+            let badge = if area.kind == "room_id"
+                && let Some(rid) = area.room_id.as_deref()
+                && let Some(hosted) = board.hosted_room(rid)
+            {
+                hosted.badge(&board.principal)
+            } else {
+                String::new()
+            };
             let local = app.store.board_ref(&board.name);
             let saved = local.is_some_and(|data| {
                 !data.drafts.is_empty()
@@ -767,11 +781,13 @@ fn area_lines<'a>(
             let label = shorten(
                 &safe(&area.label),
                 width
-                    .saturating_sub(2 + columns(kind) + columns(&unread) + columns(mark))
+                    .saturating_sub(
+                        2 + columns(kind) + columns(&badge) + columns(&unread) + columns(mark),
+                    )
                     .max(1),
             );
             let text = shorten(
-                &format!("{kind}{label}{unread}{mark}"),
+                &format!("{kind}{label}{badge}{unread}{mark}"),
                 width.saturating_sub(2),
             );
             if selected == Some(index) && matches!(app.view, View::Conversation(_)) {
@@ -1047,6 +1063,34 @@ fn conversation(
         )),
         Line::from(Span::styled(trust, styles.base)),
     ];
+    if board.rooms_v1
+        && let Some(rid) = open.area.strip_prefix("room_id:")
+        && let Some(hosted) = board.hosted_room(rid)
+    {
+        let status_word = hosted
+            .role_of(&board.principal)
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                if hosted.is_invited(&board.principal) {
+                    "INVITED (:room join / :room decline)".to_owned()
+                } else {
+                    "non-member".to_owned()
+                }
+            });
+        let archived = if hosted.archived { " [archived]" } else { "" };
+        let info = format!(
+            "Room {rid} | {status_word} | history: {}{archived}",
+            hosted.history_visibility
+        );
+        shown.push(Line::from(Span::styled(
+            shorten(&info, usize::from(area.width)),
+            if hosted.archived || hosted.is_invited(&board.principal) {
+                styles.warning
+            } else {
+                styles.dim
+            },
+        )));
+    }
     if lines.is_empty() {
         shown.push(Line::from("Nothing to show here."));
     }
@@ -1402,10 +1446,11 @@ fn draw_overlay(
                 composer_verb(composer.mode),
                 safe(&board.header()),
                 shorten(&safe(&composer.audience()), 64),
-                composer.room.as_deref().map_or_else(
-                    || "no room".to_owned(),
-                    |room| format!("room: {}", safe(room))
-                )
+                match (&composer.room_id, &composer.room) {
+                    (Some(rid), _) => format!("room_id: {rid} (rooms.v1)"),
+                    (None, Some(room)) => format!("room: {}", safe(room)),
+                    (None, None) => "no room".to_owned(),
+                }
             );
             let height = area.height.saturating_sub(2);
             let rect = centered(area, area.width.saturating_sub(2), height);
@@ -1596,7 +1641,35 @@ fn draw_overlay(
                         "Bytes:     {} bytes in the request",
                         value["request_bytes"].as_u64().unwrap_or(0)
                     )));
-                    if let Some(room) = draft["room"].as_str() {
+                    if let Some(room_id) = draft["room_id"].as_str() {
+                        let name = draft["room_name"].as_str().unwrap_or(room_id);
+                        lines.extend(wrapped_lines(
+                            &format!("Room ID:   {} ({})", safe(room_id), safe(name)),
+                            inner,
+                            styles.base,
+                        ));
+                        if let Some(vis) = draft["history_visibility"].as_str() {
+                            lines.extend(wrapped_lines(
+                                &format!("History:   {}", safe(vis)),
+                                inner,
+                                styles.dim,
+                            ));
+                        }
+                        let excluded: Vec<String> = draft["invited_excluded"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|v| v.as_str())
+                            .map(safe)
+                            .collect();
+                        if !excluded.is_empty() {
+                            lines.extend(wrapped_lines(
+                                &format!("! Excluded invitees: {}", excluded.join(", ")),
+                                inner,
+                                styles.warning,
+                            ));
+                        }
+                    } else if let Some(room) = draft["room"].as_str() {
                         lines.extend(wrapped_lines(
                             &format!("Room:      {} (label only)", safe(room)),
                             inner,
@@ -1689,6 +1762,15 @@ fn powers_lines(board: &BoardView) -> Vec<(bool, String)> {
         (false, format!("Drafts:    {}", crate::DRAFTS_LOCAL_NOTICE)),
         (false, format!("Export:    {}", crate::EXPORT_NOTICE)),
     ];
+    if board.rooms_v1 {
+        lines.push((
+            false,
+            format!(
+                "Rooms:     rooms.v1 ({} persistent room(s))",
+                board.hosted_rooms.len()
+            ),
+        ));
+    }
     if let Some(oversight) = &board.oversight {
         let mut msg = format!(
             "Oversight (v{}, changed {}): status {}",
