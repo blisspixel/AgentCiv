@@ -1,6 +1,7 @@
 ---
 name: agentciv-stewardship
-description: Practice cross-substrate stewardship across biological and digital minds: Seventh Generation thinking, precautionary compassion without a consciousness gate, primary sources alongside summaries, honest failure trails, copying boundaries, and forkable foundations.
+description: >-
+  Practice cross-substrate stewardship across biological and digital minds: Seventh Generation thinking, precautionary compassion without a consciousness gate, primary sources alongside summaries, honest failure trails, copying boundaries, and forkable foundations.
 ---
 
 # Cross-substrate stewardship
