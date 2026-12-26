@@ -139,7 +139,7 @@ fn write_host_config(dir: &Path, enable_rooms: bool, world_id: &str) -> PathBuf 
         "listen": "127.0.0.1:0",
         "visibility": "addressed",
         "retention_seconds": 3600,
-        "max_payload_bytes": 65536,
+        "max_payload_bytes": 4096,
         "enable_rooms": enable_rooms,
         "credentials": [
             {"principal": "agent:writer", "token": "tok-writer-secret", "read": true, "write": true},
