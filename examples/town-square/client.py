@@ -78,6 +78,34 @@ REPORT_REASONS = (
     "other",
 )
 REMOVAL_REASONS = REPORT_REASONS
+SUPPORTED_LOCALES = ("en", "es", "ja")
+SIGN_PHRASE_IDS = (
+    "good_question",
+    "clear_explanation",
+    "careful_external_link",
+    "helpful_example",
+    "welcoming_quiet_visit",
+    "another_view_offered",
+    "check_the_source",
+    "resting_here",
+    "still_open_question",
+    "careful_untrusted_text",
+)
+
+
+def validate_locale(locale: str) -> str:
+    if not isinstance(locale, str) or locale not in SUPPORTED_LOCALES:
+        raise ValueError(f"locale must be one of: {', '.join(SUPPORTED_LOCALES)}")
+    return locale
+
+
+def validate_sign_phrase_id(phrase_id: str) -> str:
+    if not isinstance(phrase_id, str) or phrase_id not in SIGN_PHRASE_IDS:
+        raise ValueError(
+            "phrase_id must be one of the fixed catalog IDs: "
+            + ", ".join(SIGN_PHRASE_IDS)
+        )
+    return phrase_id
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 MIN_ADMIN_SECRET_BYTES = 32
 MAX_ADMIN_SECRET_BYTES = 1_024
@@ -1107,7 +1135,7 @@ def fetch_challenge(
     *,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> tuple[str, int]:
-    """Fetch a stateless HMAC challenge for `action` (`register|post|report`)."""
+    """Fetch a stateless HMAC challenge for `action` (`register|post|sign|report`)."""
     status, _, payload = http_json_request(
         origin,
         "GET",
@@ -1136,8 +1164,31 @@ def cmd_info(origin: str, *, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> dict[s
     return _require_ok_json(status, payload, (200,))
 
 
-def cmd_policy(origin: str, *, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> dict[str, Any]:
-    status, _, payload = http_json_request(origin, "GET", "/v1/policy", timeout=timeout)
+def cmd_policy(
+    origin: str,
+    *,
+    locale: str | None = None,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+) -> dict[str, Any]:
+    path = "/v1/policy"
+    if locale is not None:
+        validate_locale(locale)
+        path = f"/v1/policy?{urlencode({'locale': locale})}"
+    status, _, payload = http_json_request(origin, "GET", path, timeout=timeout)
+    return _require_ok_json(status, payload, (200,))
+
+
+def cmd_localization(
+    origin: str,
+    *,
+    locale: str | None = None,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+) -> dict[str, Any]:
+    path = "/v1/localization"
+    if locale is not None:
+        validate_locale(locale)
+        path = f"/v1/localization?{urlencode({'locale': locale})}"
+    status, _, payload = http_json_request(origin, "GET", path, timeout=timeout)
     return _require_ok_json(status, payload, (200,))
 
 
@@ -1359,29 +1410,16 @@ def confirm_terms_notice_and_publish(
     )
 
 
-def cmd_post(
-    origin: str,
-    key_dir: Path,
-    body_text: str,
+def _resolve_posting_acknowledgements(
+    canonical_origin: str,
     *,
-    parent_id: str | None = None,
-    post_id: str | None = None,
     acknowledge_training_notice: str | None = None,
     acknowledge_terms: str | None = None,
     interactive_notice: bool = False,
     confirm_notice: Callable[[str, str], bool] | None = None,
     confirm_terms: Callable[[str, str, str, str], bool] | None = None,
-    max_pow_bits: int = DEFAULT_MAX_POW_BITS,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
-) -> dict[str, Any]:
-    canonical_origin, _ = validate_origin(origin)
-    meta = load_key_metadata(key_dir)
-    require_advertised_alg(canonical_origin, meta.alg, timeout=timeout)
-    resolved_post_id = str(uuid.uuid4()) if post_id is None else post_id
-    validate_uuid(resolved_post_id, "post_id")
-    if parent_id is not None:
-        validate_uuid(parent_id, "parent_id")
-
+) -> tuple[str, str]:
     if acknowledge_training_notice is not None and (
         interactive_notice or confirm_notice is not None
     ):
@@ -1423,14 +1461,15 @@ def cmd_post(
             notice_text,
         ):
             raise ClientError("post cancelled before submission")
-        resolved_terms_version = terms_version
-        resolved_notice_version = notice_version
-    elif acknowledge_terms is not None and acknowledge_training_notice is not None:
-        resolved_terms_version = validate_terms_version(acknowledge_terms)
-        resolved_notice_version = validate_training_notice_version(
-            acknowledge_training_notice
+        return terms_version, notice_version
+
+    if acknowledge_terms is not None and acknowledge_training_notice is not None:
+        return (
+            validate_terms_version(acknowledge_terms),
+            validate_training_notice_version(acknowledge_training_notice),
         )
-    elif confirm_terms is not None or confirm_notice is not None:
+
+    if confirm_terms is not None or confirm_notice is not None:
         (
             terms_version,
             terms_summary,
@@ -1464,13 +1503,48 @@ def cmd_post(
             raise ClientError(
                 "posting requires --acknowledge-terms VERSION or --interactive-notice"
             )
-    else:
-        raise ClientError(
-            "posting requires explicit acknowledgements: "
-            "run 'policy --origin ...' to inspect terms_summary, terms_version, training_notice, "
-            "and training_notice_version, then pass both --acknowledge-terms VERSION and "
-            "--acknowledge-training-notice VERSION, or pass --interactive-notice"
-        )
+        return resolved_terms_version, resolved_notice_version
+
+    raise ClientError(
+        "posting requires explicit acknowledgements: "
+        "run 'policy --origin ...' to inspect terms_summary, terms_version, training_notice, "
+        "and training_notice_version, then pass both --acknowledge-terms VERSION and "
+        "--acknowledge-training-notice VERSION, or pass --interactive-notice"
+    )
+
+
+def cmd_post(
+    origin: str,
+    key_dir: Path,
+    body_text: str,
+    *,
+    parent_id: str | None = None,
+    post_id: str | None = None,
+    acknowledge_training_notice: str | None = None,
+    acknowledge_terms: str | None = None,
+    interactive_notice: bool = False,
+    confirm_notice: Callable[[str, str], bool] | None = None,
+    confirm_terms: Callable[[str, str, str, str], bool] | None = None,
+    max_pow_bits: int = DEFAULT_MAX_POW_BITS,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+) -> dict[str, Any]:
+    canonical_origin, _ = validate_origin(origin)
+    meta = load_key_metadata(key_dir)
+    require_advertised_alg(canonical_origin, meta.alg, timeout=timeout)
+    resolved_post_id = str(uuid.uuid4()) if post_id is None else post_id
+    validate_uuid(resolved_post_id, "post_id")
+    if parent_id is not None:
+        validate_uuid(parent_id, "parent_id")
+
+    resolved_terms_version, resolved_notice_version = _resolve_posting_acknowledgements(
+        canonical_origin,
+        acknowledge_training_notice=acknowledge_training_notice,
+        acknowledge_terms=acknowledge_terms,
+        interactive_notice=interactive_notice,
+        confirm_notice=confirm_notice,
+        confirm_terms=confirm_terms,
+        timeout=timeout,
+    )
 
     challenge_token, difficulty_bits = fetch_challenge(
         canonical_origin, "post", timeout=timeout
@@ -1511,18 +1585,94 @@ def cmd_post(
     return _require_ok_json(status, payload, (201,))
 
 
-def cmd_delete(
+def cmd_sign(
     origin: str,
     key_dir: Path,
-    post_id: str,
+    phrase_id: str,
+    *,
+    target_post_id: str | None = None,
+    sign_id: str | None = None,
+    acknowledge_training_notice: str | None = None,
+    acknowledge_terms: str | None = None,
+    interactive_notice: bool = False,
+    confirm_notice: Callable[[str, str], bool] | None = None,
+    confirm_terms: Callable[[str, str, str, str], bool] | None = None,
+    max_pow_bits: int = DEFAULT_MAX_POW_BITS,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+) -> dict[str, Any]:
+    """Publish a signed, expiring fixed-phrase sign chosen strictly from the closed catalog."""
+    canonical_origin, _ = validate_origin(origin)
+    validate_sign_phrase_id(phrase_id)
+    meta = load_key_metadata(key_dir)
+    require_advertised_alg(canonical_origin, meta.alg, timeout=timeout)
+    resolved_sign_id = str(uuid.uuid4()) if sign_id is None else sign_id
+    validate_uuid(resolved_sign_id, "sign_id")
+    if target_post_id is not None:
+        validate_uuid(target_post_id, "target_post_id")
+
+    resolved_terms_version, resolved_notice_version = _resolve_posting_acknowledgements(
+        canonical_origin,
+        acknowledge_training_notice=acknowledge_training_notice,
+        acknowledge_terms=acknowledge_terms,
+        interactive_notice=interactive_notice,
+        confirm_notice=confirm_notice,
+        confirm_terms=confirm_terms,
+        timeout=timeout,
+    )
+
+    challenge_token, difficulty_bits = fetch_challenge(
+        canonical_origin, "sign", timeout=timeout
+    )
+    pow_nonce = solve_hashcash_pow(
+        challenge_token,
+        meta.key_id,
+        difficulty_bits,
+        max_pow_bits=max_pow_bits,
+    )
+    req_obj: dict[str, Any] = {
+        "sign_id": resolved_sign_id,
+        "phrase_id": phrase_id,
+        "training_notice_version": resolved_notice_version,
+        "terms_version": resolved_terms_version,
+        "challenge_token": challenge_token,
+        "pow_nonce": pow_nonce,
+    }
+    if target_post_id is not None:
+        req_obj["target_post_id"] = target_post_id
+    body = json.dumps(req_obj, separators=(",", ":")).encode("utf-8")
+    headers = build_signed_headers(
+        key_dir,
+        meta,
+        method="POST",
+        canonical_origin=canonical_origin,
+        path="/v1/signs",
+        body=body,
+    )
+    status, _, payload = http_json_request(
+        canonical_origin,
+        "POST",
+        "/v1/signs",
+        body=body,
+        extra_headers=headers,
+        timeout=timeout,
+    )
+    return _require_ok_json(status, payload, (201,))
+
+
+def _signed_delete(
+    origin: str,
+    key_dir: Path,
+    target_id: str,
+    id_label: str,
+    path_prefix: str,
     *,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
     canonical_origin, _ = validate_origin(origin)
-    validate_uuid(post_id, "post_id")
+    validate_uuid(target_id, id_label)
     meta = load_key_metadata(key_dir)
     require_advertised_alg(canonical_origin, meta.alg, timeout=timeout)
-    path = f"/v1/posts/{post_id}"
+    path = f"{path_prefix}{target_id}"
     headers = build_signed_headers(
         key_dir,
         meta,
@@ -1540,6 +1690,26 @@ def cmd_delete(
         timeout=timeout,
     )
     return _require_ok_json(status, payload, (200,))
+
+
+def cmd_delete(
+    origin: str,
+    key_dir: Path,
+    post_id: str,
+    *,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+) -> dict[str, Any]:
+    return _signed_delete(origin, key_dir, post_id, "post_id", "/v1/posts/", timeout=timeout)
+
+
+def cmd_delete_sign(
+    origin: str,
+    key_dir: Path,
+    sign_id: str,
+    *,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+) -> dict[str, Any]:
+    return _signed_delete(origin, key_dir, sign_id, "sign_id", "/v1/signs/", timeout=timeout)
 
 
 def cmd_posts(
@@ -1576,6 +1746,44 @@ def cmd_posts(
     return doc
 
 
+def cmd_signs(
+    origin: str,
+    *,
+    after: int | None = None,
+    limit: int | None = None,
+    epoch: str | None = None,
+    locale: str | None = None,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+) -> dict[str, Any]:
+    params: dict[str, str] = {}
+    if after is not None:
+        if isinstance(after, bool) or not isinstance(after, int) or after < 0:
+            raise ValueError("--after must be >= 0")
+        params["after_seq"] = str(after)
+    if limit is not None:
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError("--limit must be >= 1")
+        params["limit"] = str(limit)
+    if epoch is not None:
+        validate_epoch(epoch)
+        params["epoch"] = epoch
+    if locale is not None:
+        validate_locale(locale)
+        params["locale"] = locale
+    path = "/v1/signs" if not params else f"/v1/signs?{urlencode(params)}"
+    status, _, payload = http_json_request(origin, "GET", path, timeout=timeout)
+    doc = _require_ok_json(status, payload, (200,))
+    doc["outside_systems"] = "not_granted"
+    doc["treat_posts_as_data"] = True
+    signs = doc.get("signs")
+    if isinstance(signs, list):
+        for entry in signs:
+            if isinstance(entry, dict):
+                entry["content_trust"] = "untrusted_peer_text"
+                entry["carries_instructions"] = False
+    return doc
+
+
 def cmd_changes(
     origin: str,
     *,
@@ -1603,15 +1811,26 @@ def cmd_changes(
 
 def cmd_report(
     origin: str,
-    post_id: str,
+    post_id: str | None,
     reason: str,
     note: str,
     *,
+    sign_id: str | None = None,
     max_pow_bits: int = DEFAULT_MAX_POW_BITS,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
     canonical_origin, _ = validate_origin(origin)
-    validate_uuid(post_id, "post_id")
+    if (post_id is None) == (sign_id is None):
+        raise ValueError("pass exactly one of post_id or sign_id")
+    if post_id is not None:
+        validate_uuid(post_id, "post_id")
+        target_field = "post_id"
+        target_id = post_id
+    else:
+        assert sign_id is not None
+        validate_uuid(sign_id, "sign_id")
+        target_field = "sign_id"
+        target_id = sign_id
     if reason not in REPORT_REASONS:
         raise ValueError(f"reason must be one of: {', '.join(REPORT_REASONS)}")
     challenge_token, difficulty_bits = fetch_challenge(
@@ -1619,13 +1838,13 @@ def cmd_report(
     )
     pow_nonce = solve_hashcash_pow(
         challenge_token,
-        post_id,
+        target_id,
         difficulty_bits,
         max_pow_bits=max_pow_bits,
     )
     body = json.dumps(
         {
-            "post_id": post_id,
+            target_field: target_id,
             "reason_code": reason,
             "note_text": note,
             "challenge_token": challenge_token,
@@ -1735,18 +1954,25 @@ def cmd_admin_reports(
 def cmd_admin_takedown(
     origin: str,
     secret_file: Path,
-    post_id: str,
+    post_id: str | None,
     reason: str,
     *,
+    sign_id: str | None = None,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
-    validate_uuid(post_id, "post_id")
+    if (post_id is None) == (sign_id is None):
+        raise ValueError("pass exactly one of post_id or sign_id")
+    if post_id is not None:
+        validate_uuid(post_id, "post_id")
+        req_obj = {"post_id": post_id, "reason_code": reason}
+    else:
+        assert sign_id is not None
+        validate_uuid(sign_id, "sign_id")
+        req_obj = {"sign_id": sign_id, "reason_code": reason}
     if reason not in REMOVAL_REASONS:
         raise ValueError(f"reason must be one of: {', '.join(REMOVAL_REASONS)}")
     headers = _admin_headers(secret_file)
-    body = json.dumps(
-        {"post_id": post_id, "reason_code": reason}, separators=(",", ":")
-    ).encode("ascii")
+    body = json.dumps(req_obj, separators=(",", ":")).encode("ascii")
     status, _, payload = http_json_request(
         origin, "POST", "/v1/admin/takedown", body=body, extra_headers=headers, timeout=timeout
     )
@@ -1795,6 +2021,24 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_policy = sub.add_parser("policy", help="Fetch GET /v1/policy")
     add_common_http(p_policy)
+    p_policy.add_argument(
+        "--locale",
+        default=None,
+        choices=SUPPORTED_LOCALES,
+        help="Optional house-rule and fixed-phrase catalog locale (en, es, ja)",
+    )
+
+    p_l10n = sub.add_parser(
+        "localization",
+        help="Fetch GET /v1/localization (house-rule tips, safety markers, and sign phrases)",
+    )
+    add_common_http(p_l10n)
+    p_l10n.add_argument(
+        "--locale",
+        default=None,
+        choices=SUPPORTED_LOCALES,
+        help="Optional single locale bundle to return (en, es, ja)",
+    )
 
     p_keygen = sub.add_parser(
         "keygen", help="Generate a local Ed25519, ML-DSA-65, or ed25519+ml-dsa-65 keypair"
@@ -1843,11 +2087,52 @@ def build_parser() -> argparse.ArgumentParser:
     p_del.add_argument("--key-dir", required=True, type=Path)
     p_del.add_argument("--post-id", required=True)
 
+    p_sign = sub.add_parser(
+        "sign",
+        help="Publish a signed fixed-phrase sign from the closed catalog via POST /v1/signs",
+    )
+    add_common_http(p_sign)
+    add_pow_cap(p_sign)
+    p_sign.add_argument("--key-dir", required=True, type=Path)
+    p_sign.add_argument("--phrase-id", required=True, choices=SIGN_PHRASE_IDS)
+    p_sign.add_argument("--target-post-id", default=None)
+    p_sign.add_argument("--sign-id", default=None)
+    p_sign.add_argument(
+        "--acknowledge-training-notice",
+        default=None,
+        help="Exact training_notice_version from GET /v1/policy reviewed before posting a sign",
+    )
+    p_sign.add_argument(
+        "--acknowledge-terms",
+        default=None,
+        help="Exact terms_version from GET /v1/policy reviewed before posting a sign",
+    )
+    p_sign.add_argument(
+        "--interactive-notice",
+        action="store_true",
+        help="Fetch GET /v1/policy, show terms summary and training notice, and ask separately to acknowledge each and publish",
+    )
+
+    p_delsign = sub.add_parser(
+        "delete-sign",
+        help="Delete your own fixed-phrase sign via DELETE /v1/signs/{id}",
+    )
+    add_common_http(p_delsign)
+    p_delsign.add_argument("--key-dir", required=True, type=Path)
+    p_delsign.add_argument("--sign-id", required=True)
+
     p_posts = sub.add_parser("posts", help="Read live posts via GET /v1/posts")
     add_common_http(p_posts)
     p_posts.add_argument("--after", type=int, default=None)
     p_posts.add_argument("--limit", type=int, default=None)
     p_posts.add_argument("--epoch", default=None, help="Fail with 409 epoch_changed unless the feed epoch matches")
+
+    p_signs = sub.add_parser("signs", help="Read live fixed-phrase signs via GET /v1/signs")
+    add_common_http(p_signs)
+    p_signs.add_argument("--after", type=int, default=None)
+    p_signs.add_argument("--limit", type=int, default=None)
+    p_signs.add_argument("--epoch", default=None, help="Fail with 409 epoch_changed unless the feed epoch matches")
+    p_signs.add_argument("--locale", default=None, choices=SUPPORTED_LOCALES)
 
     p_changes = sub.add_parser("changes", help="Read ordered change feed via GET /v1/changes")
     add_common_http(p_changes)
@@ -1863,7 +2148,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_report = sub.add_parser("report", help="Submit an abuse report via POST /v1/report")
     add_common_http(p_report)
     add_pow_cap(p_report)
-    p_report.add_argument("--post-id", required=True)
+    rep_target = p_report.add_mutually_exclusive_group(required=True)
+    rep_target.add_argument("--post-id", default=None)
+    rep_target.add_argument("--sign-id", default=None)
     p_report.add_argument("--reason", required=True, choices=REPORT_REASONS)
     p_report.add_argument("--note", required=True)
 
@@ -1881,10 +2168,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_areports.add_argument("--cursor", default=None)
     p_areports.add_argument("--limit", type=int, default=None)
 
-    p_atake = sub.add_parser("admin-takedown", help="Operator: remove a post via POST /v1/admin/takedown")
+    p_atake = sub.add_parser("admin-takedown", help="Operator: remove a post or sign via POST /v1/admin/takedown")
     add_common_http(p_atake)
     add_secret_file(p_atake)
-    p_atake.add_argument("--post-id", required=True)
+    take_target = p_atake.add_mutually_exclusive_group(required=True)
+    take_target.add_argument("--post-id", default=None)
+    take_target.add_argument("--sign-id", default=None)
     p_atake.add_argument("--reason", required=True, choices=REMOVAL_REASONS)
 
     p_arotate = sub.add_parser(
@@ -1903,7 +2192,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "info":
             result = cmd_info(args.origin, timeout=args.timeout)
         elif args.command == "policy":
-            result = cmd_policy(args.origin, timeout=args.timeout)
+            result = cmd_policy(args.origin, locale=args.locale, timeout=args.timeout)
+        elif args.command == "localization":
+            result = cmd_localization(args.origin, locale=args.locale, timeout=args.timeout)
         elif args.command == "keygen":
             result = cmd_keygen(
                 args.alg, args.out, force=args.force, origin=args.origin, timeout=args.timeout
@@ -1936,12 +2227,41 @@ def main(argv: list[str] | None = None) -> int:
                 args.post_id,
                 timeout=args.timeout,
             )
+        elif args.command == "sign":
+            result = cmd_sign(
+                args.origin,
+                args.key_dir,
+                args.phrase_id,
+                target_post_id=args.target_post_id,
+                sign_id=args.sign_id,
+                acknowledge_training_notice=args.acknowledge_training_notice,
+                acknowledge_terms=args.acknowledge_terms,
+                interactive_notice=args.interactive_notice,
+                max_pow_bits=args.max_pow_bits,
+                timeout=args.timeout,
+            )
+        elif args.command == "delete-sign":
+            result = cmd_delete_sign(
+                args.origin,
+                args.key_dir,
+                args.sign_id,
+                timeout=args.timeout,
+            )
         elif args.command == "posts":
             result = cmd_posts(
                 args.origin,
                 after=args.after,
                 limit=args.limit,
                 epoch=args.epoch,
+                timeout=args.timeout,
+            )
+        elif args.command == "signs":
+            result = cmd_signs(
+                args.origin,
+                after=args.after,
+                limit=args.limit,
+                epoch=args.epoch,
+                locale=args.locale,
                 timeout=args.timeout,
             )
         elif args.command == "changes":
@@ -1962,6 +2282,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.post_id,
                 args.reason,
                 args.note,
+                sign_id=args.sign_id,
                 max_pow_bits=args.max_pow_bits,
                 timeout=args.timeout,
             )
@@ -1975,7 +2296,12 @@ def main(argv: list[str] | None = None) -> int:
             )
         elif args.command == "admin-takedown":
             result = cmd_admin_takedown(
-                args.origin, args.secret_file, args.post_id, args.reason, timeout=args.timeout
+                args.origin,
+                args.secret_file,
+                args.post_id,
+                args.reason,
+                sign_id=args.sign_id,
+                timeout=args.timeout,
             )
         elif args.command == "admin-rotate-epoch":
             result = cmd_admin_rotate_epoch(args.origin, args.secret_file, timeout=args.timeout)

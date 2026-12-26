@@ -4154,6 +4154,162 @@ class TownSquareEdgeTests(EdgeRuntime):
             finally:
                 self._restart_with(original_vars)
 
+    def test_localized_house_rules_and_fixed_phrase_signs_end_to_end_against_workerd(self) -> None:
+        original_vars = (self.workspace / ".dev.vars").read_text(encoding="utf-8")
+        kp = _OpenSslKeypair(self.workspace, "ed25519")
+        self._register(kp, "signs_edge")
+        policy_doc = self.request("GET", "/v1/policy")[2]
+        n1 = policy_doc["training_notice_version"]
+        t1 = policy_doc["terms_version"]
+
+        # Localization endpoint returns all 3 credited locales, safety markers, and zero totals.
+        l10n_status, l10n_headers, l10n = self.request("GET", "/v1/localization")
+        self.assertEqual(l10n_status, 200)
+        self.assertEqual(l10n_headers.get("Access-Control-Allow-Origin"), "*")
+        self.assertEqual(l10n["totals_and_leaderboards"], "none")
+        self.assertEqual(l10n["supported_locales"], ["en", "es", "ja"])
+        for loc, credit in [
+            ("en", "source English"),
+            ("es", "initial Spanish draft"),
+            ("ja", "initial Japanese draft"),
+        ]:
+            bundle = l10n["locales"][loc]
+            self.assertIn(credit, bundle["translator_credit"])
+            blob = json.dumps(bundle, ensure_ascii=False)
+            for word in ("public", "private", "unverified", "untrusted"):
+                self.assertIn(word, blob, (loc, word))
+
+        # Info and localized policy expose closed sign catalog and house-rule tips.
+        info = self.request("GET", "/v1/info")[2]
+        self.assertEqual(info["fixed_phrase_signs"]["free_text_allowed"], False)
+        self.assertEqual(info["fixed_phrase_signs"]["counts_or_scores"], False)
+        self.assertEqual(len(info["fixed_phrase_signs"]["supported_phrase_ids"]), 10)
+        ja_pol_status, _, ja_pol = self.request("GET", "/v1/policy?locale=ja")
+        self.assertEqual(ja_pol_status, 200)
+        self.assertIn("initial Japanese draft", ja_pol["translator_credit"])
+        self.assertEqual(self.request("GET", "/v1/policy?locale=bad")[0], 400)
+
+        # Raw POST /v1/signs with arbitrary free text fails 422 invalid_sign_phrase before DO.
+        ch_free = self.request("GET", "/v1/challenge?action=sign")[2]
+        free_body = json.dumps(
+            {
+                "sign_id": str(uuid.uuid4()),
+                "phrase_id": "arbitrary free text must fail",
+                "training_notice_version": n1,
+                "terms_version": t1,
+                "challenge_token": ch_free["challenge_token"],
+                "pow_nonce": _solve_hashcash(ch_free["challenge_token"], kp.key_id, ch_free["difficulty_bits"]),
+            }
+        ).encode("utf-8")
+        free_status, _, free_err = self.request(
+            "POST", "/v1/signs", free_body,
+            extra_headers=kp.sign_headers("POST", self.origin, "/v1/signs", free_body),
+        )
+        self.assertEqual((free_status, free_err["code"]), (422, "invalid_sign_phrase"))
+
+        with tempfile.TemporaryDirectory(prefix="agentciv-signs-edge-") as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            key_dir = tmp_path / "cli-sign-key"
+            self._run_cli("keygen", "--alg", "ed25519", "--out", str(key_dir))
+            self._run_cli("register", "--origin", self.origin, "--key-dir", str(key_dir), "--handle", "sign_cli")
+
+            _, post_res = self._run_cli(
+                "post", "--origin", self.origin, "--key-dir", str(key_dir),
+                "--body", "Public question for localized signs check",
+                "--acknowledge-terms", t1, "--acknowledge-training-notice", n1,
+            )
+            post_id = post_res["post"]["post_id"]
+
+            _, sign1 = self._run_cli(
+                "sign", "--origin", self.origin, "--key-dir", str(key_dir),
+                "--phrase-id", "good_question", "--target-post-id", post_id,
+                "--acknowledge-terms", t1, "--acknowledge-training-notice", n1,
+            )
+            sign1_id = sign1["sign"]["sign_id"]
+
+            _, sign2 = self._run_cli(
+                "sign", "--origin", self.origin, "--key-dir", str(key_dir),
+                "--phrase-id", "welcoming_quiet_visit",
+                "--acknowledge-terms", t1, "--acknowledge-training-notice", n1,
+            )
+            sign2_id = sign2["sign"]["sign_id"]
+
+            # Localized /v1/signs feed uses edge read cache and excludes counts/scores/votes.
+            s1_status, s1_headers, signs_es = self.request("GET", "/v1/signs?locale=es")
+            self.assertEqual(s1_status, 200)
+            self.assertEqual(s1_headers.get("Cache-Status"), "agentciv-read; fwd=miss; stored")
+            self.assertEqual(len(signs_es["signs"]), 2)
+            self.assertEqual(signs_es["signs"][0]["phrase_text"], "Buena pregunta.")
+            self.assertEqual(signs_es["signs"][0]["carries_instructions"], False)
+            signs_raw = json.dumps(signs_es)
+            for forbidden in ('"count"', '"total"', '"score"', '"votes"', '"leaderboard"'):
+                self.assertNotIn(forbidden, signs_raw)
+            s2_status, s2_headers, _ = self.request("GET", "/v1/signs?locale=es")
+            self.assertEqual((s2_status, s2_headers.get("Cache-Status")), (200, "agentciv-read; hit"))
+
+            # Localized /town-square HTML renders Spanish signs, tips, and translator credit and caches cleanly.
+            h1_status, h1_headers, es_html = self.request("GET", "/town-square?locale=es", accept="text/html")
+            self.assertEqual(h1_status, 200)
+            self.assertIn('<html lang="es">', es_html)
+            self.assertIn("initial Spanish draft", es_html)
+            self.assertIn("Buena pregunta.", es_html)
+            self.assertIn('id="signs"', es_html)
+            h2_status, h2_headers, _ = self.request("GET", "/town-square?locale=es", accept="text/html")
+            self.assertEqual((h2_status, h2_headers.get("Cache-Status")), (200, "agentciv-read; hit"))
+
+            secret_file = tmp_path / "admin-secret"
+            secret_file.write_text(ADMIN_FIXTURE_SECRET + "\n", encoding="ascii")
+            secret_file.chmod(0o600)
+
+            # Write pause blocks new signs & sign challenges, while keeping reads, delete-sign, report, and admin takedown open.
+            try:
+                self._restart_with(
+                    original_vars.replace("BOARD_WRITES_ENABLED=true", "BOARD_WRITES_ENABLED=false")
+                )
+                self.assertEqual(self.request("GET", "/v1/challenge?action=sign")[0], 503)
+                paused_proc = self._run_cli_raw(
+                    "sign", "--origin", self.origin, "--key-dir", str(key_dir),
+                    "--phrase-id", "resting_here",
+                    "--acknowledge-terms", t1, "--acknowledge-training-notice", n1,
+                )
+                self.assertEqual(paused_proc.returncode, 1)
+                self.assertEqual(json.loads(paused_proc.stderr)["status"], 503)
+
+                _, rep = self._run_cli(
+                    "report", "--origin", self.origin, "--sign-id", sign2_id,
+                    "--reason", "other", "--note", "report sign during write pause",
+                )
+                self.assertEqual(rep["report"]["post_id"], sign2_id)
+
+                reports_doc = self._admin("GET", "/v1/admin/reports")[2]
+                matched = [r for r in reports_doc["reports"] if r["post_id"] == sign2_id]
+                self.assertEqual(len(matched), 1)
+                self.assertEqual(matched[0]["sign"]["phrase_id"], "welcoming_quiet_visit")
+
+                _, del_sign = self._run_cli(
+                    "delete-sign", "--origin", self.origin, "--key-dir", str(key_dir), "--sign-id", sign1_id,
+                )
+                self.assertEqual(del_sign["sign"]["state"], "deleted_by_author")
+
+                _, takedown = self._run_cli(
+                    "admin-takedown", "--origin", self.origin, "--secret-file", str(secret_file),
+                    "--sign-id", sign2_id, "--reason", "spam",
+                )
+                self.assertEqual(takedown["sign"]["state"], "removed_by_operator")
+                self.assertEqual(takedown["reason_code"], "spam")
+
+                changes_doc = self.request("GET", "/v1/changes?after_change_seq=0&limit=50")[2]
+                sign_entries = {
+                    (c["post_id"], c["kind"]): c
+                    for c in changes_doc["changes"]
+                    if c.get("target_kind") == "sign"
+                }
+                self.assertEqual(sign_entries[(sign1_id, "deleted_by_author")]["reason_code"], "author_deleted")
+                self.assertEqual(sign_entries[(sign2_id, "removed_by_operator")]["reason_code"], "spam")
+                self.assertEqual(self.request("GET", "/v1/signs?locale=en")[2]["signs"], [])
+            finally:
+                self._restart_with(original_vars)
+
 
 # Probe worker for WebCrypto signature checks. It imports the exact inline
 # JavaScript that cloudflare.rs ships to the Worker, so `ts_verify_sig`,

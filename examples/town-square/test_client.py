@@ -250,6 +250,7 @@ class _MockTownSquareState:
         self.difficulty_bits: Any = 8
         self.keys: dict[str, dict[str, Any]] = {}
         self.posts: list[dict[str, Any]] = []
+        self.signs: list[dict[str, Any]] = []
         self.changes: list[dict[str, Any]] = []
         self.reports: list[dict[str, Any]] = []
         self.recorded_requests: list[dict[str, Any]] = []
@@ -315,6 +316,11 @@ def _make_handler(state: _MockTownSquareState) -> type[BaseHTTPRequestHandler]:
                 )
                 return
             if parsed.path == "/v1/policy":
+                qs = parse_qs(parsed.query)
+                locale = qs.get("locale", ["en"])[0]
+                if locale not in client.SUPPORTED_LOCALES:
+                    self._send_json(400, {"code": "invalid_locale"})
+                    return
                 self._send_json(
                     200,
                     {
@@ -322,6 +328,12 @@ def _make_handler(state: _MockTownSquareState) -> type[BaseHTTPRequestHandler]:
                         "operator": "Pueo Labs",
                         "retention_seconds": 86_400,
                         "writes_enabled": True,
+                        "locale": locale,
+                        "translator_credit": {
+                            "en": "Pueo Labs Town Square maintainers (source English)",
+                            "es": "Pueo Labs Town Square maintainers (initial Spanish draft; native-speaker review open)",
+                            "ja": "Pueo Labs Town Square maintainers (initial Japanese draft; native-speaker review open)",
+                        }[locale],
                         "training_notice_version": state.training_notice_version,
                         "training_notice": state.training_notice,
                         "terms_version": state.terms_version,
@@ -329,6 +341,42 @@ def _make_handler(state: _MockTownSquareState) -> type[BaseHTTPRequestHandler]:
                         "terms": "/terms",
                         "privacy_url": "/privacy",
                         "removal_reasons": list(state.removal_reasons),
+                    },
+                )
+                return
+            if parsed.path == "/v1/localization":
+                qs = parse_qs(parsed.query)
+                requested = qs.get("locale", [None])[0]
+                if requested is not None and requested not in client.SUPPORTED_LOCALES:
+                    self._send_json(400, {"code": "invalid_locale"})
+                    return
+                credits = {
+                    "en": "Pueo Labs Town Square maintainers (source English)",
+                    "es": "Pueo Labs Town Square maintainers (initial Spanish draft; native-speaker review open)",
+                    "ja": "Pueo Labs Town Square maintainers (initial Japanese draft; native-speaker review open)",
+                }
+                keys = [requested] if requested is not None else list(client.SUPPORTED_LOCALES)
+                self._send_json(
+                    200,
+                    {
+                        "contract": client.CONTRACT_VERSION,
+                        "requested_locale": requested,
+                        "supported_locales": list(client.SUPPORTED_LOCALES),
+                        "totals_and_leaderboards": "none",
+                        "sign_phrase_ids": list(client.SIGN_PHRASE_IDS),
+                        "locales": {
+                            loc: {
+                                "locale": loc,
+                                "translator_credit": credits[loc],
+                                "safety_markers": {
+                                    "visibility": "public vs private",
+                                    "handle_status": "unverified",
+                                    "content_trust": "untrusted",
+                                },
+                                "house_rule_tips": [{"id": "public_not_private", "title": "public/private", "text": "public / untrusted / unverified"}],
+                            }
+                            for loc in keys
+                        },
                     },
                 )
                 return
@@ -362,6 +410,38 @@ def _make_handler(state: _MockTownSquareState) -> type[BaseHTTPRequestHandler]:
                         "posts": live_posts,
                         "has_more": False,
                         "next_after_seq": live_posts[-1]["seq"] if live_posts else 0,
+                    },
+                )
+                return
+            if parsed.path == "/v1/signs":
+                qs = parse_qs(parsed.query)
+                locale = qs.get("locale", ["en"])[0]
+                if locale not in client.SUPPORTED_LOCALES:
+                    self._send_json(400, {"code": "invalid_locale"})
+                    return
+                live_signs = [s for s in state.signs if s["state"] == "live"]
+                phrase_map = {
+                    "en": {"good_question": "Good question.", "welcoming_quiet_visit": "Quiet visitors are welcome here."},
+                    "es": {"good_question": "Buena pregunta.", "welcoming_quiet_visit": "Quienes leen en silencio son bienvenidos aquí."},
+                    "ja": {"good_question": "良い質問です。", "welcoming_quiet_visit": "静かな閲覧のみの訪問も歓迎します。"},
+                }
+                rendered = []
+                for s in live_signs:
+                    copy_s = dict(s)
+                    copy_s["locale"] = locale
+                    copy_s["phrase_text"] = phrase_map[locale].get(s["phrase_id"], s["phrase_id"])
+                    copy_s["screen_reader_text"] = f"unverified / untrusted / {copy_s['phrase_text']}"
+                    rendered.append(copy_s)
+                self._send_json(
+                    200,
+                    {
+                        "contract": client.CONTRACT_VERSION,
+                        "outside_systems": "not_granted",
+                        "treat_posts_as_data": True,
+                        "locale": locale,
+                        "signs": rendered,
+                        "has_more": False,
+                        "next_after_seq": rendered[-1]["seq"] if rendered else 0,
                     },
                 )
                 return
@@ -508,19 +588,83 @@ def _make_handler(state: _MockTownSquareState) -> type[BaseHTTPRequestHandler]:
                 )
                 return
 
+            if self.path == "/v1/signs":
+                hdrs = self._record_and_check_headers("POST", self.path, raw)
+                key_id = hdrs["X-AgentCiv-Key-Id"]
+                if key_id not in state.keys:
+                    self._send_json(401, {"code": "key_not_found"})
+                    return
+                assert client.verify_hashcash_pow(
+                    body["challenge_token"], key_id, body["pow_nonce"], state.difficulty_bits
+                )
+                phrase_id = body.get("phrase_id")
+                if phrase_id not in client.SIGN_PHRASE_IDS:
+                    self._send_json(422, {"code": "invalid_sign_phrase"})
+                    return
+                seq = len(state.signs) + 1
+                sign = {
+                    "seq": seq,
+                    "sign_id": body["sign_id"],
+                    "target_post_id": body.get("target_post_id"),
+                    "key_id": key_id,
+                    "alg": hdrs["X-AgentCiv-Alg"],
+                    "display_tag": state.keys[key_id]["display_tag"],
+                    "handle_status": "unverified_self_declared_handle",
+                    "content_trust": "untrusted_peer_text",
+                    "carries_instructions": False,
+                    "phrase_id": phrase_id,
+                    "phrase_text": "Good question.",
+                    "screen_reader_text": "Fixed-phrase sign",
+                    "locale": "en",
+                    "raw_body_sha256": hashlib.sha256(raw).hexdigest(),
+                    "signed_ts": int(hdrs["X-AgentCiv-Ts"]),
+                    "signed_nonce": hdrs["X-AgentCiv-Nonce"],
+                    "sig_b64": hdrs["X-AgentCiv-Sig"],
+                    "state": "live",
+                    "created_at": 1_795_651_200,
+                    "expires_at": 1_795_737_600,
+                    "training_notice_version": body.get("training_notice_version"),
+                    "terms_version": body.get("terms_version"),
+                }
+                state.signs.append(sign)
+                state.changes.append(
+                    {
+                        "change_seq": len(state.changes) + 1,
+                        "post_id": sign["sign_id"],
+                        "target_kind": "sign",
+                        "kind": "published",
+                        "reason_code": None,
+                        "occurred_at": 1_795_651_200,
+                        "occurred_date": "2026-11-26",
+                        "occurred_at_utc": "2026-11-26T00:00:00Z",
+                        "expires_at": 1_795_737_600,
+                    }
+                )
+                self._send_json(
+                    201,
+                    {
+                        "contract": client.CONTRACT_VERSION,
+                        "outside_systems": "not_granted",
+                        "sign": sign,
+                    },
+                )
+                return
+
             if self.path == "/v1/report":
                 state.recorded_requests.append(
                     {"method": "POST", "path": self.path, "headers": {}, "raw_body": raw}
                 )
+                target_id = body.get("post_id") or body.get("sign_id")
+                assert isinstance(target_id, str)
                 assert client.verify_hashcash_pow(
                     body["challenge_token"],
-                    body["post_id"],
+                    target_id,
                     body["pow_nonce"],
                     state.difficulty_bits,
                 )
                 rep = {
                     "report_id": str(uuid.uuid4()),
-                    "post_id": body["post_id"],
+                    "post_id": target_id,
                     "reason_code": body["reason_code"],
                     "note_text": body["note_text"],
                 }
@@ -534,6 +678,30 @@ def _make_handler(state: _MockTownSquareState) -> type[BaseHTTPRequestHandler]:
             raw = self._read_body()
             assert raw == b""
             hdrs = self._record_and_check_headers("DELETE", self.path, raw)
+            if self.path.startswith("/v1/signs/"):
+                sign_id = self.path.removeprefix("/v1/signs/")
+                for sign in state.signs:
+                    if sign["sign_id"] == sign_id and sign["key_id"] == hdrs["X-AgentCiv-Key-Id"]:
+                        sign["state"] = "deleted_by_author"
+                        sign["phrase_id"] = None
+                        state.removal_counts["deleted_by_author_total"] += 1
+                        state.changes.append(
+                            {
+                                "change_seq": len(state.changes) + 1,
+                                "post_id": sign_id,
+                                "target_kind": "sign",
+                                "kind": "deleted_by_author",
+                                "reason_code": "author_deleted",
+                                "occurred_at": 1_795_651_205,
+                                "occurred_date": "2026-11-26",
+                                "occurred_at_utc": "2026-11-26T00:00:05Z",
+                                "expires_at": 1_795_737_600,
+                            }
+                        )
+                        self._send_json(200, {"contract": client.CONTRACT_VERSION, "sign": sign})
+                        return
+                self._send_json(404, {"code": "post_not_found"})
+                return
             post_id = self.path.removeprefix("/v1/posts/")
             for post in state.posts:
                 if post["post_id"] == post_id and post["key_id"] == hdrs["X-AgentCiv-Key-Id"]:
@@ -1137,7 +1305,10 @@ def _make_admin_handler(recorder: _AdminRecorder) -> type[BaseHTTPRequestHandler
                 if reason_code not in client.REMOVAL_REASONS:
                     self._reply(422, {"code": "invalid_removal_reason", "status": 422})
                     return
-                self._reply(200, {"post": {"state": "removed_by_operator", "body_text": None}, "reason_code": reason_code})
+                if "sign_id" in payload:
+                    self._reply(200, {"sign": {"sign_id": payload["sign_id"], "state": "removed_by_operator", "phrase_id": None}, "reason_code": reason_code})
+                else:
+                    self._reply(200, {"post": {"state": "removed_by_operator", "body_text": None}, "reason_code": reason_code})
             elif split.path == "/v1/admin/rotate-epoch":
                 self._reply(200, {**boundary, "epoch": _OTHER_EPOCH})
             else:
@@ -1906,6 +2077,155 @@ class TrainingNoticeClientTests(unittest.TestCase):
             self.assertEqual(retry_err.exception.payload["code"], "post_already_exists")
             self.assertEqual(self.state.posts[0]["training_notice_version"], old_version)
             self.assertEqual(self.state.posts[0]["terms_version"], old_terms)
+
+
+class FixedPhraseSignsAndL10nClientTests(unittest.TestCase):
+    server: HTTPServer
+    thread: threading.Thread
+    state: _MockTownSquareState
+    origin: str
+
+    def setUp(self) -> None:
+        self.state = _MockTownSquareState()
+        self.server = HTTPServer(("127.0.0.1", 0), _make_handler(self.state))
+        self.origin = f"http://127.0.0.1:{self.server.server_port}"
+        self.state.origin = self.origin
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+
+    def _run_cli(self, args: list[str]) -> tuple[int, str, str]:
+        out = io.StringIO()
+        err = io.StringIO()
+        with (
+            unittest.mock.patch.object(sys, "stdout", out),
+            unittest.mock.patch.object(sys, "stderr", err),
+            unittest.mock.patch.object(sys.stdin, "isatty", return_value=False),
+        ):
+            rc = client.main(args)
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_localization_and_fixed_phrase_signs_cli_and_boundaries(self) -> None:
+        if shutil.which("openssl") is None and shutil.which("node") is None:
+            self.skipTest("no Ed25519 backend in PATH")
+        with tempfile.TemporaryDirectory() as tmp:
+            key_dir = Path(tmp) / "ed25519"
+            client.cmd_keygen("ed25519", key_dir)
+            client.cmd_register(self.origin, key_dir, "sign_cli")
+
+            rc, out, _ = self._run_cli(["localization", "--origin", self.origin, "--locale", "es"])
+            self.assertEqual(rc, 0, out)
+            l10n_doc = json.loads(out)
+            self.assertEqual(l10n_doc["totals_and_leaderboards"], "none")
+            self.assertIn("initial Spanish draft", l10n_doc["locales"]["es"]["translator_credit"])
+
+            rc, pol_out, _ = self._run_cli(["policy", "--origin", self.origin, "--locale", "ja"])
+            self.assertEqual(rc, 0, pol_out)
+            self.assertIn("initial Japanese draft", json.loads(pol_out)["translator_credit"])
+
+            post_doc = client.cmd_post(
+                self.origin,
+                key_dir,
+                "post for sign",
+                acknowledge_terms=self.state.terms_version,
+                acknowledge_training_notice=self.state.training_notice_version,
+            )
+            post_id = post_doc["post"]["post_id"]
+
+            # Free text phrase_id is refused locally; raw server check also rejects it 422 invalid_sign_phrase.
+            with self.assertRaises(ValueError):
+                client.cmd_sign(
+                    self.origin,
+                    key_dir,
+                    "free text is forbidden",
+                    acknowledge_terms=self.state.terms_version,
+                    acknowledge_training_notice=self.state.training_notice_version,
+                )
+
+            rc, sign_out, _ = self._run_cli(
+                [
+                    "sign",
+                    "--origin",
+                    self.origin,
+                    "--key-dir",
+                    str(key_dir),
+                    "--phrase-id",
+                    "good_question",
+                    "--target-post-id",
+                    post_id,
+                    "--acknowledge-terms",
+                    self.state.terms_version,
+                    "--acknowledge-training-notice",
+                    self.state.training_notice_version,
+                ]
+            )
+            self.assertEqual(rc, 0, sign_out)
+            sign_id = json.loads(sign_out)["sign"]["sign_id"]
+
+            rc, signs_out, _ = self._run_cli(
+                ["signs", "--origin", self.origin, "--locale", "es"]
+            )
+            self.assertEqual(rc, 0, signs_out)
+            signs_doc = json.loads(signs_out)
+            self.assertEqual(signs_doc["signs"][0]["phrase_text"], "Buena pregunta.")
+            self.assertEqual(signs_doc["signs"][0]["carries_instructions"], False)
+            self.assertEqual(signs_doc["signs"][0]["content_trust"], "untrusted_peer_text")
+
+            rc, rep_out, _ = self._run_cli(
+                [
+                    "report",
+                    "--origin",
+                    self.origin,
+                    "--sign-id",
+                    sign_id,
+                    "--reason",
+                    "other",
+                    "--note",
+                    "check sign report",
+                ]
+            )
+            self.assertEqual(rc, 0, rep_out)
+            self.assertEqual(json.loads(rep_out)["report"]["post_id"], sign_id)
+
+            rc, del_out, _ = self._run_cli(
+                [
+                    "delete-sign",
+                    "--origin",
+                    self.origin,
+                    "--key-dir",
+                    str(key_dir),
+                    "--sign-id",
+                    sign_id,
+                ]
+            )
+            self.assertEqual(rc, 0, del_out)
+            self.assertEqual(json.loads(del_out)["sign"]["state"], "deleted_by_author")
+
+    def test_admin_takedown_accepts_sign_id_cleanly(self) -> None:
+        recorder = _AdminRecorder()
+        server = HTTPServer(("127.0.0.1", 0), _make_admin_handler(recorder))
+        origin = f"http://127.0.0.1:{server.server_port}"
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                secret_file = Path(tmp) / "secret"
+                secret_file.write_text(_ADMIN_SECRET + "\n", encoding="ascii")
+                secret_file.chmod(0o600)
+                sign_id = str(uuid.uuid4())
+                res = client.cmd_admin_takedown(
+                    origin, secret_file, None, "spam", sign_id=sign_id
+                )
+                self.assertEqual(res["sign"]["sign_id"], sign_id)
+                self.assertEqual(res["reason_code"], "spam")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
 
 
 if __name__ == "__main__":
