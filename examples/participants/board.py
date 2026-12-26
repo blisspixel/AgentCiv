@@ -4042,6 +4042,54 @@ def run(session: Session, args: argparse.Namespace) -> JsonObject:
     return _run_post(session, args)
 
 
+def _consume_opt(arguments: Sequence[str], idx: int, flag_map: dict[str, Flag], out: list[str]) -> int:
+    arg = arguments[idx]
+    flag = flag_map.get(arg.split("=", 1)[0]) if arg.startswith("--") else None
+    out.append(arg)
+    idx += 1
+    if "=" not in arg and flag is not None and flag.value is not None and idx < len(arguments):
+        out.append(arguments[idx])
+        idx += 1
+    return idx
+
+
+def _normalize_cli_args(arguments: Sequence[str]) -> list[str]:
+    """Place options before positionals for a known command so Python 3.11 argparse handles optional positionals."""
+    global_map = {flag.name: flag for flag in GLOBAL_FLAGS}
+    pre_opts: list[str] = []
+    idx = 0
+    cmd_name: str | None = None
+    while idx < len(arguments):
+        arg = arguments[idx]
+        if arg == "--":
+            return list(arguments)
+        if arg.startswith("--") or (arg.startswith("-") and len(arg) > 1):
+            idx = _consume_opt(arguments, idx, global_map, pre_opts)
+            continue
+        if arg in COMMAND_TABLE:
+            cmd_name = arg
+            idx += 1
+            break
+        return list(arguments)
+    if cmd_name is None:
+        return list(arguments)
+    allowed = {**global_map, **{flag.name: flag for flag in COMMAND_TABLE[cmd_name].flags}}
+    cmd_opts: list[str] = []
+    positionals: list[str] = []
+    trailing: list[str] = []
+    while idx < len(arguments):
+        arg = arguments[idx]
+        if arg == "--":
+            trailing = list(arguments[idx:])
+            break
+        if arg.startswith("--") or (arg.startswith("-") and len(arg) > 1):
+            idx = _consume_opt(arguments, idx, allowed, cmd_opts)
+            continue
+        positionals.append(arg)
+        idx += 1
+    return [*pre_opts, cmd_name, *cmd_opts, *positionals, *trailing]
+
+
 def main(
     argv: Sequence[str] | None = None, *, stdin: TextIO | None = None, stdout: TextIO | None = None,
     transport: Transport | None = None, clock: Clock | None = None,
@@ -4051,7 +4099,7 @@ def main(
     source = stdin if stdin is not None else sys.stdin
     arguments = list(sys.argv[1:] if argv is None else argv)
     try:
-        args, extra = build_parser().parse_known_args(arguments)
+        args, extra = build_parser().parse_known_args(_normalize_cli_args(arguments))
         if extra:
             if args.command == "mail" and all(not part.startswith("-") for part in extra):
                 raise UsageError("Use mail --with PRINCIPAL to open a conversation. Repeat --with for each other participant")

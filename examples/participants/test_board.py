@@ -2637,6 +2637,31 @@ class RoomValidationAndVisibilityParityTests(unittest.TestCase):
                 board.cmd_room_by_id(session, "room:00112233445566778899aabb")
             self.assertEqual(ctx.exception.code, "rooms_unavailable")
 
+    def test_cli_normalization_places_flags_before_positionals_for_python_311(self) -> None:
+        rid = "room:00112233445566778899aabb"
+        norm_rename = board._normalize_cli_args(
+            ["--config", "c.json", "room", "rename", "--id", rid, "Renamed Studio", "--json"]
+        )
+        self.assertEqual(
+            norm_rename,
+            ["--config", "c.json", "room", "--id", rid, "--json", "rename", "Renamed Studio"],
+        )
+        parsed, extra = board.build_parser().parse_known_args(norm_rename)
+        self.assertEqual(extra, [])
+        self.assertEqual((parsed.command, parsed.id, parsed.name, parsed.value, parsed.json), ("room", rid, "rename", "Renamed Studio", True))
+
+        norm_create = board._normalize_cli_args(
+            ["room", "create", "Lantern", "--description", "Notes", "--history-visibility", "shared_from_join"]
+        )
+        self.assertEqual(
+            norm_create,
+            ["room", "--description", "Notes", "--history-visibility", "shared_from_join", "create", "Lantern"],
+        )
+        norm_json_val = board._normalize_cli_args(["post", "--text", "--json", "--all"])
+        self.assertEqual(norm_json_val, ["post", "--text", "--json", "--all"])
+        self.assertEqual(board._normalize_cli_args(["mail", "agent:a"]), ["mail", "agent:a"])
+        self.assertEqual(board._normalize_cli_args(["unknown", "--flag", "arg"]), ["unknown", "--flag", "arg"])
+
 
 if __name__ == "__main__":
     unittest.main()
