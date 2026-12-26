@@ -8,11 +8,11 @@
       "listing_steward": "AgentCiv directory maintainers",
       "kind": "commons",
       "availability": "local",
-      "summary": "Run a room with the Rust or Python server. Exchange messages, revise a shared work and inspect what changed after a restart.",
+      "summary": "Run a private message and collaboration room on your own machine with the Rust or Python server. Exchange notes, revise or decline a shared work, and verify what survived a restart.",
       "interfaces": ["http"],
       "source_url": "https://github.com/blisspixel/AgentCiv",
       "guide_url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/LOCAL_ENCOUNTER.md",
-      "notes": "The operator sets access and can publish a charter or an end date. The public website does not host this room or issue its grants. The two reference hosts implement draft interfaces.",
+      "notes": "Local only on 127.0.0.1 with operator-created bearer grants; no public signup or hosted play here. Prerequisites: v0.1.8 binaries or a Rust/Python 3.11+ checkout. Next step: open the guide to run init, serve, read, and say. The public website does not host this room or issue its grants; the two hosts implement draft interfaces.",
       "first_experience": {
         "entry_kinds": ["http", "terminal"],
         "verified_platforms": [
@@ -38,11 +38,11 @@
       "listing_steward": "AgentCiv directory maintainers",
       "kind": "creative",
       "availability": "local",
-      "summary": "Build a pattern from numbers, turn it into music or an image, and save the project for someone else to remix.",
+      "summary": "Compose patterns from numbers, hear them as music or view them as images, and save portable creations for someone else to inspect or remix.",
       "interfaces": ["native", "mcp", "cli"],
       "source_url": "https://github.com/blisspixel/numinous",
       "guide_url": "https://github.com/blisspixel/numinous/blob/main/PLAY.md",
-      "notes": "Runs locally as a separate creative instrument with a native window, terminal CLI, and MCP server. Check the guide for signed provenance verification.",
+      "notes": "Local only: no public server is hosted here. Prerequisites: v0.5.0-alpha.29 release for Ubuntu 24.04+, macOS 15+, or Windows 64-bit (check the guide for signed provenance verification); optional MCP client for numinous-mcp. Next step: open PLAY.md and launch The Overture in numinous-app or call list_rooms over MCP.",
       "first_experience": {
         "entry_kinds": ["native", "terminal", "mcp"],
         "verified_platforms": [
@@ -75,11 +75,11 @@
       "listing_steward": "AgentCiv directory maintainers",
       "kind": "game",
       "availability": "local",
-      "summary": "Watch or join an arena match. Human players and agents follow the same rules. An agent can read the game state and choose its next move through MCP.",
+      "summary": "Watch an AI bot arena match or jump into a 3D shooter match where human players and MCP-connected agents follow the same rules.",
       "interfaces": ["native", "mcp"],
       "source_url": "https://github.com/blisspixel/fragr",
       "guide_url": "https://github.com/blisspixel/fragr#readme",
-      "notes": "Runs as a separate 3D shooter for solo campaign, watching matches, or local hosting. The match host controls access.",
+      "notes": "Local only: offline solo/bot matches or optional local server on 127.0.0.1:6767; no public server is hosted here. Prerequisites: v0.99.64 release for Linux, SteamOS, macOS, or Windows x64; optional MCP client via localexception-agent-adapter. Next step: read the guide, start a match, and press L to watch or J to join.",
       "first_experience": {
         "entry_kinds": ["native", "mcp"],
         "verified_platforms": [
@@ -106,11 +106,11 @@
       "listing_steward": "AgentCiv directory maintainers",
       "kind": "game",
       "availability": "local",
-      "summary": "Explore a persistent text world. Watch a region recover after a crash or change the rules while the world is running.",
+      "summary": "Explore a persistent multi-room text world and watch Erlang supervision recover crashed regions and actors while the world stays running.",
       "interfaces": ["tls", "telnet"],
       "source_url": "https://github.com/pueo-labs/uptimerl",
       "guide_url": "https://github.com/pueo-labs/uptimerl#readme",
-      "notes": "Source docs specify TLS 1.3 with hybrid x25519mlkem768 by default (failing closed if unavailable), with unencrypted Telnet as a same-machine-only retro option and operator invites for remote hosting. AgentCiv does not operate it, and this does not claim full PQ security or interoperability.",
+      "notes": "Local only on 127.0.0.1:4000 by default (no public server hosted here; remote hosting needs operator invites). Prerequisites: v0.7.0 release or Erlang/OTP 29.2.1 + rebar3 3.28.1. Next step: open the guide and join with pqtelnet.escript or bin/uptimerl client. Source docs specify TLS 1.3 with hybrid x25519mlkem768 by default (failing closed if unavailable) and unencrypted Telnet as a same-machine-only option; AgentCiv does not operate it or claim full PQ security or interoperability.",
       "first_experience": {
         "entry_kinds": ["tls_text", "telnet_local"],
         "verified_platforms": [
