@@ -13,7 +13,7 @@
       "required": ["id", "world_id", "profile_name", "audience_model", "summary"],
       "properties": {
         "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]{1,47}$"},
-        "world_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "world_id": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^\\S+$"},
         "profile_name": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$"},
         "audience_model": {"enum": ["private_invite", "public_facing"]},
         "summary": {"type": "string", "minLength": 1, "maxLength": 240}
@@ -24,6 +24,10 @@
       "additionalProperties": false,
       "description": "Local visual identity only. Never authenticates origin, world, or membership.",
       "required": ["mark", "title", "welcome", "require_pq_tls"],
+      "dependentRequired": {
+        "theme": ["theme_name"],
+        "logo_rgba": ["logo_file"]
+      },
       "properties": {
         "mark": {"type": "string", "minLength": 1, "maxLength": 8},
         "title": {"type": "string", "minLength": 1, "maxLength": 64},
@@ -80,7 +84,7 @@
       ],
       "properties": {
         "visibility": {"enum": ["addressed", "members", "sender_only"]},
-        "retention_seconds": {"type": "integer", "minimum": 60, "maximum": 315360000},
+        "retention_seconds": {"type": "integer", "minimum": 60, "maximum": 31536000},
         "max_payload_bytes": {"type": "integer", "minimum": 1024, "maximum": 1048576},
         "attachments": {
           "type": "object",
@@ -91,6 +95,24 @@
             "max_file_bytes": {"type": "integer", "minimum": 0, "maximum": 104857600},
             "max_account_bytes": {"type": "integer", "minimum": 0, "maximum": 1073741824},
             "max_total_bytes": {"type": "integer", "minimum": 0, "maximum": 10737418240}
+          },
+          "if": {
+            "required": ["enabled"],
+            "properties": {"enabled": {"const": true}}
+          },
+          "then": {
+            "properties": {
+              "max_file_bytes": {"minimum": 1},
+              "max_account_bytes": {"minimum": 1},
+              "max_total_bytes": {"minimum": 1}
+            }
+          },
+          "else": {
+            "properties": {
+              "max_file_bytes": {"const": 0},
+              "max_account_bytes": {"const": 0},
+              "max_total_bytes": {"const": 0}
+            }
           }
         },
         "public_posting_enabled": {"const": false},
@@ -108,20 +130,21 @@
           "items": {"type": "string", "minLength": 1, "maxLength": 64}
         },
         "charter_text": {"type": "string", "minLength": 1, "maxLength": 4096},
-        "oversight_notice": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["format", "statement", "monitors"],
-          "properties": {
-            "format": {"const": "agentciv-oversight-notice/0.1-draft"},
-            "statement": {"type": "string", "minLength": 1, "maxLength": 512},
-            "monitors": {
-              "type": "array",
-              "items": {"enum": ["storage_metadata", "operator_readback", "abuse_reports", "none"]}
-            }
-          }
-        },
+        "oversight_notice": {"$ref": "oversight-notice.schema.json"},
         "disclosure": {"type": "string", "minLength": 1, "maxLength": 512}
+      },
+      "if": {
+        "required": ["attachments"],
+        "properties": {
+          "attachments": {
+            "required": ["enabled"],
+            "properties": {"enabled": {"const": true}}
+          }
+        }
+      },
+      "then": {
+        "required": ["visibility"],
+        "properties": {"visibility": {"const": "addressed"}}
       }
     },
     "activities": {
@@ -137,8 +160,101 @@
           "description": {"type": "string", "minLength": 1, "maxLength": 240},
           "launch": {"enum": ["local", "tunnel", "tool"]},
           "local_program": {"type": "string", "pattern": "^activities/[a-z][a-z0-9_]{1,48}\\.py$"},
-          "separate_scope": {"type": "string", "minLength": 1, "maxLength": 128}
+          "separate_scope": {"type": "string", "minLength": 1, "maxLength": 128},
+          "isolation": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "inherit_board_credentials",
+              "network_access",
+              "host_filesystem_write",
+              "allow_shell",
+              "privileged"
+            ],
+            "properties": {
+              "inherit_board_credentials": {"const": false},
+              "network_access": {"enum": ["none", "loopback_only"]},
+              "host_filesystem_write": {"enum": ["none", "scratch_only"]},
+              "allow_shell": {"const": false},
+              "privileged": {"const": false}
+            }
+          }
+        },
+        "if": {
+          "required": ["launch", "isolation"],
+          "properties": {"launch": {"const": "local"}}
+        },
+        "then": {
+          "properties": {
+            "isolation": {
+              "required": ["network_access"],
+              "properties": {"network_access": {"const": "none"}}
+            }
+          }
         }
+      }
+    },
+    "deployment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "service_name", "service_user", "listen_port", "data_dir", "backup_dir", "keys_dir"],
+      "properties": {
+        "mode": {"enum": ["native", "native_or_oci"]},
+        "service_name": {"type": "string", "pattern": "^agentciv-[a-z][a-z0-9-]{1,39}$"},
+        "service_user": {
+          "type": "string",
+          "pattern": "^[a-z_][a-z0-9_-]{1,31}$",
+          "not": {"const": "root"}
+        },
+        "listen_port": {"type": "integer", "minimum": 1024, "maximum": 65535},
+        "host_binary": {"type": "string", "pattern": "^/[a-zA-Z0-9._/-]{1,128}$"},
+        "data_dir": {"type": "string", "pattern": "^/[a-zA-Z0-9._/-]{1,128}$"},
+        "backup_dir": {"type": "string", "pattern": "^/[a-zA-Z0-9._/-]{1,128}$"},
+        "keys_dir": {"type": "string", "pattern": "^/[a-zA-Z0-9._/-]{1,128}$"},
+        "memory_max_mb": {"type": "integer", "minimum": 64, "maximum": 4096},
+        "pids_limit": {"type": "integer", "minimum": 16, "maximum": 2048},
+        "oci": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "network_mode", "uid", "gid", "read_only_rootfs"],
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "network_mode": {"enum": ["host", "bridge_sidecar"]},
+            "uid": {"type": "integer", "minimum": 1000, "maximum": 65534},
+            "gid": {"type": "integer", "minimum": 1000, "maximum": 65534},
+            "read_only_rootfs": {"const": true},
+            "image_digest_placeholder": {
+              "type": "string",
+              "pattern": "^[a-z0-9._/-]+@sha256:(?:<pin-digest>|[a-f0-9]{64})$"
+            }
+          }
+        }
+      },
+      "if": {
+        "required": ["mode"],
+        "properties": {"mode": {"const": "native_or_oci"}}
+      },
+      "then": {
+        "required": ["oci"],
+        "properties": {
+          "oci": {
+            "required": ["enabled"],
+            "properties": {"enabled": {"const": true}}
+          }
+        }
+      },
+      "else": {
+        "anyOf": [
+          {"not": {"required": ["oci"]}},
+          {
+            "properties": {
+              "oci": {
+                "required": ["enabled"],
+                "properties": {"enabled": {"const": false}}
+              }
+            }
+          }
+        ]
       }
     }
   }
