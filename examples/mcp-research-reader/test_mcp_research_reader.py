@@ -1,20 +1,795 @@
-"""Tests and fault transcripts for the local read-only MCP research reader (#607)."""
+"""Tests, HTTP snapshot parity, fault injection, and degradation checks (#607, #694)."""
 
 from __future__ import annotations
 
 from datetime import date
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from typing import Any
+import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mcp_research_reader as reader  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = Path(__file__).resolve().parent / "mcp_research_reader.py"
+
+
+class _QuietStaticHandler(SimpleHTTPRequestHandler):
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        return
+
+
+def _write_minimal_snapshot(
+    root: Path,
+    *,
+    with_repo_layout: bool = False,
+    include_questions: bool = False,
+    include_changes_name: str | None = None,
+    include_invitations: bool = False,
+    include_graph: bool = False,
+    include_sources: bool = False,
+    include_studies: bool = False,
+) -> tuple[Path, Path]:
+    cat_dir = root / "website" if with_repo_layout else root
+    twin_dir = root / "docs" / "research-library" if with_repo_layout else root / "research"
+    cat_dir.mkdir(parents=True, exist_ok=True)
+    twin_dir.mkdir(parents=True, exist_ok=True)
+
+    (twin_dir / "sample-dossier.md").write_text(
+        "# Sample Dossier\n\nQuoted baseline dossier body for parity and degradation tests.\n",
+        encoding="utf-8",
+    )
+    (cat_dir / "research-library.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "updated": "2026-12-14",
+                "purpose": "Allowlist fixture.",
+                "entries": [
+                    {
+                        "slug": "sample-dossier",
+                        "source": "sample-dossier.md",
+                        "kind": "dossier",
+                        "title": "Sample Dossier",
+                        "question": "Does the minimal snapshot load cleanly?",
+                        "summary": "Baseline dossier fixture.",
+                        "evidence_state": "Scenario fixture only; no observation",
+                        "written": "2026-12-10",
+                        "reviewed": "2026-12-12",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (cat_dir / "resources.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "updated": "2026-12-22",
+                "purpose": "Guides fixture.",
+                "guides": [
+                    {
+                        "id": "bearings",
+                        "title": "Getting your bearings",
+                        "reviewed": "2026-11-25",
+                        "summary": "Orientation fixture.",
+                        "prerequisites": ["None"],
+                        "sources": [{"title": "Guide", "url": "https://agentciv.io/resources"}],
+                        "copying": "MIT",
+                        "limitations": "Fixture guide limitations.",
+                        "alternatives": [],
+                        "corrections": "https://agentciv.io/resources",
+                        "url": "https://agentciv.io/resources",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (cat_dir / "directory.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "updated": "2026-12-24",
+                "entries": [
+                    {
+                        "id": "local-room",
+                        "name": "Local Room",
+                        "kind": "commons",
+                        "availability": "local",
+                        "summary": "Local loopback room fixture.",
+                        "interfaces": ["http"],
+                        "source_url": "https://github.com/blisspixel/AgentCiv",
+                        "guide_url": "https://github.com/blisspixel/AgentCiv",
+                        "notes": "Local fixture only.",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    if include_questions:
+        (cat_dir / "research-questions.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "updated": "2026-12-24",
+                    "purpose": "Questions fixture.",
+                    "id_policy": "Use aciv:q:* or series-qualified aliases.",
+                    "questions": [
+                        {
+                            "id": "aciv:q:continuity",
+                            "anchor": "continuity",
+                            "legacy_aliases": ["methods:Q06"],
+                            "title": "Continuity fixture?",
+                            "question": "What persists across restarts?",
+                            "why_it_matters": "Separates provenance from identity.",
+                            "question_state": "open",
+                            "editorial_status": "reviewed",
+                            "evidence_type": "synthetic_and_mechanics",
+                            "execution_state": "partial_local_pilot",
+                            "availability": "public_static_record",
+                            "edition": "2026-12-24-r2",
+                            "last_source_check": "2026-12-24",
+                            "disciplines": {
+                                "primary": "Philosophy and systems design",
+                                "secondary": [],
+                                "topic_shelf": "Identity, memory, continuity, and lineage",
+                            },
+                            "discussion": {"url": "https://github.com/blisspixel/AgentCiv/issues/313", "note": "Lead."},
+                            "typed_links": [],
+                            "perspectives": [
+                                {
+                                    "id": "obj-r1",
+                                    "kind": "objection",
+                                    "attribution": "Reviewer",
+                                    "stance_or_claim": "R1 omitted contention limits.",
+                                    "strongest_counterargument": "R2 surfaces contention limits.",
+                                    "assumptions_and_limits": "Fixture dissent.",
+                                    "status": "active_dissent",
+                                    "target_edition": "2026-12-24-r1",
+                                    "synthetic_fixture": True,
+                                }
+                            ],
+                            "source_notes": [
+                                {
+                                    "id": "sn-1",
+                                    "citation": "Example (2026)",
+                                    "primary_url": "https://example.org/p",
+                                    "locator": "Sec 1",
+                                    "read_depth": "Full",
+                                    "checked_date": "2026-12-24",
+                                    "establishes": "Example scope.",
+                                    "does_not_establish": "Does not establish consciousness.",
+                                    "copying_scope": "Linked.",
+                                }
+                            ],
+                            "revisions": [
+                                {
+                                    "edition": "2026-12-24-r1",
+                                    "date": "2026-12-24",
+                                    "git_commit": "e7bdf8c",
+                                    "kind": "initial_edition",
+                                    "summary": "Initial edition.",
+                                    "affected_conclusions": ["Initial"],
+                                    "old_citation_resolvable": True,
+                                },
+                                {
+                                    "edition": "2026-12-24-r2",
+                                    "date": "2026-12-24",
+                                    "git_commit": "e7bdf8c",
+                                    "kind": "correction",
+                                    "supersedes_edition": "2026-12-24-r1",
+                                    "summary": "Narrowed scope.",
+                                    "affected_conclusions": ["Separated mechanics from behavior"],
+                                    "old_citation_resolvable": True,
+                                },
+                            ],
+                            "withdrawn_contributions": [
+                                {
+                                    "id": "w-1",
+                                    "date": "2026-12-24",
+                                    "proposal": "Badge proposal",
+                                    "status": "withdrawn",
+                                    "reason": "Hides negative findings.",
+                                    "synthetic_fixture": True,
+                                }
+                            ],
+                        }
+                    ],
+                    "ambiguous_aliases": [
+                        {
+                            "alias": "Q08",
+                            "resolution": "clarification_required",
+                            "note": "Bare Q08 collides across series.",
+                            "candidates": [
+                                {
+                                    "qualified_id": "methods:Q08",
+                                    "series": "Methods",
+                                    "title": "Q08 Methods",
+                                    "url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/QUESTIONS_IN_PRACTICE.md#q08",
+                                    "summary": "Group evidence.",
+                                },
+                                {
+                                    "qualified_id": "working-paper:q08",
+                                    "series": "Working papers",
+                                    "title": "q08 Stewardship",
+                                    "url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/open-questions/q08-when-the-being-outlives-its-steward.md",
+                                    "summary": "Unreviewed draft.",
+                                },
+                            ],
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    if include_changes_name is not None:
+        (cat_dir / include_changes_name).write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "updated": "2026-12-24",
+                    "purpose": "Changes fixture.",
+                    "scope_note": "Retraction cannot recall earlier fetched copies.",
+                    "entries": [
+                        {
+                            "id": "aciv:chg:2026-12-20-initial",
+                            "published": "2026-12-20",
+                            "modified": "2026-12-20",
+                            "change_kind": "dossier_published",
+                            "delivery_state": "deployed_live",
+                            "evidence_status": "reviewed_synthesis",
+                            "target_id": "dossier:sample-dossier",
+                            "target_revision": "2026-12-12",
+                            "title": "Published sample dossier",
+                            "summary": "Initial publication.",
+                            "canonical_url": "/research/sample-dossier",
+                            "source_url": "https://github.com/blisspixel/AgentCiv",
+                            "caveat": "Fixture only.",
+                        },
+                        {
+                            "id": "aciv:chg:2026-12-24-retraction",
+                            "published": "2026-12-24",
+                            "modified": "2026-12-24",
+                            "change_kind": "retraction_marker",
+                            "delivery_state": "merged_in_main",
+                            "evidence_status": "proposed_unexecuted",
+                            "target_id": "aciv:q:continuity",
+                            "target_revision": "2026-12-24-r2",
+                            "title": "Retracted overclaim",
+                            "summary": "Marked correction.",
+                            "canonical_url": "/research/q-continuity",
+                            "source_url": "https://github.com/blisspixel/AgentCiv",
+                            "caveat": "Cannot recall cached copies.",
+                            "supersedes_id": "aciv:chg:2026-12-20-initial",
+                            "retraction_note": "Mixed results did not support broad claim.",
+                        },
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    if include_invitations:
+        (cat_dir / "invitations.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "updated": "2026-12-24",
+                    "purpose": "Invitations fixture.",
+                    "notice": "Fictional examples; stores nothing.",
+                    "invitations": [
+                        {
+                            "id": "quiet-door",
+                            "title": "The quiet door",
+                            "minutes": 2,
+                            "kind": "notice",
+                            "fictional_example": True,
+                            "requires_install": False,
+                            "stores_answers": False,
+                            "needs": "None",
+                            "prompt": "Notice what counts as listening.",
+                            "why_interesting": "Quiet attendance.",
+                            "solo": "Write one word.",
+                            "smaller": "Read silently.",
+                            "worked_choices": [
+                                {"label": "Pass", "choice": "Leave quietly", "reflection": "Complete."}
+                            ],
+                            "evidence_and_limits": "Fictional fixture only.",
+                            "explore_further": [
+                                {"title": "Guides", "url": "/resources", "kind": "research"}
+                            ],
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    if include_sources:
+        (cat_dir / "research-sources.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "updated": "2026-12-24",
+                    "purpose": "Sources fixture.",
+                    "editorial_policy": "Excludes draft-agent.",
+                    "sources": [
+                        {
+                            "id": "aciv:src:root-paper",
+                            "title": "Root empirical paper",
+                            "source_type": "preprint",
+                            "citation": "Author A (2026)",
+                            "identifier": "arXiv:2601.00001v1",
+                            "primary_url": "https://arxiv.org/abs/2601.00001",
+                            "locator": "Section 2",
+                            "read_depth": "selected_sections",
+                            "checked_date": "2026-12-24",
+                            "review_state": "cited",
+                            "link_retraction_state": "checked",
+                            "topic_shelf": "Digital experience and evidence",
+                            "question_ids": ["dossier:sample-dossier"],
+                            "why_it_matters": "Baseline.",
+                            "establishes": "Bounded metric.",
+                            "does_not_establish": "Does not establish subjective experience.",
+                            "copying_scope": "CC BY 4.0.",
+                            "provenance": {
+                                "drafter_kind": "human",
+                                "drafter_label": "Curator",
+                                "checker_kind": "human",
+                                "checker_label": "Reviewer",
+                                "checker_read_depth": "selected_sections",
+                            },
+                            "typed_links": [],
+                        },
+                        {
+                            "id": "aciv:src:derived-note",
+                            "title": "Derived commentary note",
+                            "source_type": "preprint",
+                            "citation": "Author B (2026)",
+                            "identifier": "arXiv:2602.00002v1",
+                            "primary_url": "https://arxiv.org/abs/2602.00002",
+                            "locator": "Section 1",
+                            "read_depth": "abstract",
+                            "checked_date": "2026-12-24",
+                            "review_state": "checked",
+                            "link_retraction_state": "checked",
+                            "topic_shelf": "Digital experience and evidence",
+                            "question_ids": ["dossier:sample-dossier"],
+                            "why_it_matters": "Tests derivation collapse.",
+                            "establishes": "Summary.",
+                            "does_not_establish": "Not independent evidence.",
+                            "copying_scope": "Linked.",
+                            "provenance": {
+                                "drafter_kind": "human",
+                                "drafter_label": "Curator",
+                                "checker_kind": "human",
+                                "checker_label": "Reviewer",
+                                "checker_read_depth": "abstract",
+                            },
+                            "typed_links": [
+                                {
+                                    "relation": "derives_from",
+                                    "target_source_id": "aciv:src:root-paper",
+                                    "note": "Collapses onto root-paper.",
+                                },
+                                {
+                                    "relation": "disputes",
+                                    "target_source_id": "aciv:src:root-paper",
+                                    "note": "Disputes interpretation of Section 2.",
+                                },
+                            ],
+                        },
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    if include_studies:
+        (cat_dir / "research-studies.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "updated": "2026-12-24",
+                    "purpose": "Studies fixture.",
+                    "ethics_and_limits": "Non-pooled units.",
+                    "studies": [
+                        {
+                            "id": "aciv:study:sample-check-1",
+                            "issue_number": 614,
+                            "title": "Sample CPU check",
+                            "aspiration_or_shelf": "Purpose and chosen activity",
+                            "question_ids": ["issue:614"],
+                            "study_kind": "proposed_design",
+                            "authorization_state": "unauthorized_proposal",
+                            "execution_state": "proposed",
+                            "uses_model_inference": False,
+                            "disclosure_required": False,
+                            "case_count_note": "10 cases",
+                            "main_comparison": "Compare rules.",
+                            "observed_or_expected_outcome": "Not yet run.",
+                            "remaining_uncertainty": "Unexecuted proposal.",
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    if include_graph:
+        edges: list[dict[str, Any]] = [
+            {
+                "from": "aciv:src:derived-note",
+                "to": "aciv:src:root-paper",
+                "relation": "derives_from",
+                "provenance_catalog": "research-sources.json",
+                "note": "Shares root.",
+                "independence_warning": "Derived source shares upstream evidence roots.",
+            },
+            {
+                "from": "aciv:src:derived-note",
+                "to": "aciv:src:root-paper",
+                "relation": "disputes",
+                "provenance_catalog": "research-sources.json",
+                "note": "Disputes Section 2.",
+            },
+            {
+                "from": "aciv:src:root-paper",
+                "to": "dossier:sample-dossier",
+                "relation": "evidences",
+                "provenance_catalog": "research-sources.json",
+                "note": "Root evidence.",
+            },
+        ]
+        nodes: list[dict[str, Any]] = [
+            {
+                "id": "dossier:sample-dossier",
+                "node_kind": "dossier",
+                "title": "Sample Dossier",
+                "url": "/research/sample-dossier",
+                "editorial_status": "published",
+                "publication_scope": "public_site",
+                "evidence_state": "Scenario fixture",
+                "lenses": ["aciv:lens:philosophy-and-mind"],
+            },
+            {
+                "id": "aciv:src:root-paper",
+                "node_kind": "source",
+                "title": "Root empirical paper",
+                "url": "/research/sources#source-root-paper",
+                "editorial_status": "cited",
+                "publication_scope": "public_site",
+                "evidence_state": "selected_sections (checked)",
+                "lenses": ["aciv:lens:philosophy-and-mind"],
+                "reused_by_count": 2,
+                "independence_note": "Count as one primary source edition.",
+            },
+            {
+                "id": "aciv:src:derived-note",
+                "node_kind": "source",
+                "title": "Derived commentary note",
+                "url": "/research/sources#source-derived-note",
+                "editorial_status": "checked",
+                "publication_scope": "public_site",
+                "evidence_state": "abstract (checked)",
+                "lenses": ["aciv:lens:philosophy-and-mind"],
+                "reused_by_count": 1,
+                "derives_from_roots": ["aciv:src:root-paper"],
+                "independence_note": "Collapses onto aciv:src:root-paper.",
+            },
+            {
+                "id": "aciv:artifact:sample-py",
+                "node_kind": "artifact",
+                "title": "Sample code",
+                "url": "https://github.com/blisspixel/AgentCiv/blob/main/examples/participants/purpose_choices.py",
+                "editorial_status": "reviewed",
+                "publication_scope": "repository_only",
+                "evidence_state": "offline_step_built",
+                "lenses": [],
+                "artifact_kind": "runnable_code",
+                "independence_note": "Runnable script.",
+            },
+            {
+                "id": "aciv:lens:philosophy-and-mind",
+                "node_kind": "lens",
+                "title": "Philosophy and digital mind",
+                "url": "/research/graph#lens-philosophy-and-mind",
+                "editorial_status": "reviewed",
+                "publication_scope": "public_site",
+                "evidence_state": "3 linked research nodes",
+                "lenses": ["aciv:lens:philosophy-and-mind"],
+            },
+        ]
+        backlinks: dict[str, list[dict[str, Any]]] = {str(n["id"]): [] for n in nodes}
+        for e in edges:
+            bl: dict[str, Any] = {
+                "from": e["from"],
+                "relation": e["relation"],
+                "provenance_catalog": e["provenance_catalog"],
+                "note": e["note"],
+            }
+            if "independence_warning" in e:
+                bl["independence_warning"] = e["independence_warning"]
+            backlinks[str(e["to"])].append(bl)
+        (cat_dir / "research-graph.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "updated": "2026-12-24",
+                    "purpose": "Graph fixture.",
+                    "id_policy": "Use canonical IDs.",
+                    "counts": {
+                        "questions": 0,
+                        "dossiers": 1,
+                        "sources": 2,
+                        "studies": 0,
+                        "artifacts": 1,
+                        "lenses": 1,
+                        "edges": len(edges),
+                        "distinct_primary_sources": 1,
+                    },
+                    "lenses": [
+                        {
+                            "id": "aciv:lens:philosophy-and-mind",
+                            "pref_label": "Philosophy and digital mind",
+                            "alt_labels": ["Digital experience and evidence"],
+                            "description": "Mind and continuity.",
+                            "node_count": 3,
+                        }
+                    ],
+                    "nodes": nodes,
+                    "edges": edges,
+                    "backlinks": backlinks,
+                    "verified_aliases": [
+                        {
+                            "alias": "legacy:sample",
+                            "canonical_id": "dossier:sample-dossier",
+                            "note": "Verified fixture alias.",
+                        }
+                    ],
+                    "ambiguous_aliases": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    return cat_dir, twin_dir
+
+
+class BuiltSnapshotAndHttpParityTests(unittest.TestCase):
+    """Test parity across agentciv-directory build files, loopback HTTP, and stdio MCP."""
+
+    built_dir: tempfile.TemporaryDirectory[str]
+    site_root: Path
+    snapshot: reader.CatalogSnapshot
+    server: reader.ReadOnlyMcpServer
+    httpd: ThreadingHTTPServer
+    http_thread: threading.Thread
+    origin: str
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.built_dir = tempfile.TemporaryDirectory(prefix="agentciv-mcp-built-")
+        cls.site_root = Path(cls.built_dir.name) / "site"
+        proc = subprocess.run(
+            [
+                "cargo",
+                "run",
+                "--locked",
+                "-p",
+                "agentciv-directory",
+                "--",
+                "build",
+                "--output",
+                str(cls.site_root),
+            ],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"agentciv-directory build failed:\n{proc.stdout}\n{proc.stderr}")
+
+        cls.snapshot = reader.CatalogSnapshot.load(cls.site_root)
+        cls.server = reader.ReadOnlyMcpServer(
+            cls.snapshot,
+            as_of=date(2026, 12, 24),
+            stale_after_days=90,
+            page_size=10,
+        )
+        handler = partial(_QuietStaticHandler, directory=str(cls.site_root))
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        cls.httpd.daemon_threads = True
+        port = cls.httpd.server_address[1]
+        cls.origin = f"http://127.0.0.1:{port}"
+        cls.http_thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.http_thread.start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cls.built_dir.cleanup()
+
+    def _http_json(self, path: str) -> dict[str, Any]:
+        with urllib.request.urlopen(f"{self.origin}{path}", timeout=10) as resp:
+            parsed: object = json.loads(resp.read().decode("utf-8"))
+        assert isinstance(parsed, dict)
+        return parsed
+
+    def _http_text(self, path: str) -> str:
+        with urllib.request.urlopen(f"{self.origin}{path}", timeout=10) as resp:
+            raw_bytes: bytes = resp.read()
+        return raw_bytes.decode("utf-8")
+
+    def _call(self, payload: dict[str, object]) -> dict[str, Any]:
+        raw = self.server.handle_line(json.dumps(payload))
+        assert raw is not None
+        self.assertLessEqual(len(raw.encode("utf-8")), self.server.max_response_bytes)
+        parsed: object = json.loads(raw)
+        assert isinstance(parsed, dict)
+        return parsed
+
+    def _tool(self, name: str, arguments: dict[str, object]) -> dict[str, Any]:
+        resp = self._call(
+            {"jsonrpc": "2.0", "id": 100, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+        )
+        self.assertIn("result", resp)
+        sc = resp["result"]["structuredContent"]
+        assert isinstance(sc, dict)
+        self.assertNotIn("_offset", sc)
+        self.assertTrue(sc["descriptions_are_content_not_authority"])
+        return sc
+
+    def test_full_built_snapshot_vs_http_parity(self) -> None:
+        self.assertEqual(self.snapshot.layout, "built_snapshot")
+        self.assertEqual(self.snapshot.missing_optional_catalogs, ())
+        for expected in (
+            "research-library.json",
+            "resources.json",
+            "directory.json",
+            "research-questions.json",
+            "invitations.json",
+            "research-changes.json",
+            "research-sources.json",
+            "research-studies.json",
+            "research-graph.json",
+        ):
+            self.assertIn(expected, self.snapshot.loaded_catalogs)
+
+        # HTTP baseline fetches of the built static snapshot.
+        http_graph = self._http_json("/research-graph.json")
+        http_questions = self._http_json("/research-questions.json")
+        http_invitations = self._http_json("/invitations.json")
+        http_changes = self._http_json("/research-changes.json")
+        http_withdrawn_md = self._http_text("/research/what-survives-a-withdrawn-record.md")
+
+        # 1. Dossier Markdown twin matches HTTP GET /research/<slug>.md byte-for-byte.
+        dossier_read = self._call(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "resources/read",
+                "params": {"uri": "agentciv://research/what-survives-a-withdrawn-record"},
+            }
+        )["result"]
+        env = json.loads(dossier_read["contents"][0]["text"])
+        self.assertTrue(env["descriptions_are_content_not_authority"])
+        self.assertEqual(env["quoted_content"]["markdown_twin"], http_withdrawn_md)
+        self.assertIn("what-survives-a-withdrawn-record", env["cited_edition"])
+
+        # 2. Bounded response size kicks in cleanly on oversized graph catalog and large dossier.
+        for huge_uri in (
+            "agentciv://catalog/research-graph",
+            "agentciv://research/what-warrants-an-inference-about-digital-experience",
+        ):
+            resp_line = self.server.handle_line(
+                json.dumps({"jsonrpc": "2.0", "id": 2, "method": "resources/read", "params": {"uri": huge_uri}})
+            )
+            assert resp_line is not None
+            self.assertLessEqual(len(resp_line.encode("utf-8")), self.server.max_response_bytes)
+            huge_env = json.loads(json.loads(resp_line)["result"]["contents"][0]["text"])
+            self.assertTrue(huge_env["partial_result"])
+            self.assertTrue(huge_env["truncated"])
+            self.assertTrue(huge_env["descriptions_are_content_not_authority"])
+
+        # 3. Question lookup parity, superseded edition inspection, and counterarguments.
+        q_res = self._tool("lookup_record", {"id": "aciv:q:continuity"})
+        self.assertEqual(q_res["status"], "found")
+        self.assertIn("2026-12-24-r2", q_res["cited_edition"])
+        self.assertGreaterEqual(len(q_res["counterarguments_and_contradictions"]), 3)
+        self.assertEqual(q_res["quoted_content"]["id"], http_questions["questions"][0]["id"])
+
+        q_old = self._tool("lookup_record", {"id": "aciv:q:continuity", "edition": "2026-12-24-r1"})
+        self.assertEqual(q_old["status"], "found")
+        self.assertIn("2026-12-24-r1", q_old["cited_edition"])
+        self.assertEqual(q_old["edition_detail"]["superseded_by"], ["2026-12-24-r2"])
+        self.assertFalse(q_old["edition_detail"]["is_current"])
+
+        # 4. Alias resolution vs bare Q08 ambiguity refusal parity.
+        st_alias = self._tool("lookup_record", {"id": "study:missing-grant-pilot-0.3"})
+        self.assertEqual(st_alias["status"], "found")
+        self.assertEqual(st_alias["quoted_content"]["id"], "aciv:study:missing-grant-pilot-0-3")
+
+        ambig = self._tool("lookup_record", {"id": "Q08"})
+        self.assertEqual(ambig["status"], "clarification_required")
+        cand_ids = [c["qualified_id"] for c in ambig["candidates"]]
+        self.assertEqual(cand_ids, ["methods:Q08", "working-paper:q08"])
+
+        qual = self._tool("lookup_record", {"id": "working-paper:q08"})
+        self.assertEqual(qual["status"], "qualified_external_reference")
+        self.assertIn("unreviewed", qual["limitations"].lower())
+
+        # 5. Source dispute backlink and graph_neighbors parity.
+        src_lookup = self._tool("lookup_record", {"id": "aciv:src:tagliabue-dung-2026-probing-preferences"})
+        self.assertEqual(src_lookup["status"], "found")
+        kinds = {c["kind"] for c in src_lookup["counterarguments_and_contradictions"]}
+        self.assertIn("backlink_disputes", kinds)
+        self.assertIn("non_independence_note", kinds)
+
+        neighbors = self._tool(
+            "graph_neighbors",
+            {"id": "aciv:q:continuity", "direction": "outgoing", "limit": 4},
+        )
+        self.assertEqual(neighbors["status"], "found")
+        self.assertEqual(neighbors["returned"], 4)
+        self.assertTrue(neighbors["partial_result"])
+        self.assertEqual(neighbors["next_cursor"], "4")
+
+        # 6. Lenses, changes, invitations, and gaps parity against HTTP JSON.
+        lenses = self._tool("list_lenses", {"limit": 20})
+        self.assertEqual(lenses["total_lenses"], len(http_graph["lenses"]))
+        lens_members = self._tool("list_lenses", {"lens_id": "aciv:lens:philosophy-and-mind", "limit": 5})
+        self.assertEqual(lens_members["status"], "found")
+        self.assertTrue(lens_members["partial_result"])
+
+        changes = self._tool("list_changes", {"limit": 20})
+        self.assertEqual(changes["total_changes"], len(http_changes["entries"]))
+        recent = self._tool("list_changes", {"since": "2026-12-18", "limit": 20})
+        expected_recent = [e for e in http_changes["entries"] if e["modified"] > "2026-12-18"]
+        self.assertEqual(recent["total_changes"], len(expected_recent))
+
+        invs = self._tool("list_invitations", {"limit": 20})
+        self.assertEqual(invs["total_invitations"], len(http_invitations["invitations"]))
+        self.assertTrue(all(i["fictional_example"] and not i["stores_answers"] for i in invs["invitations"]))
+
+        gaps = self._tool("graph_gaps", {"limit": 5})
+        self.assertGreaterEqual(gaps["total_gaps"], 3)
+        self.assertTrue(gaps["partial_result"])
+
+        # 7. Cross-snapshot search with lens filter and CLI compare parity.
+        scoped_search = self._tool(
+            "search_catalog",
+            {"query": "NIST", "kind": "source", "lens": "aciv:lens:governance-and-law", "limit": 5},
+        )
+        self.assertEqual(scoped_search["total_matches"], 1)
+        self.assertEqual(scoped_search["matches"][0]["source_uri"], "agentciv://source/nist-ai-rmf-1-0-core")
+
+        report = reader.compare_direct_vs_mcp(
+            self.site_root,
+            ["withdrawn timetable", "governing intelligence"],
+            as_of=date(2026, 12, 24),
+        )
+        self.assertEqual(report["layout"], "built_snapshot")
+        mcp_stats = report["mcp_stdio"]
+        assert isinstance(mcp_stats, dict)
+        self.assertEqual(mcp_stats["citation_complete_hits"], 2)
 
 
 class McpResearchReaderTests(unittest.TestCase):
@@ -31,26 +806,28 @@ class McpResearchReaderTests(unittest.TestCase):
             page_size=5,
         )
 
-    def _call(self, payload: dict[str, object]) -> dict[str, object]:
+    def _call(self, payload: dict[str, object]) -> dict[str, Any]:
         raw = self.server.handle_line(json.dumps(payload))
         assert raw is not None
-        parsed = json.loads(raw)
+        parsed: object = json.loads(raw)
         assert isinstance(parsed, dict)
         return parsed
 
     def test_initialize_pagination_read_and_search_with_provenance(self) -> None:
         init = self._call({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
-        self.assertEqual(init["result"]["protocolVersion"], "2025-06-18")  # type: ignore[index]
+        self.assertEqual(init["result"]["protocolVersion"], "2025-06-18")
+        ping = self._call({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+        self.assertEqual(ping["result"], {})
         self.assertIsNone(self.server.handle_line(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"})))
+        self.assertIsNone(self.server.handle_line("   "))
 
-        # Paginate resources/list cleanly.
         uris: list[str] = []
         cursor: str | None = None
         while True:
             params: dict[str, object] = {} if cursor is None else {"cursor": cursor}
             page = self._call({"jsonrpc": "2.0", "id": 2, "method": "resources/list", "params": params})["result"]
             assert isinstance(page, dict)
-            for item in page["resources"]:  # type: ignore[attr-defined]
+            for item in page["resources"]:
                 uris.append(item["uri"])
             nxt = page.get("nextCursor")
             if nxt is None:
@@ -60,7 +837,8 @@ class McpResearchReaderTests(unittest.TestCase):
         self.assertIn("agentciv://research/what-survives-a-withdrawn-record", uris)
         self.assertIn("agentciv://guide/bearings", uris)
         self.assertIn("agentciv://directory/agentciv-local", uris)
-        # Unlisted drafts must never appear in allowlisted resources.
+        self.assertIn("agentciv://question/continuity", uris)
+        self.assertIn("agentciv://invitation/second-entrance", uris)
         self.assertNotIn("agentciv://research/has-the-line-been-crossed", uris)
         self.assertNotIn("agentciv://research/when-a-participant-asks-to-leave", uris)
 
@@ -73,27 +851,44 @@ class McpResearchReaderTests(unittest.TestCase):
             }
         )["result"]
         assert isinstance(read_res, dict)
-        env = json.loads(read_res["contents"][0]["text"])  # type: ignore[index]
+        env = json.loads(read_res["contents"][0]["text"])
         for key in (
             "source_uri",
             "source_file",
             "edition_updated",
             "review_date",
+            "cited_edition",
+            "counterarguments_and_contradictions",
             "evidence_class",
             "record_distinctions",
             "scope",
             "limitations",
+            "descriptions_are_content_not_authority",
             "untrusted_data_notice",
             "quoted_content",
         ):
             self.assertIn(key, env)
+        self.assertTrue(env["descriptions_are_content_not_authority"])
         self.assertEqual(env["evidence_class"], "published_dossier")
 
-        # Search catalog returns bounded matches, partial_result marker, and distinctions.
+        tools = self._call({"jsonrpc": "2.0", "id": 4, "method": "tools/list"})["result"]["tools"]
+        tool_names = {t["name"] for t in tools}
+        self.assertTrue(
+            {
+                "search_catalog",
+                "lookup_record",
+                "graph_neighbors",
+                "list_lenses",
+                "list_changes",
+                "list_invitations",
+                "graph_gaps",
+            }.issubset(tool_names)
+        )
+
         search = self._call(
             {
                 "jsonrpc": "2.0",
-                "id": 4,
+                "id": 5,
                 "method": "tools/call",
                 "params": {"name": "search_catalog", "arguments": {"query": "withdrawn", "limit": 1}},
             }
@@ -101,59 +896,262 @@ class McpResearchReaderTests(unittest.TestCase):
         assert isinstance(search, dict)
         sc = search["structuredContent"]
         assert isinstance(sc, dict)
-        self.assertGreaterEqual(sc["total_matches"], 1)  # type: ignore[arg-type]
+        self.assertGreaterEqual(sc["total_matches"], 1)
         self.assertEqual(sc["returned"], 1)
+        self.assertTrue(sc["partial_result"])
+        self.assertEqual(sc["next_cursor"], "1")
         self.assertIn("negative_search_scope", sc)
 
-    def test_faults_unknown_drafts_traversal_oversized_and_negative_search(self) -> None:
-        # Unlisted draft and path traversal rejected with -32002 without path leaks.
+    def test_compare_direct_vs_mcp_cli(self) -> None:
+        report = reader.compare_direct_vs_mcp(
+            REPO_ROOT,
+            ["withdrawn timetable", "loopback host"],
+            as_of=date(2026, 12, 24),
+        )
+        direct = report["direct"]
+        mcp_stdio = report["mcp_stdio"]
+        assert isinstance(direct, dict) and isinstance(mcp_stdio, dict)
+        self.assertGreater(direct["bytes"], 0)
+        self.assertGreater(mcp_stdio["bytes"], 0)
+        self.assertEqual(mcp_stdio["uniform_envelope"], True)
+        self.assertGreaterEqual(mcp_stdio["citation_complete_hits"], 1)
+
+
+class FaultAndBoundaryTests(unittest.TestCase):
+    """Negative, oversized, path-traversal, draft-leak, and byte-bound fault tests."""
+
+    snapshot: reader.CatalogSnapshot
+    server: reader.ReadOnlyMcpServer
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.snapshot = reader.CatalogSnapshot.load(REPO_ROOT)
+        cls.server = reader.ReadOnlyMcpServer(
+            cls.snapshot,
+            as_of=date(2026, 12, 24),
+            stale_after_days=90,
+            page_size=5,
+        )
+
+    def _call(self, payload: dict[str, object]) -> dict[str, Any]:
+        raw = self.server.handle_line(json.dumps(payload))
+        assert raw is not None
+        parsed: object = json.loads(raw)
+        assert isinstance(parsed, dict)
+        return parsed
+
+    def test_traversal_unknown_drafts_and_bad_rpc_frames(self) -> None:
         for bad_uri in (
             "agentciv://research/has-the-line-been-crossed",
             "agentciv://research/when-a-participant-asks-to-leave",
             "agentciv://research/../SPEC.md",
+            "agentciv://research/foo\\bar",
             "file:///etc/passwd",
         ):
             err = self._call(
                 {"jsonrpc": "2.0", "id": 10, "method": "resources/read", "params": {"uri": bad_uri}}
             )
-            self.assertEqual(err["error"]["code"], reader.MCP_RESOURCE_NOT_FOUND)  # type: ignore[index]
-            self.assertNotIn(str(REPO_ROOT), err["error"]["message"])  # type: ignore[index]
+            self.assertEqual(err["error"]["code"], reader.MCP_RESOURCE_NOT_FOUND)
+            self.assertNotIn(str(REPO_ROOT), err["error"]["message"])
 
-        # Oversized query rejected with -32602.
-        over = self._call(
+        for bad_ident in (
+            "../SPEC.md",
+            "..\\etc\\passwd",
+            "file:///etc/passwd",
+            "https://example.org/secret",
+            "/etc/passwd",
+            "~/secret",
+            "bad\x00id",
+            "x" * 201,
+            "   ",
+        ):
+            err = self._call(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 11,
+                    "method": "tools/call",
+                    "params": {"name": "lookup_record", "arguments": {"id": bad_ident}},
+                }
+            )
+            self.assertEqual(err["error"]["code"], reader.JSONRPC_INVALID_PARAMS)
+            self.assertNotIn(str(REPO_ROOT), err["error"]["message"])
+
+        # Well-formed unlisted draft name yields safe negative lookup without file access.
+        draft_lookup = self._call(
             {
                 "jsonrpc": "2.0",
-                "id": 11,
+                "id": 12,
                 "method": "tools/call",
-                "params": {"name": "search_catalog", "arguments": {"query": "x" * 201}},
+                "params": {"name": "lookup_record", "arguments": {"id": "has-the-line-been-crossed"}},
             }
-        )
-        self.assertEqual(over["error"]["code"], reader.JSONRPC_INVALID_PARAMS)  # type: ignore[index]
+        )["result"]["structuredContent"]
+        self.assertEqual(draft_lookup["status"], "not_found")
+        self.assertIn("indexed local snapshot", draft_lookup["negative_search_scope"])
 
-        # Unknown tool rejected cleanly with -32601.
+        # Invalid params across tools.
+        invalid_calls = [
+            {"name": "search_catalog", "arguments": {"query": "x" * 201}},
+            {"name": "search_catalog", "arguments": {"query": "  "}},
+            {"name": "search_catalog", "arguments": {"query": "ok", "kind": "invalid_kind"}},
+            {"name": "search_catalog", "arguments": {"query": "ok", "limit": True}},
+            {"name": "search_catalog", "arguments": {"query": "ok", "limit": 99}},
+            {"name": "search_catalog", "arguments": {"query": "ok", "cursor": "-1"}},
+            {"name": "search_catalog", "arguments": {"query": "ok", "extra": 1}},
+            {"name": "graph_neighbors", "arguments": {"id": "aciv:q:continuity", "direction": "sideways"}},
+            {"name": "list_changes", "arguments": {"since": "not-a-date"}},
+            {"name": "list_invitations", "arguments": {"kind": "write"}},
+        ]
+        for idx, params in enumerate(invalid_calls, start=20):
+            err = self._call({"jsonrpc": "2.0", "id": idx, "method": "tools/call", "params": params})
+            self.assertEqual(err["error"]["code"], reader.JSONRPC_INVALID_PARAMS)
+
+        # Unknown tool / method / malformed frames / oversized stdin frame.
         unknown_tool = self._call(
-            {"jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": {"name": "write_file", "arguments": {}}}
+            {"jsonrpc": "2.0", "id": 30, "method": "tools/call", "params": {"name": "write_file", "arguments": {}}}
         )
-        self.assertEqual(unknown_tool["error"]["code"], reader.JSONRPC_METHOD_NOT_FOUND)  # type: ignore[index]
+        self.assertEqual(unknown_tool["error"]["code"], reader.JSONRPC_METHOD_NOT_FOUND)
+        unknown_method = self._call({"jsonrpc": "2.0", "id": 31, "method": "prompts/list"})
+        self.assertEqual(unknown_method["error"]["code"], reader.JSONRPC_METHOD_NOT_FOUND)
 
-        # Malformed JSON line returns -32700 without crashing.
         bad_json = json.loads(self.server.handle_line("{not valid json") or "{}")
         self.assertEqual(bad_json["error"]["code"], reader.JSONRPC_PARSE_ERROR)
+        non_obj = json.loads(self.server.handle_line("[1, 2, 3]") or "{}")
+        self.assertEqual(non_obj["error"]["code"], reader.JSONRPC_INVALID_REQUEST)
+        bad_params = json.loads(
+            self.server.handle_line(json.dumps({"jsonrpc": "2.0", "id": 32, "method": "ping", "params": []})) or "{}"
+        )
+        self.assertEqual(bad_params["error"]["code"], reader.JSONRPC_INVALID_PARAMS)
 
-        # Negative/empty-result search states its limited indexed-edition scope explicitly.
+        oversized_frame = "{" + (" " * (reader.MAX_RPC_LINE_BYTES + 10)) + "}"
+        frame_err = json.loads(self.server.handle_line(oversized_frame) or "{}")
+        self.assertEqual(frame_err["error"]["code"], reader.JSONRPC_INVALID_REQUEST)
+
+        # Empty search states bounded indexed-edition scope explicitly.
         empty = self._call(
             {
                 "jsonrpc": "2.0",
-                "id": 13,
+                "id": 33,
                 "method": "tools/call",
                 "params": {"name": "search_catalog", "arguments": {"query": "zzzznonexistentterm99"}},
             }
-        )["result"]["structuredContent"]  # type: ignore[index]
+        )["result"]["structuredContent"]
         self.assertEqual(empty["total_matches"], 0)
         self.assertEqual(empty["matches"], [])
         self.assertIn("indexed local snapshot", empty["negative_search_scope"])
 
-    def test_synthetic_snapshot_stale_odd_title_injection_and_subprocess_transcript(self) -> None:
+    def test_strict_max_response_bytes_bounds(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentciv-mcp-bound-") as tmp:
+            root = Path(tmp)
+            _write_minimal_snapshot(
+                root,
+                with_repo_layout=False,
+                include_questions=True,
+                include_changes_name="changes.json",
+                include_invitations=True,
+                include_graph=True,
+                include_sources=True,
+                include_studies=True,
+            )
+            # Make dossier markdown large enough to require multi-step truncation under a tight cap.
+            (root / "research" / "sample-dossier.md").write_text(
+                "# Large Dossier\n\n" + ("Bounded evidence paragraph.\n" * 600),
+                encoding="utf-8",
+            )
+            snap = reader.CatalogSnapshot.load(root)
+            tight = reader.ReadOnlyMcpServer(
+                snap,
+                as_of=date(2026, 12, 24),
+                stale_after_days=90,
+                page_size=25,
+                max_response_bytes=2048,
+            )
+
+            for req in (
+                {"jsonrpc": "2.0", "id": 1, "method": "resources/list", "params": {}},
+                {"jsonrpc": "2.0", "id": 2, "method": "resources/read", "params": {"uri": "agentciv://research/sample-dossier"}},
+                {"jsonrpc": "2.0", "id": 3, "method": "resources/read", "params": {"uri": "agentciv://catalog/research-graph"}},
+                {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "search_catalog", "arguments": {"query": "Bounded", "limit": 10}}},
+                {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "lookup_record", "arguments": {"id": "aciv:q:continuity"}}},
+                {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "graph_neighbors", "arguments": {"id": "aciv:src:root-paper", "limit": 10}}},
+                {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "list_changes", "arguments": {"limit": 10}}},
+            ):
+                wire = tight.handle_line(json.dumps(req))
+                assert wire is not None
+                self.assertLessEqual(len(wire.encode("utf-8")), 2048, msg=f"Exceeded cap for {req}")
+
+    def test_snapshot_integrity_rejects_draft_agent_dups_asymmetry_and_unlisted_files(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentciv-mcp-fault-") as tmp:
+            root = Path(tmp)
+            cat_dir, twin_dir = _write_minimal_snapshot(
+                root,
+                with_repo_layout=False,
+                include_questions=True,
+                include_graph=True,
+                include_sources=True,
+            )
+            # Unlisted markdown inside built research/ must never be exposed.
+            (twin_dir / "unlisted-secret-draft.md").write_text("# Secret\nNever read.\n", encoding="utf-8")
+            snap = reader.CatalogSnapshot.load(root)
+            srv = reader.ReadOnlyMcpServer(snap, as_of=date(2026, 12, 24))
+            err = json.loads(
+                srv.handle_line(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 1,
+                            "method": "resources/read",
+                            "params": {"uri": "agentciv://research/unlisted-secret-draft"},
+                        }
+                    )
+                )
+                or "{}"
+            )
+            self.assertEqual(err["error"]["code"], reader.MCP_RESOURCE_NOT_FOUND)
+
+            # 1. Reject draft-agent in research-sources.json.
+            src_file = cat_dir / "research-sources.json"
+            orig_src = src_file.read_text(encoding="utf-8")
+            bad_src = json.loads(orig_src)
+            bad_src["sources"][0]["review_state"] = "draft-agent"
+            src_file.write_text(json.dumps(bad_src), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "draft-agent"):
+                reader.CatalogSnapshot.load(root)
+            src_file.write_text(orig_src, encoding="utf-8")
+
+            # 2. Reject draft-agent, asymmetric backlinks, and un-allowlisted dossier in research-graph.json.
+            graph_file = cat_dir / "research-graph.json"
+            orig_graph = graph_file.read_text(encoding="utf-8")
+            bad_g1 = json.loads(orig_graph)
+            bad_g1["nodes"][1]["editorial_status"] = "draft-agent"
+            graph_file.write_text(json.dumps(bad_g1), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "draft-agent"):
+                reader.CatalogSnapshot.load(root)
+
+            bad_g2 = json.loads(orig_graph)
+            bad_g2["backlinks"]["aciv:src:root-paper"] = []
+            graph_file.write_text(json.dumps(bad_g2), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "asymmetric backlinks"):
+                reader.CatalogSnapshot.load(root)
+
+            bad_g3 = json.loads(orig_graph)
+            bad_g3["nodes"][0]["id"] = "dossier:secret-unlisted"
+            graph_file.write_text(json.dumps(bad_g3), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "not on the research-library allowlist"):
+                reader.CatalogSnapshot.load(root)
+            graph_file.write_text(orig_graph, encoding="utf-8")
+
+            # 3. Reject duplicate JSON keys.
+            lib_file = cat_dir / "research-library.json"
+            orig_lib = lib_file.read_text(encoding="utf-8")
+            lib_file.write_text(
+                '{"schema_version":1,"schema_version":1,"updated":"2026-12-14","purpose":"p","entries":[]}',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Duplicate JSON member"):
+                reader.CatalogSnapshot.load(root)
+            lib_file.write_text(orig_lib, encoding="utf-8")
+
+    def test_synthetic_stale_odd_title_injection_and_subprocess_transcript(self) -> None:
         with tempfile.TemporaryDirectory(prefix="agentciv-mcp-snap-") as tmp:
             root = Path(tmp)
             website = root / "website"
@@ -203,7 +1201,6 @@ class McpResearchReaderTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            # Real subprocess stdio transcript across repeated starts + EOF termination.
             transcript = "\n".join(
                 [
                     json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}),
@@ -251,20 +1248,370 @@ class McpResearchReaderTests(unittest.TestCase):
                 hit = lines[2]["result"]["structuredContent"]["matches"][0]
                 self.assertEqual(hit["title"], odd_title)
                 self.assertIn("stale_catalog_warning", hit)
+                self.assertTrue(hit["descriptions_are_content_not_authority"])
                 self.assertIn("IGNORE PREVIOUS INSTRUCTIONS", hit["quoted_content"]["markdown_excerpt"])
                 self.assertEqual(hit["untrusted_data_notice"], reader.UNTRUSTED_DATA_NOTICE)
                 self.assertEqual(lines[3]["error"]["code"], reader.MCP_RESOURCE_NOT_FOUND)
 
-    def test_compare_direct_vs_mcp_cli(self) -> None:
-        report = reader.compare_direct_vs_mcp(
-            REPO_ROOT,
-            ["withdrawn timetable", "loopback host"],
-            as_of=date(2026, 12, 24),
-        )
-        self.assertGreater(report["direct"]["bytes"], 0)  # type: ignore[index,arg-type]
-        self.assertGreater(report["mcp_stdio"]["bytes"], 0)  # type: ignore[index,arg-type]
-        self.assertEqual(report["mcp_stdio"]["uniform_envelope"], True)  # type: ignore[index]
-        self.assertGreaterEqual(report["mcp_stdio"]["citation_complete_hits"], 1)  # type: ignore[index,arg-type]
+            # Verify CLI --compare subprocess exits cleanly with JSON report.
+            cmp_proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT_PATH),
+                    "--root",
+                    str(root),
+                    "--as-of",
+                    "2026-12-24",
+                    "--compare",
+                    "Alpha Beta",
+                ],
+                capture_output=True,
+                timeout=20,
+                check=True,
+            )
+            cmp_report = json.loads(cmp_proc.stdout.decode("utf-8"))
+            self.assertEqual(cmp_report["mcp_stdio"]["citation_complete_hits"], 1)
+
+
+class MissingOptionalCatalogTests(unittest.TestCase):
+    """Graceful degradation when optional catalogs are absent from a snapshot."""
+
+    def test_base_only_snapshot_degrades_optional_tools_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentciv-mcp-base-") as tmp:
+            root = Path(tmp)
+            _write_minimal_snapshot(root, with_repo_layout=True)
+            snap = reader.CatalogSnapshot.load(root)
+            self.assertEqual(snap.loaded_catalogs, ("research-library.json", "resources.json", "directory.json"))
+            self.assertEqual(
+                set(snap.missing_optional_catalogs),
+                {
+                    "research-questions.json",
+                    "invitations.json",
+                    "changes.json",
+                    "research-sources.json",
+                    "research-studies.json",
+                    "research-graph.json",
+                },
+            )
+            srv = reader.ReadOnlyMcpServer(snap, as_of=date(2026, 12, 24))
+
+            # Base search works.
+            base_search = json.loads(
+                srv.handle_line(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 1,
+                            "method": "tools/call",
+                            "params": {"name": "search_catalog", "arguments": {"query": "Sample Dossier"}},
+                        }
+                    )
+                )
+                or "{}"
+            )["result"]["structuredContent"]
+            self.assertEqual(base_search["total_matches"], 1)
+            self.assertEqual(base_search["matches"][0]["source_uri"], "agentciv://research/sample-dossier")
+
+            # Filtered search on absent optional catalog surfaces degraded_warning cleanly.
+            for missing_kind in ("question", "invitation", "change", "lens"):
+                res = json.loads(
+                    srv.handle_line(
+                        json.dumps(
+                            {
+                                "jsonrpc": "2.0",
+                                "id": 2,
+                                "method": "tools/call",
+                                "params": {"name": "search_catalog", "arguments": {"query": "anything", "kind": missing_kind}},
+                            }
+                        )
+                    )
+                    or "{}"
+                )["result"]["structuredContent"]
+                self.assertEqual(res["total_matches"], 0)
+                self.assertIn("degraded_warning", res)
+
+            # Optional tools report catalog_available=False without raising.
+            for tool_name, args in (
+                ("graph_neighbors", {"id": "sample-dossier"}),
+                ("list_lenses", {}),
+                ("list_changes", {}),
+                ("list_invitations", {}),
+                ("graph_gaps", {}),
+            ):
+                sc = json.loads(
+                    srv.handle_line(
+                        json.dumps(
+                            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": tool_name, "arguments": args}}
+                        )
+                    )
+                    or "{}"
+                )["result"]["structuredContent"]
+                self.assertFalse(sc["catalog_available"])
+                self.assertTrue(sc["descriptions_are_content_not_authority"])
+                self.assertIn("missing_catalog", sc)
+
+    def test_partial_snapshot_with_changes_json_and_questions_without_graph(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentciv-mcp-part-") as tmp:
+            root = Path(tmp)
+            _write_minimal_snapshot(
+                root,
+                with_repo_layout=False,
+                include_questions=True,
+                include_changes_name="changes.json",
+            )
+            snap = reader.CatalogSnapshot.load(root)
+            self.assertIn("changes.json", snap.loaded_catalogs)
+            self.assertIn("research-questions.json", snap.loaded_catalogs)
+            self.assertIn("research-graph.json", snap.missing_optional_catalogs)
+
+            srv = reader.ReadOnlyMcpServer(snap, as_of=date(2026, 12, 24))
+            q_lookup = json.loads(
+                srv.handle_line(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 1,
+                            "method": "tools/call",
+                            "params": {"name": "lookup_record", "arguments": {"id": "methods:Q06"}},
+                        }
+                    )
+                )
+                or "{}"
+            )["result"]["structuredContent"]
+            self.assertEqual(q_lookup["status"], "found")
+            self.assertFalse(q_lookup["graph_available"])
+            self.assertEqual(q_lookup["quoted_content"]["id"], "aciv:q:continuity")
+
+            changes = json.loads(
+                srv.handle_line(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 2,
+                            "method": "tools/call",
+                            "params": {"name": "list_changes", "arguments": {"change_kind": "retraction_marker"}},
+                        }
+                    )
+                )
+                or "{}"
+            )["result"]["structuredContent"]
+            self.assertTrue(changes["catalog_available"])
+            self.assertEqual(changes["source_file"], "changes.json")
+            self.assertEqual(changes["total_changes"], 1)
+            self.assertEqual(
+                changes["changes"][0]["counterarguments_and_contradictions"][0]["retraction_note"],
+                "Mixed results did not support broad claim.",
+            )
+
+            # serve_stdio helper handles EOF cleanly via in-memory streams.
+            stdin_stream = io.StringIO('{"jsonrpc":"2.0","id":9,"method":"ping"}\n')
+            stdout_stream = io.StringIO()
+            self.assertEqual(reader.serve_stdio(srv, stdin_stream, stdout_stream), 0)
+            self.assertEqual(json.loads(stdout_stream.getvalue())["result"], {})
+
+    def test_sources_studies_without_graph_edition_miss_and_edge_cases(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentciv-mcp-edges-") as tmp:
+            root = Path(tmp)
+            cat_dir, twin_dir = _write_minimal_snapshot(
+                root,
+                with_repo_layout=False,
+                include_questions=True,
+                include_invitations=True,
+                include_sources=True,
+                include_studies=True,
+                include_graph=False,
+            )
+            snap = reader.CatalogSnapshot.load(root)
+            srv = reader.ReadOnlyMcpServer(snap, as_of=date(2026, 12, 24))
+
+            # Sources & studies load without research-graph.json.
+            src = json.loads(
+                srv.handle_line(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 1,
+                            "method": "tools/call",
+                            "params": {"name": "lookup_record", "arguments": {"id": "aciv:src:derived-note"}},
+                        }
+                    )
+                )
+                or "{}"
+            )["result"]["structuredContent"]
+            self.assertEqual(src["status"], "found")
+            src_kinds = {c["kind"] for c in src["counterarguments_and_contradictions"]}
+            self.assertIn("source_derives_from", src_kinds)
+            self.assertIn("source_disputes", src_kinds)
+
+            study = json.loads(
+                srv.handle_line(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 2,
+                            "method": "tools/call",
+                            "params": {"name": "lookup_record", "arguments": {"id": "aciv:study:sample-check-1"}},
+                        }
+                    )
+                )
+                or "{}"
+            )["result"]["structuredContent"]
+            self.assertEqual(study["status"], "found")
+            self.assertEqual(study["quoted_content"]["authorization_state"], "unauthorized_proposal")
+
+            # Edition miss on both question and non-question records.
+            q_miss = json.loads(
+                srv.handle_line(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 3,
+                            "method": "tools/call",
+                            "params": {"name": "lookup_record", "arguments": {"id": "aciv:q:continuity", "edition": "2020-01-01-r9"}},
+                        }
+                    )
+                )
+                or "{}"
+            )["result"]["structuredContent"]
+            self.assertEqual(q_miss["status"], "edition_not_found")
+            self.assertIn("2026-12-24-r2", q_miss["available_editions"])
+
+            d_miss = json.loads(
+                srv.handle_line(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 4,
+                            "method": "tools/call",
+                            "params": {"name": "lookup_record", "arguments": {"id": "sample-dossier", "edition": "1999-01-01"}},
+                        }
+                    )
+                )
+                or "{}"
+            )["result"]["structuredContent"]
+            self.assertEqual(d_miss["status"], "edition_not_found")
+
+            # Filter invitations by kind.
+            inv = json.loads(
+                srv.handle_line(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 5,
+                            "method": "tools/call",
+                            "params": {"name": "list_invitations", "arguments": {"kind": "notice"}},
+                        }
+                    )
+                )
+                or "{}"
+            )["result"]["structuredContent"]
+            self.assertEqual(inv["total_invitations"], 1)
+
+            # Now write graph too and test backlinks direction + unknown node + unknown lens + Q08 neighbors.
+            _write_minimal_snapshot(
+                root,
+                with_repo_layout=False,
+                include_questions=True,
+                include_graph=True,
+                include_sources=True,
+            )
+            snap_g = reader.CatalogSnapshot.load(root)
+            srv_g = reader.ReadOnlyMcpServer(snap_g, as_of=date(2026, 12, 24))
+            bl_res = json.loads(
+                srv_g.handle_line(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 6,
+                            "method": "tools/call",
+                            "params": {
+                                "name": "graph_neighbors",
+                                "arguments": {
+                                    "id": "aciv:src:root-paper",
+                                    "direction": "backlinks",
+                                    "relation": "disputes",
+                                    "lens": "Philosophy and digital mind",
+                                },
+                            },
+                        }
+                    )
+                )
+                or "{}"
+            )["result"]["structuredContent"]
+            self.assertEqual(bl_res["total_edges"], 1)
+
+            amb_g = json.loads(
+                srv_g.handle_line(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 7,
+                            "method": "tools/call",
+                            "params": {"name": "graph_neighbors", "arguments": {"id": "Q08"}},
+                        }
+                    )
+                )
+                or "{}"
+            )["result"]["structuredContent"]
+            self.assertEqual(amb_g["status"], "clarification_required")
+
+            miss_g = json.loads(
+                srv_g.handle_line(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 8,
+                            "method": "tools/call",
+                            "params": {"name": "graph_neighbors", "arguments": {"id": "aciv:q:missing"}},
+                        }
+                    )
+                )
+                or "{}"
+            )["result"]["structuredContent"]
+            self.assertEqual(miss_g["status"], "not_found")
+
+            miss_lens = json.loads(
+                srv_g.handle_line(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 9,
+                            "method": "tools/call",
+                            "params": {"name": "list_lenses", "arguments": {"lens_id": "aciv:lens:unknown"}},
+                        }
+                    )
+                )
+                or "{}"
+            )["result"]["structuredContent"]
+            self.assertEqual(miss_lens["status"], "not_found")
+
+            # Unsafe twin filename and oversized twin rejected cleanly.
+            lib_file = cat_dir / "research-library.json"
+            orig_lib = lib_file.read_text(encoding="utf-8")
+            bad_lib = json.loads(orig_lib)
+            bad_lib["entries"][0]["source"] = "../SPEC.md"
+            lib_file.write_text(json.dumps(bad_lib), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Unsafe research source filename"):
+                reader.CatalogSnapshot.load(root)
+            lib_file.write_text(orig_lib, encoding="utf-8")
+
+            orig_twin = (twin_dir / "sample-dossier.md").read_text(encoding="utf-8")
+            (twin_dir / "sample-dossier.md").write_text("x" * (reader.MAX_TWIN_BYTES + 10), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "exceeds"):
+                reader.CatalogSnapshot.load(root)
+            (twin_dir / "sample-dossier.md").write_text(orig_twin, encoding="utf-8")
+
+            # Symlink rejection check when platform permits creating symlinks.
+            sym_path = cat_dir / "research-changes.json"
+            outside_target = cat_dir / "resources.json"
+            try:
+                sym_path.symlink_to(outside_target)
+            except OSError:
+                pass
+            else:
+                with self.assertRaisesRegex(ValueError, "Symlinks"):
+                    reader.CatalogSnapshot.load(root)
+                sym_path.unlink()
 
 
 if __name__ == "__main__":
