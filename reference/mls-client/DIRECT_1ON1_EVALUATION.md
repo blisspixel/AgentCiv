@@ -36,7 +36,7 @@ Measured in `stage_b_direct_vs_two_member_mls_comparison` (`cargo test -p agentc
 | Per-message FS / post-compromise healing | Session-level PFS only (no intra-session key evolution or PCS) | Epoch-level `update` PCS verified (epoch 1 -> 2 after key rotation); per-message secret ratchet inside epoch | Continuous pairwise DH + sparse PQ ratchet in spec |
 | Active PQ authentication | Mutual pinned RFC 10073 `ed25519+ml-dsa-65` over TLS exporter | Mutual pinned RFC 10073 `ed25519+ml-dsa-65` over MLS exporter inside epoch (`pq::attest` / `pq::verify`) | Classical identity signatures in published PQXDH rev. 3 |
 | Duplicate & replay handling | Sequence check (`replay_or_reorder_refused`) per socket session | Relay sequence cursor skips duplicate reads; MLS generation rejects replay | Double Ratchet skipped-key bound |
-| Dependency & license impact | Zero new crates (reuses `rustls`, `aws-lc-rs`, `ed25519-dalek`, `agentciv-archive`) | Existing workspace stack (`openmls` 0.10.0-rc.3 + `libcrux`, MIT/Apache-2.0) | `libsignal` is AGPLv3 (external use unsupported); bespoke ratchet forbidden |
+| Dependency & license impact | Zero new crates (reuses `rustls`, `aws-lc-rs`, `ed25519-dalek`, `agentciv-archive`) | Existing workspace stack (`openmls` 0.10.0 + `libcrux`, MIT/Apache-2.0) | `libsignal` is AGPLv3 (external use unsupported); bespoke ratchet forbidden |
 
 ## Architecture Decision (Go / No-Go)
 

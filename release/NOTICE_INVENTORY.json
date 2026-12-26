@@ -1,10 +1,10 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "88610cee3e8deb268da4be5df8e25cfa85225f5ac5718cada16e8252c8569b78",
+  "source_lock_sha256": "f9970db341c51c8b1cc3d6e9b4e96bb7d7444362f5243c20faac28bf90b5a7b2",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
-  "notices_sha256": "b463096c3647dd365d926428c6abc4d613e193509ad30da241b3cc2ce0aba49b",
-  "scope": "All 747 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host, and a Unicode confusables.txt data subset embedded in agentciv-board (non_crate_sources). Project MIT does not relicense third-party components.",
+  "notices_sha256": "508c947a492c7c9cd0480f43496ef504e36989687747dae18a6d55ae1999808d",
+  "scope": "All 764 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host, and a Unicode confusables.txt data subset embedded in agentciv-board (non_crate_sources). Project MIT does not relicense third-party components.",
   "source_method": {
     "full_metadata_command": "cargo metadata --offline --locked --format-version 1",
     "full_metadata_status": "succeeded_offline_locked_2026_12_04_all_platform_dependencies",
@@ -16,17 +16,17 @@
     "source_header_review": "Preserved 386 distinct per-package copyright/permission/disclaimer comment blocks across retained packages, including vendored AWS-LC and target-specific sources."
   },
   "counts": {
-    "locked_registry_packages": 747,
-    "available_crate_sources": 747,
-    "crate_source_notice_files": 1175,
-    "supplemental_repository_notice_files": 180,
+    "locked_registry_packages": 764,
+    "available_crate_sources": 764,
+    "crate_source_notice_files": 1177,
+    "supplemental_repository_notice_files": 194,
     "canonical_license_texts": 4,
     "additional_original_source_headers": 903,
-    "source_notice_sections_including_headers": 2262,
+    "source_notice_sections_including_headers": 2278,
     "compiler_notice_files": 21,
     "provider_notice_files": 2,
     "non_crate_notice_sections": 2,
-    "total_embedded_source_sections": 2287
+    "total_embedded_source_sections": 2303
   },
   "workspace_packages_excluded_from_third_party_inventory": [
     {
@@ -13077,28 +13077,28 @@
     },
     {
       "name": "libc",
-      "version": "0.2.191",
+      "version": "0.2.192",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a",
+      "registry_archive_sha256": "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308",
       "source_available": true,
       "license": "MIT OR Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "c8e45fe04427917e1bbadf4b628353571c9a0f2574971231814bb71dc6a86f1f"
+        "sha256": "69f2d3d73915b55a80456d66fcee620b09fa0dd518a4c31b7500a2c397e0b3ea"
       },
       "source_notices": [
         {
           "filename": "LICENSE-APACHE",
           "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
-          "byte_offset": 20452519,
+          "byte_offset": 25336694,
           "byte_length": 9723,
           "kind": "license_text"
         },
         {
           "filename": "LICENSE-MIT",
           "sha256": "123a331b5dbf04c30097fa43b8f858bc85df671fe776de498d01f3d6b7c1f69e",
-          "byte_offset": 20462283,
+          "byte_offset": 25346458,
           "byte_length": 1066,
           "kind": "license_text"
         }
@@ -13165,6 +13165,49 @@
       "notice_review_note": "The published archive has no license file. Supplemented with the license files of libcrux-p384 0.0.2, published from the same VCS commit 24330863b3d1d4179e4bcea8cef6bf6fa313057e under the same license expression."
     },
     {
+      "name": "libcrux-aead",
+      "version": "0.0.12",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "311f04a25aa30eba8c6000e09d4ff3a513367ad811e3bf96c75fa8a9875d1c0e",
+      "source_available": true,
+      "license": "Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "c4b03a0edd252c89cbb9def88662b4890a9d721ec0c17fa5427bc92f52ca0b7d"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+          "byte_offset": 25377471,
+          "byte_length": 10756,
+          "kind": "license_text",
+          "source_kind": "supplemental_upstream_repository",
+          "source_url": "https://raw.githubusercontent.com/cryspen/libcrux/764247886d3fdd0868e9f3af5fc8120c2debfd94/LICENSE",
+          "vcs_commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+          "source_path": "LICENSE",
+          "published_crate_member": false
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "Supplemental repository notice at the exact crate VCS commit; omitted from the published crate archive. The repository root license text matches the declared Apache-2.0 expression.",
+      "source_vcs": {
+        "commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+        "path_in_vcs": "crates/primitives/aead",
+        "metadata_filename": ".cargo_vcs_info.json",
+        "metadata_sha256": "56a3ceb72c88eaa44efb2403201c4fb30c6bea4a00c50f1edca364dbb2e95a50",
+        "locked_archive_member_verified": true
+      },
+      "original_source_manifest": {
+        "filename": "Cargo.toml.orig",
+        "sha256": "553e2bb4b4cda7727504703cea4c9315544dffb01deb51c2193f1597e87f19b8"
+      }
+    },
+    {
       "name": "libcrux-aes",
       "version": "0.0.11",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -13221,6 +13264,49 @@
       "notice_review_note": "The published archive has no license file. Supplemented with the license files of libcrux-p384 0.0.2, published from the same VCS commit 24330863b3d1d4179e4bcea8cef6bf6fa313057e under the same license expression."
     },
     {
+      "name": "libcrux-aes",
+      "version": "0.0.12",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "d5d8f68f18b51d99a5dda08ed2a98c63ac2345b91809d41f107d23e52ae07072",
+      "source_available": true,
+      "license": "Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "8b0512085083b9794516ee365e8a35fe9034ecdde18635d8c06dd0af9ebdf872"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+          "byte_offset": 25388305,
+          "byte_length": 10756,
+          "kind": "license_text",
+          "source_kind": "supplemental_upstream_repository",
+          "source_url": "https://raw.githubusercontent.com/cryspen/libcrux/764247886d3fdd0868e9f3af5fc8120c2debfd94/LICENSE",
+          "vcs_commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+          "source_path": "LICENSE",
+          "published_crate_member": false
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "Supplemental repository notice at the exact crate VCS commit; omitted from the published crate archive. The repository root license text matches the declared Apache-2.0 expression.",
+      "source_vcs": {
+        "commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+        "path_in_vcs": "crates/algorithms/aes",
+        "metadata_filename": ".cargo_vcs_info.json",
+        "metadata_sha256": "d013759244ef3ee3376a766933f9091dc4e240c10981383a2bc4a08dab39d31e",
+        "locked_archive_member_verified": true
+      },
+      "original_source_manifest": {
+        "filename": "Cargo.toml.orig",
+        "sha256": "d779504604bec291bd2cffe53c56d49fb93bf36e6b296f85dcc4eb5a283c9bd0"
+      }
+    },
+    {
       "name": "libcrux-chacha20poly1305",
       "version": "0.0.11",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -13275,6 +13361,49 @@
         "locked_archive_member_verified": true
       },
       "notice_review_note": "The published archive has no license file. Supplemented with the license files of libcrux-p384 0.0.2, published from the same VCS commit 24330863b3d1d4179e4bcea8cef6bf6fa313057e under the same license expression."
+    },
+    {
+      "name": "libcrux-chacha20poly1305",
+      "version": "0.0.12",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "1ce02454d84a881abbf3c296e51ed56eca8972fc1dee5291729b0b459bfd661c",
+      "source_available": true,
+      "license": "Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "9118a4b106326e658a2d2e982996835d909e027a15f7c8d6d05b75e157854c5b"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+          "byte_offset": 25399152,
+          "byte_length": 10756,
+          "kind": "license_text",
+          "source_kind": "supplemental_upstream_repository",
+          "source_url": "https://raw.githubusercontent.com/cryspen/libcrux/764247886d3fdd0868e9f3af5fc8120c2debfd94/LICENSE",
+          "vcs_commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+          "source_path": "LICENSE",
+          "published_crate_member": false
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "Supplemental repository notice at the exact crate VCS commit; omitted from the published crate archive. The repository root license text matches the declared Apache-2.0 expression.",
+      "source_vcs": {
+        "commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+        "path_in_vcs": "crates/algorithms/chacha20poly1305",
+        "metadata_filename": ".cargo_vcs_info.json",
+        "metadata_sha256": "9c0202adb75b361ada47982b4f346a5d6bac9311bc703816095004b69a3c4a8e",
+        "locked_archive_member_verified": true
+      },
+      "original_source_manifest": {
+        "filename": "Cargo.toml.orig",
+        "sha256": "b908131df88e4e157b2d60a50104a56942622376a6daa6267604d1f229c2e8bd"
+      }
     },
     {
       "name": "libcrux-curve25519",
@@ -13390,28 +13519,28 @@
     },
     {
       "name": "libcrux-ecdsa",
-      "version": "0.0.10",
+      "version": "0.0.12",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "3af5b5f805000fda917050e58b09822db569b778c95fd7eb22cb28bd5b8f2e25",
+      "registry_archive_sha256": "a73ca9454cf0ceba6e1dda766e88d46723925408c3e74e1473d8e296bc538706",
       "source_available": true,
       "license": "Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "95a52c56754a29180f8e6eeb2bd20b8bd3f7ef8789bbcde5e7b12a755111126c"
+        "sha256": "0584133dfbf6341219adfd85ffaaaf0431a5b0adbcb9d6c96d131c5bdbdf6d3e"
       },
       "source_notices": [
         {
           "filename": "LICENSE-aucurves",
           "sha256": "5a2a86baa5fa5b69be64b293ac245848bb96c50191e10efd47e4ba72dcb4ed80",
-          "byte_offset": 21166193,
+          "byte_offset": 25347604,
           "byte_length": 1101,
           "kind": "license_text",
           "source_kind": "same_commit_locked_sibling",
-          "vcs_commit": "24330863b3d1d4179e4bcea8cef6bf6fa313057e",
+          "vcs_commit": "ba253df469d83ff57f7bf2b94a17547fbb49f862",
           "published_crate_member": false,
           "applicability_evidence": {
-            "same_commit_locked_sibling": "libcrux-p384 0.0.2",
+            "same_commit_locked_sibling": "libcrux-p384 0.0.4",
             "sibling_license": "Apache-2.0",
             "sibling_member": "LICENSE-aucurves"
           }
@@ -13419,14 +13548,14 @@
         {
           "filename": "LICENSE-fiat-crypto",
           "sha256": "0034712d5e97a4f5b900a160a5c19d582b740d8e0638b4e44fd07e7b492dcd13",
-          "byte_offset": 21167377,
+          "byte_offset": 25348788,
           "byte_length": 1119,
           "kind": "license_text",
           "source_kind": "same_commit_locked_sibling",
-          "vcs_commit": "24330863b3d1d4179e4bcea8cef6bf6fa313057e",
+          "vcs_commit": "ba253df469d83ff57f7bf2b94a17547fbb49f862",
           "published_crate_member": false,
           "applicability_evidence": {
-            "same_commit_locked_sibling": "libcrux-p384 0.0.2",
+            "same_commit_locked_sibling": "libcrux-p384 0.0.4",
             "sibling_license": "Apache-2.0",
             "sibling_member": "LICENSE-fiat-crypto"
           }
@@ -13437,68 +13566,55 @@
       "cached_archive_verified": true,
       "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
       "source_vcs": {
-        "commit": "24330863b3d1d4179e4bcea8cef6bf6fa313057e",
+        "commit": "ba253df469d83ff57f7bf2b94a17547fbb49f862",
         "metadata_filename": ".cargo_vcs_info.json",
-        "metadata_sha256": "d6549f241b8fb7e7f52a9df4b029e799c23ed127cffe20cd35b2863a632a8446",
+        "metadata_sha256": "be904163923cc00f7724ed0d93c7968d684ce83e4c03d8728c2f5456131ef4e2",
         "locked_archive_member_verified": true
       },
-      "notice_review_note": "The published archive has no license file. Supplemented with the license files of libcrux-p384 0.0.2, published from the same VCS commit 24330863b3d1d4179e4bcea8cef6bf6fa313057e under the same license expression."
+      "notice_review_note": "The published archive has no license file. Supplemented with the license files of libcrux-p384 0.0.4, published from the same VCS commit ba253df469d83ff57f7bf2b94a17547fbb49f862 under the same license expression."
     },
     {
       "name": "libcrux-ed25519",
-      "version": "0.0.11",
+      "version": "0.0.12",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "717c0581e0ac46a8e1f60c38373990c3157deed0c5c9870295bf97252d98a841",
+      "registry_archive_sha256": "8944c60d79b54abdc89aeff71afce81599c71e77f05b7e6edeefc513680a1ec5",
       "source_available": true,
       "license": "Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "2f53bd89d5a115c25984252a402abc4469ccf21a12abb04feca3c42a47461cce"
+        "sha256": "51ad9a02a55dce8c7b615f0c7becf553f06f341cbe2e05ee795f152c13cbebd8"
       },
       "source_notices": [
         {
-          "filename": "LICENSE-aucurves",
-          "sha256": "5a2a86baa5fa5b69be64b293ac245848bb96c50191e10efd47e4ba72dcb4ed80",
-          "byte_offset": 21168578,
-          "byte_length": 1101,
+          "filename": "LICENSE",
+          "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+          "byte_offset": 25409990,
+          "byte_length": 10756,
           "kind": "license_text",
-          "source_kind": "same_commit_locked_sibling",
-          "vcs_commit": "24330863b3d1d4179e4bcea8cef6bf6fa313057e",
-          "published_crate_member": false,
-          "applicability_evidence": {
-            "same_commit_locked_sibling": "libcrux-p384 0.0.2",
-            "sibling_license": "Apache-2.0",
-            "sibling_member": "LICENSE-aucurves"
-          }
-        },
-        {
-          "filename": "LICENSE-fiat-crypto",
-          "sha256": "0034712d5e97a4f5b900a160a5c19d582b740d8e0638b4e44fd07e7b492dcd13",
-          "byte_offset": 21169764,
-          "byte_length": 1119,
-          "kind": "license_text",
-          "source_kind": "same_commit_locked_sibling",
-          "vcs_commit": "24330863b3d1d4179e4bcea8cef6bf6fa313057e",
-          "published_crate_member": false,
-          "applicability_evidence": {
-            "same_commit_locked_sibling": "libcrux-p384 0.0.2",
-            "sibling_license": "Apache-2.0",
-            "sibling_member": "LICENSE-fiat-crypto"
-          }
+          "source_kind": "supplemental_upstream_repository",
+          "source_url": "https://raw.githubusercontent.com/cryspen/libcrux/764247886d3fdd0868e9f3af5fc8120c2debfd94/LICENSE",
+          "vcs_commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+          "source_path": "LICENSE",
+          "published_crate_member": false
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "Supplemental repository notice at the exact crate VCS commit; omitted from the published crate archive. The repository root license text matches the declared Apache-2.0 expression.",
       "source_vcs": {
-        "commit": "24330863b3d1d4179e4bcea8cef6bf6fa313057e",
+        "commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+        "path_in_vcs": "crates/algorithms/ed25519",
         "metadata_filename": ".cargo_vcs_info.json",
-        "metadata_sha256": "d3ef9c187023796527a72737dd2cf00ea04a005af630a42dc344c90ad7cf44b1",
+        "metadata_sha256": "bacb614086222c9a3344a48d77a3936747b2e6036b19adb609219994a39a8b79",
         "locked_archive_member_verified": true
       },
-      "notice_review_note": "The published archive has no license file. Supplemented with the license files of libcrux-p384 0.0.2, published from the same VCS commit 24330863b3d1d4179e4bcea8cef6bf6fa313057e under the same license expression."
+      "original_source_manifest": {
+        "filename": "Cargo.toml.orig",
+        "sha256": "6faaf6eb98c5270f51d166d1fe3984299180c4356b95ba35594bcfe376a817a0"
+      }
     },
     {
       "name": "libcrux-hacl-rs",
@@ -13557,6 +13673,49 @@
       "notice_review_note": "The published archive has no license file. Supplemented with the license files of libcrux-p384 0.0.2, published from the same VCS commit 24330863b3d1d4179e4bcea8cef6bf6fa313057e under the same license expression."
     },
     {
+      "name": "libcrux-hacl-rs",
+      "version": "0.0.8",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "97ee551d9b8d0819a50b0de481e6a53914d58d1fff89b392f0fd8b878066f463",
+      "source_available": true,
+      "license": "Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "7165dfb523cd3b11050b9e8bd00028c9ef65f365b424a66a0d480558236a5064"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+          "byte_offset": 25420827,
+          "byte_length": 10756,
+          "kind": "license_text",
+          "source_kind": "supplemental_upstream_repository",
+          "source_url": "https://raw.githubusercontent.com/cryspen/libcrux/764247886d3fdd0868e9f3af5fc8120c2debfd94/LICENSE",
+          "vcs_commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+          "source_path": "LICENSE",
+          "published_crate_member": false
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "Supplemental repository notice at the exact crate VCS commit; omitted from the published crate archive. The repository root license text matches the declared Apache-2.0 expression.",
+      "source_vcs": {
+        "commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+        "path_in_vcs": "crates/utils/hacl-rs",
+        "metadata_filename": ".cargo_vcs_info.json",
+        "metadata_sha256": "99c2018378121e8df56d77083adffa3e8bcd1ca0a5be5d4ae0f5bb999b85e0c1",
+        "locked_archive_member_verified": true
+      },
+      "original_source_manifest": {
+        "filename": "Cargo.toml.orig",
+        "sha256": "e069ce3c95e7876020d2fe3eceaf871de84bd2aa391faf53c5ee5a93f6746ad6"
+      }
+    },
+    {
       "name": "libcrux-hkdf",
       "version": "0.0.10",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -13611,6 +13770,49 @@
         "locked_archive_member_verified": true
       },
       "notice_review_note": "The published archive has no license file. Supplemented with the license files of libcrux-p384 0.0.2, published from the same VCS commit 24330863b3d1d4179e4bcea8cef6bf6fa313057e under the same license expression."
+    },
+    {
+      "name": "libcrux-hkdf",
+      "version": "0.0.11",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "8807b62a55dc237cf1e875a89be55cb28b3bd908c335f654a3b9387d8d08e9bc",
+      "source_available": true,
+      "license": "Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "bff9b2de47e037fe3434322993142f4a5ce0ff4ae535ae98aef791b9947cedb9"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+          "byte_offset": 25431662,
+          "byte_length": 10756,
+          "kind": "license_text",
+          "source_kind": "supplemental_upstream_repository",
+          "source_url": "https://raw.githubusercontent.com/cryspen/libcrux/764247886d3fdd0868e9f3af5fc8120c2debfd94/LICENSE",
+          "vcs_commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+          "source_path": "LICENSE",
+          "published_crate_member": false
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "Supplemental repository notice at the exact crate VCS commit; omitted from the published crate archive. The repository root license text matches the declared Apache-2.0 expression.",
+      "source_vcs": {
+        "commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+        "path_in_vcs": "crates/algorithms/hkdf",
+        "metadata_filename": ".cargo_vcs_info.json",
+        "metadata_sha256": "70c93384846fbd39d50bb2eb7b359e9838d8d44678f97b9ac57cd7d27bd071a9",
+        "locked_archive_member_verified": true
+      },
+      "original_source_manifest": {
+        "filename": "Cargo.toml.orig",
+        "sha256": "3952a0cc6a47683aacff04f6397d6f9c102c7d14e25296538d5b56b55d528ec4"
+      }
     },
     {
       "name": "libcrux-hmac",
@@ -13669,6 +13871,49 @@
       "notice_review_note": "The published archive has no license file. Supplemented with the license files of libcrux-p384 0.0.2, published from the same VCS commit 24330863b3d1d4179e4bcea8cef6bf6fa313057e under the same license expression."
     },
     {
+      "name": "libcrux-hmac",
+      "version": "0.0.11",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "d7f92240b4f18d5cc2ea24fd67c5fda319c02220bccb8ead294b39f1de263944",
+      "source_available": true,
+      "license": "Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "e0167838b006cc23a1b74e8535879d5e9ccf532c8c412a3dc31d0c12ae33af75"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+          "byte_offset": 25442497,
+          "byte_length": 10756,
+          "kind": "license_text",
+          "source_kind": "supplemental_upstream_repository",
+          "source_url": "https://raw.githubusercontent.com/cryspen/libcrux/764247886d3fdd0868e9f3af5fc8120c2debfd94/LICENSE",
+          "vcs_commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+          "source_path": "LICENSE",
+          "published_crate_member": false
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "Supplemental repository notice at the exact crate VCS commit; omitted from the published crate archive. The repository root license text matches the declared Apache-2.0 expression.",
+      "source_vcs": {
+        "commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+        "path_in_vcs": "crates/algorithms/hmac",
+        "metadata_filename": ".cargo_vcs_info.json",
+        "metadata_sha256": "11c816df4350aeaa5feefc3c93ebe040f658db9eea15513655d3f119fa14320b",
+        "locked_archive_member_verified": true
+      },
+      "original_source_manifest": {
+        "filename": "Cargo.toml.orig",
+        "sha256": "9df34b201167803ba8ed6da2d6f32c3a415d518f7cea7df11d8b5cffa5967f42"
+      }
+    },
+    {
       "name": "libcrux-hmac-drbg",
       "version": "0.0.3",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -13725,6 +13970,49 @@
       "notice_review_note": "The published archive has no license file. Supplemented with the license files of libcrux-p384 0.0.2, published from the same VCS commit 24330863b3d1d4179e4bcea8cef6bf6fa313057e under the same license expression."
     },
     {
+      "name": "libcrux-hmac-drbg",
+      "version": "0.0.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "7c0e18f4b278af2ad5b2671c6b56081e9e21e8d7fc48185214317b2ef618c061",
+      "source_available": true,
+      "license": "Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "d838c3e28cd63dc814b096155a5b5ba37b3093aaae788d8c1de8c6df8bd1823c"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+          "byte_offset": 25453336,
+          "byte_length": 10756,
+          "kind": "license_text",
+          "source_kind": "supplemental_upstream_repository",
+          "source_url": "https://raw.githubusercontent.com/cryspen/libcrux/764247886d3fdd0868e9f3af5fc8120c2debfd94/LICENSE",
+          "vcs_commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+          "source_path": "LICENSE",
+          "published_crate_member": false
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "Supplemental repository notice at the exact crate VCS commit; omitted from the published crate archive. The repository root license text matches the declared Apache-2.0 expression.",
+      "source_vcs": {
+        "commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+        "path_in_vcs": "crates/algorithms/hmac-drbg",
+        "metadata_filename": ".cargo_vcs_info.json",
+        "metadata_sha256": "1a5921975697cd13589c3b665eaf3c755d649b826efd032804ff317190bec54d",
+        "locked_archive_member_verified": true
+      },
+      "original_source_manifest": {
+        "filename": "Cargo.toml.orig",
+        "sha256": "c5ae8cc01d1d6c8300e4cf48803eb58369777e3776de15b6f480205ed71cd75f"
+      }
+    },
+    {
       "name": "libcrux-intrinsics",
       "version": "0.0.10",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -13779,6 +14067,49 @@
         "locked_archive_member_verified": true
       },
       "notice_review_note": "The published archive has no license file. Supplemented with the license files of libcrux-p384 0.0.2, published from the same VCS commit 24330863b3d1d4179e4bcea8cef6bf6fa313057e under the same license expression."
+    },
+    {
+      "name": "libcrux-intrinsics",
+      "version": "0.0.11",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "8030d9236ae55f63ae88d52cbe528b36bd654918e9fcbe5fcf357395a410c0ab",
+      "source_available": true,
+      "license": "Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "ff49d5c3c9119d2f9e1dac0b0440bba21fa8834c22670080db97cdd6bf60c3f7"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+          "byte_offset": 25464177,
+          "byte_length": 10756,
+          "kind": "license_text",
+          "source_kind": "supplemental_upstream_repository",
+          "source_url": "https://raw.githubusercontent.com/cryspen/libcrux/764247886d3fdd0868e9f3af5fc8120c2debfd94/LICENSE",
+          "vcs_commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+          "source_path": "LICENSE",
+          "published_crate_member": false
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "Supplemental repository notice at the exact crate VCS commit; omitted from the published crate archive. The repository root license text matches the declared Apache-2.0 expression.",
+      "source_vcs": {
+        "commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+        "path_in_vcs": "crates/utils/intrinsics",
+        "metadata_filename": ".cargo_vcs_info.json",
+        "metadata_sha256": "871f520969e0fbd199c4fe00c8fa11ad1d1ac9003937696120a195911fd01153",
+        "locked_archive_member_verified": true
+      },
+      "original_source_manifest": {
+        "filename": "Cargo.toml.orig",
+        "sha256": "d1f8444a1db6729daade779ad77172abc2a34013bc063ef85d20ac8beac4468d"
+      }
     },
     {
       "name": "libcrux-kem",
@@ -13880,60 +14211,90 @@
       }
     },
     {
-      "name": "libcrux-ml-dsa",
-      "version": "0.0.12",
+      "name": "libcrux-macros",
+      "version": "0.0.5",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "dd80cac96e7f4a231afcb3369332c3f0718dfba76cf03312506f4388c9de91fa",
+      "registry_archive_sha256": "53ad01308a93d9ba66b6b77b596766a6dd1a38a62eecdfc5337bc0d320a13a2e",
       "source_available": true,
       "license": "Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "58119d0f129a5fcef929e106cc9a2f109ecd5011ac3238c74f212c5ea3629142"
+        "sha256": "e65440d73caeb6a67ec7e8d04b7ce3a35eb4a12e42736eda52469d86406e9f15"
       },
       "source_notices": [
         {
-          "filename": "LICENSE-aucurves",
-          "sha256": "5a2a86baa5fa5b69be64b293ac245848bb96c50191e10efd47e4ba72dcb4ed80",
-          "byte_offset": 21185272,
-          "byte_length": 1101,
+          "filename": "LICENSE",
+          "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+          "byte_offset": 25475013,
+          "byte_length": 10756,
           "kind": "license_text",
-          "source_kind": "same_commit_locked_sibling",
-          "vcs_commit": "24330863b3d1d4179e4bcea8cef6bf6fa313057e",
-          "published_crate_member": false,
-          "applicability_evidence": {
-            "same_commit_locked_sibling": "libcrux-p384 0.0.2",
-            "sibling_license": "Apache-2.0",
-            "sibling_member": "LICENSE-aucurves"
-          }
-        },
-        {
-          "filename": "LICENSE-fiat-crypto",
-          "sha256": "0034712d5e97a4f5b900a160a5c19d582b740d8e0638b4e44fd07e7b492dcd13",
-          "byte_offset": 21186457,
-          "byte_length": 1119,
-          "kind": "license_text",
-          "source_kind": "same_commit_locked_sibling",
-          "vcs_commit": "24330863b3d1d4179e4bcea8cef6bf6fa313057e",
-          "published_crate_member": false,
-          "applicability_evidence": {
-            "same_commit_locked_sibling": "libcrux-p384 0.0.2",
-            "sibling_license": "Apache-2.0",
-            "sibling_member": "LICENSE-fiat-crypto"
-          }
+          "source_kind": "supplemental_upstream_repository",
+          "source_url": "https://raw.githubusercontent.com/cryspen/libcrux/764247886d3fdd0868e9f3af5fc8120c2debfd94/LICENSE",
+          "vcs_commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+          "source_path": "LICENSE",
+          "published_crate_member": false
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "Supplemental repository notice at the exact crate VCS commit; omitted from the published crate archive. The repository root license text matches the declared Apache-2.0 expression.",
       "source_vcs": {
-        "commit": "24330863b3d1d4179e4bcea8cef6bf6fa313057e",
+        "commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+        "path_in_vcs": "crates/utils/macros",
         "metadata_filename": ".cargo_vcs_info.json",
-        "metadata_sha256": "099c590ad62274b7633cb1fddb8dfbac9a6489f8555895dc036c39c87de9026c",
+        "metadata_sha256": "c358f0c1d09804022040fa18c736e1f1a95ff45fb5ec7d48f99826d687f9f8e8",
         "locked_archive_member_verified": true
       },
-      "notice_review_note": "The published archive has no license file. Supplemented with the license files of libcrux-p384 0.0.2, published from the same VCS commit 24330863b3d1d4179e4bcea8cef6bf6fa313057e under the same license expression."
+      "original_source_manifest": {
+        "filename": "Cargo.toml.orig",
+        "sha256": "17a43c4600d7e9d71bbcffedd055ff3e7574e4d8ac653e695bf5effe8882d372"
+      }
+    },
+    {
+      "name": "libcrux-ml-dsa",
+      "version": "0.0.13",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "2b00332309ea847bf528a0676c6115b506711fa755a9546949d72291d849b1c5",
+      "source_available": true,
+      "license": "Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "163eb5b7c28d780423f1086d4fb546c3fc927f7e6d68a9338874176ef96c4e41"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+          "byte_offset": 25485850,
+          "byte_length": 10756,
+          "kind": "license_text",
+          "source_kind": "supplemental_upstream_repository",
+          "source_url": "https://raw.githubusercontent.com/cryspen/libcrux/764247886d3fdd0868e9f3af5fc8120c2debfd94/LICENSE",
+          "vcs_commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+          "source_path": "LICENSE",
+          "published_crate_member": false
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "Supplemental repository notice at the exact crate VCS commit; omitted from the published crate archive. The repository root license text matches the declared Apache-2.0 expression.",
+      "source_vcs": {
+        "commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+        "path_in_vcs": "libcrux-ml-dsa",
+        "metadata_filename": ".cargo_vcs_info.json",
+        "metadata_sha256": "6c005c94ec8d74358d432a5fe18d2843b16765b29f32946cdae70ecbc2d36290",
+        "locked_archive_member_verified": true
+      },
+      "original_source_manifest": {
+        "filename": "Cargo.toml.orig",
+        "sha256": "7f3ad29265db289ef99d743c64817f481ddfee047f688e5efee89f860ef18612"
+      }
     },
     {
       "name": "libcrux-ml-kem",
@@ -14048,6 +14409,49 @@
       "notice_review_note": "The published archive has no license file. Supplemented with the license files of libcrux-p384 0.0.2, published from the same VCS commit 24330863b3d1d4179e4bcea8cef6bf6fa313057e under the same license expression."
     },
     {
+      "name": "libcrux-p256",
+      "version": "0.0.11",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "7cfd6a39a99ea9975cd0f5be62b8c7e602c73c9355cb35e74cf68f29ca305210",
+      "source_available": true,
+      "license": "Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "7491f7462976103382fa3ba15e7d3e6c10c8b50b7e640b0ca5dee0ffd0adeda0"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+          "byte_offset": 25496685,
+          "byte_length": 10756,
+          "kind": "license_text",
+          "source_kind": "supplemental_upstream_repository",
+          "source_url": "https://raw.githubusercontent.com/cryspen/libcrux/764247886d3fdd0868e9f3af5fc8120c2debfd94/LICENSE",
+          "vcs_commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+          "source_path": "LICENSE",
+          "published_crate_member": false
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "Supplemental repository notice at the exact crate VCS commit; omitted from the published crate archive. The repository root license text matches the declared Apache-2.0 expression.",
+      "source_vcs": {
+        "commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+        "path_in_vcs": "crates/algorithms/p256",
+        "metadata_filename": ".cargo_vcs_info.json",
+        "metadata_sha256": "fcbb06b282c498a6f5fdd0b5abec4d33ab2082e1963b7d7ab84cf32135098169",
+        "locked_archive_member_verified": true
+      },
+      "original_source_manifest": {
+        "filename": "Cargo.toml.orig",
+        "sha256": "acb2c0e2be07e0bb96687a84ee7538c57a45c61992e04bebbced5f054e748038"
+      }
+    },
+    {
       "name": "libcrux-p384",
       "version": "0.0.2",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -14071,6 +14475,39 @@
           "filename": "LICENSE-fiat-crypto",
           "sha256": "0034712d5e97a4f5b900a160a5c19d582b740d8e0638b4e44fd07e7b492dcd13",
           "byte_offset": 21193550,
+          "byte_length": 1119,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
+      "name": "libcrux-p384",
+      "version": "0.0.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "0a64d784e48ab6c73635a2f8ed78839713065efeb380be82d48517126eabc604",
+      "source_available": true,
+      "license": "Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "1f1bbc8ef066a534d020e7e5f5d0de029002f46c8c15cb9d78e6862d6e4b7931"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-aucurves",
+          "sha256": "5a2a86baa5fa5b69be64b293ac245848bb96c50191e10efd47e4ba72dcb4ed80",
+          "byte_offset": 25349959,
+          "byte_length": 1101,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-fiat-crypto",
+          "sha256": "0034712d5e97a4f5b900a160a5c19d582b740d8e0638b4e44fd07e7b492dcd13",
+          "byte_offset": 25351115,
           "byte_length": 1119,
           "kind": "license_text"
         }
@@ -14121,6 +14558,49 @@
       "original_source_manifest": {
         "filename": "Cargo.toml.orig",
         "sha256": "08e1f4f76c06fb4e1be74f3d7345ed2039cacf8be374326eb1dddf1149dd48f0"
+      }
+    },
+    {
+      "name": "libcrux-platform",
+      "version": "0.0.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "8b8e5a6facac729a89a4a665a4ed2b007fbe6994d82106deb637d5b4cfdec4e7",
+      "source_available": true,
+      "license": "Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "c18beda63889f6acaaf32f7bab84e388b0bd38084c1a722723a41865e4b4d207"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+          "byte_offset": 25507523,
+          "byte_length": 10756,
+          "kind": "license_text",
+          "source_kind": "supplemental_upstream_repository",
+          "source_url": "https://raw.githubusercontent.com/cryspen/libcrux/764247886d3fdd0868e9f3af5fc8120c2debfd94/LICENSE",
+          "vcs_commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+          "source_path": "LICENSE",
+          "published_crate_member": false
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "Supplemental repository notice at the exact crate VCS commit; omitted from the published crate archive. The repository root license text matches the declared Apache-2.0 expression.",
+      "source_vcs": {
+        "commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+        "path_in_vcs": "crates/sys/platform",
+        "metadata_filename": ".cargo_vcs_info.json",
+        "metadata_sha256": "e456e8c379a86ff6f951e3777f464ca5c4e750f3fd7749a2f0bb55ecc631ecdb",
+        "locked_archive_member_verified": true
+      },
+      "original_source_manifest": {
+        "filename": "Cargo.toml.orig",
+        "sha256": "e44fe239d9e6d06d578e8af1629b4be5a7c66c255c4433562ad0dfc4d8a6b1b5"
       }
     },
     {
@@ -14180,6 +14660,49 @@
       "notice_review_note": "The published archive has no license file. Supplemented with the license files of libcrux-p384 0.0.2, published from the same VCS commit 24330863b3d1d4179e4bcea8cef6bf6fa313057e under the same license expression."
     },
     {
+      "name": "libcrux-poly1305",
+      "version": "0.0.9",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "63810fd2ba42055e19befe5468da3bf97a084a31d093c6e5d25dbd91afd8376f",
+      "source_available": true,
+      "license": "Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "45fd875c45ed02ed62ee0ef95a943b3c2ed2fa93fac08c43cc0e771cad1101b6"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+          "byte_offset": 25518361,
+          "byte_length": 10756,
+          "kind": "license_text",
+          "source_kind": "supplemental_upstream_repository",
+          "source_url": "https://raw.githubusercontent.com/cryspen/libcrux/764247886d3fdd0868e9f3af5fc8120c2debfd94/LICENSE",
+          "vcs_commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+          "source_path": "LICENSE",
+          "published_crate_member": false
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "Supplemental repository notice at the exact crate VCS commit; omitted from the published crate archive. The repository root license text matches the declared Apache-2.0 expression.",
+      "source_vcs": {
+        "commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+        "path_in_vcs": "crates/algorithms/poly1305",
+        "metadata_filename": ".cargo_vcs_info.json",
+        "metadata_sha256": "51de8972a6c365b247ce0c65b5fe03b8df25cba8f4276c23e92ec9ec6bf3392d",
+        "locked_archive_member_verified": true
+      },
+      "original_source_manifest": {
+        "filename": "Cargo.toml.orig",
+        "sha256": "c3f9e56dc72b41b8c4a52f32913e25abc9fead02f34370fd6dca07828946bd39"
+      }
+    },
+    {
       "name": "libcrux-secrets",
       "version": "0.0.8",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -14234,6 +14757,49 @@
         "locked_archive_member_verified": true
       },
       "notice_review_note": "The published archive has no license file. Supplemented with the license files of libcrux-p384 0.0.2, published from the same VCS commit 24330863b3d1d4179e4bcea8cef6bf6fa313057e under the same license expression."
+    },
+    {
+      "name": "libcrux-secrets",
+      "version": "0.0.9",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "620d7c4946a6bca70c07923417489b61a0b81f3cb299614b47ea4dd245b591af",
+      "source_available": true,
+      "license": "Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "d02642462fe3a8c20f94910cc6e7c91b441ee7e25b202a485919066ebba3bb0a"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+          "byte_offset": 25529198,
+          "byte_length": 10756,
+          "kind": "license_text",
+          "source_kind": "supplemental_upstream_repository",
+          "source_url": "https://raw.githubusercontent.com/cryspen/libcrux/764247886d3fdd0868e9f3af5fc8120c2debfd94/LICENSE",
+          "vcs_commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+          "source_path": "LICENSE",
+          "published_crate_member": false
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "Supplemental repository notice at the exact crate VCS commit; omitted from the published crate archive. The repository root license text matches the declared Apache-2.0 expression.",
+      "source_vcs": {
+        "commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+        "path_in_vcs": "crates/utils/secrets",
+        "metadata_filename": ".cargo_vcs_info.json",
+        "metadata_sha256": "84bd49d35e9ecaa84132ab9f94ac0bb37fef3d60212407340f86f98cf1fa6889",
+        "locked_archive_member_verified": true
+      },
+      "original_source_manifest": {
+        "filename": "Cargo.toml.orig",
+        "sha256": "1a42ed1472d79251bc93b21ac6abd6ab1e112198587fc1aa7598774b42f75ced"
+      }
     },
     {
       "name": "libcrux-sha2",
@@ -14292,6 +14858,49 @@
       "notice_review_note": "The published archive has no license file. Supplemented with the license files of libcrux-p384 0.0.2, published from the same VCS commit 24330863b3d1d4179e4bcea8cef6bf6fa313057e under the same license expression."
     },
     {
+      "name": "libcrux-sha2",
+      "version": "0.0.11",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "4e64b97997dc1ce9a094ae81abbfa6c32372a34c3c0cc55528100a618bd801fa",
+      "source_available": true,
+      "license": "Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "e87161b4fc434ac07903c927535370181fab98541a2145f883c9583d0dd48ebc"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+          "byte_offset": 25540033,
+          "byte_length": 10756,
+          "kind": "license_text",
+          "source_kind": "supplemental_upstream_repository",
+          "source_url": "https://raw.githubusercontent.com/cryspen/libcrux/764247886d3fdd0868e9f3af5fc8120c2debfd94/LICENSE",
+          "vcs_commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+          "source_path": "LICENSE",
+          "published_crate_member": false
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "Supplemental repository notice at the exact crate VCS commit; omitted from the published crate archive. The repository root license text matches the declared Apache-2.0 expression.",
+      "source_vcs": {
+        "commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+        "path_in_vcs": "crates/algorithms/sha2",
+        "metadata_filename": ".cargo_vcs_info.json",
+        "metadata_sha256": "4a7067f4ff5e3a93ea855554c74a295db9b4e89577f4198011cd230ccec44e61",
+        "locked_archive_member_verified": true
+      },
+      "original_source_manifest": {
+        "filename": "Cargo.toml.orig",
+        "sha256": "5890a10bed77fa4d6f7676adce8d49abcda81877a60e6340a7257fa0e7239004"
+      }
+    },
+    {
       "name": "libcrux-sha3",
       "version": "0.0.12",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -14348,6 +14957,49 @@
       "notice_review_note": "The published archive has no license file. Supplemented with the license files of libcrux-p384 0.0.2, published from the same VCS commit 24330863b3d1d4179e4bcea8cef6bf6fa313057e under the same license expression."
     },
     {
+      "name": "libcrux-sha3",
+      "version": "0.0.13",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "820f37a6e9c7ced5eeb3e8b48217ec0a23a950ca0ffadecfa0e55c837af36734",
+      "source_available": true,
+      "license": "Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "6031d43d6bfafb6533abfc5fe02c1444dffaf7c7e8dbb09ca73827019b6848d9"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+          "byte_offset": 25550868,
+          "byte_length": 10756,
+          "kind": "license_text",
+          "source_kind": "supplemental_upstream_repository",
+          "source_url": "https://raw.githubusercontent.com/cryspen/libcrux/764247886d3fdd0868e9f3af5fc8120c2debfd94/LICENSE",
+          "vcs_commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+          "source_path": "LICENSE",
+          "published_crate_member": false
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "Supplemental repository notice at the exact crate VCS commit; omitted from the published crate archive. The repository root license text matches the declared Apache-2.0 expression.",
+      "source_vcs": {
+        "commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+        "path_in_vcs": "crates/algorithms/sha3",
+        "metadata_filename": ".cargo_vcs_info.json",
+        "metadata_sha256": "a815576e4fcde6e0d4fa339cb76d7fe017ee1420831c852f3ccac47988e69ae9",
+        "locked_archive_member_verified": true
+      },
+      "original_source_manifest": {
+        "filename": "Cargo.toml.orig",
+        "sha256": "0a91751bb91f3f1e4b586e11f615a6c7d41c39ef23773967023770d87e1b4d3f"
+      }
+    },
+    {
       "name": "libcrux-traits",
       "version": "0.0.10",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -14402,6 +15054,49 @@
         "locked_archive_member_verified": true
       },
       "notice_review_note": "The published archive has no license file. Supplemented with the license files of libcrux-p384 0.0.2, published from the same VCS commit 24330863b3d1d4179e4bcea8cef6bf6fa313057e under the same license expression."
+    },
+    {
+      "name": "libcrux-traits",
+      "version": "0.0.11",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "14202d9a914ad4658ebbc78472a761819535f9915d32ff73f65af1d2097067fa",
+      "source_available": true,
+      "license": "Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "84360067ecfe0e032b825efbb479af7458288e2ee72d93287eb823bca5eb0f3d"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+          "byte_offset": 25561705,
+          "byte_length": 10756,
+          "kind": "license_text",
+          "source_kind": "supplemental_upstream_repository",
+          "source_url": "https://raw.githubusercontent.com/cryspen/libcrux/764247886d3fdd0868e9f3af5fc8120c2debfd94/LICENSE",
+          "vcs_commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+          "source_path": "LICENSE",
+          "published_crate_member": false
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "Supplemental repository notice at the exact crate VCS commit; omitted from the published crate archive. The repository root license text matches the declared Apache-2.0 expression.",
+      "source_vcs": {
+        "commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+        "path_in_vcs": "traits",
+        "metadata_filename": ".cargo_vcs_info.json",
+        "metadata_sha256": "60df79ef39bb99d0e9ca2776360dcf2a46a308a16497c634183003e4153b768c",
+        "locked_archive_member_verified": true
+      },
+      "original_source_manifest": {
+        "filename": "Cargo.toml.orig",
+        "sha256": "554401fd0aed133b77a91e58d2b92e12e5acfe3f31ee6ef340a3bb7f990b1bc0"
+      }
     },
     {
       "name": "libloading",
@@ -19706,26 +20401,26 @@
     },
     {
       "name": "openmls",
-      "version": "0.10.0-rc.3",
+      "version": "0.10.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "10c13c64238215febc0655af0b8145a427da65fe6bb163490910ba3ef32f3b15",
+      "registry_archive_sha256": "36162dca903ac9162dd359d6683b343373028bdc16a2fff2701ab4b614b207b7",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "9b9fbcb95f8b082355c9e1ca2a45da8daed60b7b76bee25fe3dbf32883d37a34"
+        "sha256": "f559c26e9675fdd003f8e4ba99306fa104556714e62681219113fc008509707b"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d",
-          "byte_offset": 22386312,
+          "byte_offset": 25572535,
           "byte_length": 1058,
           "kind": "license_text",
           "source_kind": "supplemental_upstream_repository",
-          "source_url": "https://raw.githubusercontent.com/openmls/openmls/564e52fa06b3af04f1dc726de912c21cace5d26d/LICENSE",
-          "vcs_commit": "564e52fa06b3af04f1dc726de912c21cace5d26d",
+          "source_url": "https://raw.githubusercontent.com/openmls/openmls/b6ba93c45caede1161d2397e1d346b819ba53d1c/LICENSE",
+          "vcs_commit": "b6ba93c45caede1161d2397e1d346b819ba53d1c",
           "source_path": "LICENSE",
           "published_crate_member": false
         }
@@ -19733,30 +20428,42 @@
       "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
-      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "Supplemental repository notice at the exact crate VCS commit; omitted from the published crate archive. The repository root license text matches the declared MIT expression.",
+      "source_vcs": {
+        "commit": "b6ba93c45caede1161d2397e1d346b819ba53d1c",
+        "path_in_vcs": "openmls",
+        "metadata_filename": ".cargo_vcs_info.json",
+        "metadata_sha256": "f6e35eadffec990644d4cc1ac75d05592159b630c0840770949aabc092a3f423",
+        "locked_archive_member_verified": true
+      },
+      "original_source_manifest": {
+        "filename": "Cargo.toml.orig",
+        "sha256": "3246211c32cfcead419495a7080d11ce62327e181752bbb843a356fd21fe89f3"
+      }
     },
     {
       "name": "openmls_libcrux_crypto",
-      "version": "0.5.0-rc.3",
+      "version": "0.5.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "3a6494e547353d3717e0789de01ece5365cd3302f82a7a120dc98dcbf527b788",
+      "registry_archive_sha256": "a5dc00d4a8255058c84d142e88eef14d5285bfb7a5399e01e3ac458ed7cfc590",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "c70c6a7757a2ef79e076fbba423365d3f35d89c90f731f683c4454a08d5496cc"
+        "sha256": "1a6f98dc72186103d2256979c988db6e164b3e5d4d39888e42a176ba23ceb444"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d",
-          "byte_offset": 22387463,
+          "byte_offset": 25573681,
           "byte_length": 1058,
           "kind": "license_text",
           "source_kind": "supplemental_upstream_repository",
-          "source_url": "https://raw.githubusercontent.com/openmls/openmls/564e52fa06b3af04f1dc726de912c21cace5d26d/LICENSE",
-          "vcs_commit": "564e52fa06b3af04f1dc726de912c21cace5d26d",
+          "source_url": "https://raw.githubusercontent.com/openmls/openmls/b6ba93c45caede1161d2397e1d346b819ba53d1c/LICENSE",
+          "vcs_commit": "b6ba93c45caede1161d2397e1d346b819ba53d1c",
           "source_path": "LICENSE",
           "published_crate_member": false
         }
@@ -19764,30 +20471,42 @@
       "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
-      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "Supplemental repository notice at the exact crate VCS commit; omitted from the published crate archive. The repository root license text matches the declared MIT expression.",
+      "source_vcs": {
+        "commit": "b6ba93c45caede1161d2397e1d346b819ba53d1c",
+        "path_in_vcs": "libcrux_crypto",
+        "metadata_filename": ".cargo_vcs_info.json",
+        "metadata_sha256": "b4b0abf067c281c6b56bd8b383637b1428685551fce45bba13046e20e78073c7",
+        "locked_archive_member_verified": true
+      },
+      "original_source_manifest": {
+        "filename": "Cargo.toml.orig",
+        "sha256": "ee230f412dd40f16c5f882a36aa1654aa27c9562fa056e7e17d908c0ede135ef"
+      }
     },
     {
       "name": "openmls_memory_storage",
-      "version": "0.7.0-rc.3",
+      "version": "0.7.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "d4aa4a64fcbf010b12053b2941b280da02cef1e91b90aa47b2dce00973808665",
+      "registry_archive_sha256": "ee9949127e387f0d9e890421606a55086aac1c78adbd3d4eaec7fa5127f296cc",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "0b6eeec549b1320c8b28bc7c17f138c3ae117ea4ff29b1c4e3a26cb19d6031b0"
+        "sha256": "697c6e4b8fefba541e7e9ad46ae0df097e0c30d64f32a99abf7bbdd4d4e3be27"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d",
-          "byte_offset": 22388614,
+          "byte_offset": 25574827,
           "byte_length": 1058,
           "kind": "license_text",
           "source_kind": "supplemental_upstream_repository",
-          "source_url": "https://raw.githubusercontent.com/openmls/openmls/564e52fa06b3af04f1dc726de912c21cace5d26d/LICENSE",
-          "vcs_commit": "564e52fa06b3af04f1dc726de912c21cace5d26d",
+          "source_url": "https://raw.githubusercontent.com/openmls/openmls/b6ba93c45caede1161d2397e1d346b819ba53d1c/LICENSE",
+          "vcs_commit": "b6ba93c45caede1161d2397e1d346b819ba53d1c",
           "source_path": "LICENSE",
           "published_crate_member": false
         }
@@ -19795,30 +20514,42 @@
       "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
-      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "Supplemental repository notice at the exact crate VCS commit; omitted from the published crate archive. The repository root license text matches the declared MIT expression.",
+      "source_vcs": {
+        "commit": "b6ba93c45caede1161d2397e1d346b819ba53d1c",
+        "path_in_vcs": "memory_storage",
+        "metadata_filename": ".cargo_vcs_info.json",
+        "metadata_sha256": "5e612da5135ed6e371513ef1aec6eb728d02dbc355c960f5770bed3c45810441",
+        "locked_archive_member_verified": true
+      },
+      "original_source_manifest": {
+        "filename": "Cargo.toml.orig",
+        "sha256": "64eb666193ae331a7369c47586570e14dd2b8f646725d2de2f875d1168ec58d7"
+      }
     },
     {
       "name": "openmls_serialization_helpers",
-      "version": "0.1.1-rc.3",
+      "version": "0.1.1",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "5c93dbb1f174d010030dff20e9599d16a595887b01063a2479c29c092848b5ac",
+      "registry_archive_sha256": "cc41d8dfd435b9215fd5adb9dd6c424b220f0c3a5e1166fef52949530d3e22f4",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "6430cc6b65d2af59dbb7e7ca27298f029f198070ef16b15834272e228767592b"
+        "sha256": "2895d767808e5de7bdd182726ed7bbc5795448951c1a12002efe8eb2434bc378"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d",
-          "byte_offset": 22389772,
+          "byte_offset": 25575980,
           "byte_length": 1058,
           "kind": "license_text",
           "source_kind": "supplemental_upstream_repository",
-          "source_url": "https://raw.githubusercontent.com/openmls/openmls/564e52fa06b3af04f1dc726de912c21cace5d26d/LICENSE",
-          "vcs_commit": "564e52fa06b3af04f1dc726de912c21cace5d26d",
+          "source_url": "https://raw.githubusercontent.com/openmls/openmls/b6ba93c45caede1161d2397e1d346b819ba53d1c/LICENSE",
+          "vcs_commit": "b6ba93c45caede1161d2397e1d346b819ba53d1c",
           "source_path": "LICENSE",
           "published_crate_member": false
         }
@@ -19826,30 +20557,42 @@
       "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
-      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "Supplemental repository notice at the exact crate VCS commit; omitted from the published crate archive. The repository root license text matches the declared MIT expression.",
+      "source_vcs": {
+        "commit": "b6ba93c45caede1161d2397e1d346b819ba53d1c",
+        "path_in_vcs": "serialization_helpers",
+        "metadata_filename": ".cargo_vcs_info.json",
+        "metadata_sha256": "97c83ff33d6b3405b34380c091a3965bb720d8df1cea731af745e67759b873a7",
+        "locked_archive_member_verified": true
+      },
+      "original_source_manifest": {
+        "filename": "Cargo.toml.orig",
+        "sha256": "3763944eb48509ff3f8d04d94f3739dd2bf2b95b211d5cb037d07e28eda560fb"
+      }
     },
     {
       "name": "openmls_traits",
-      "version": "0.7.0-rc.3",
+      "version": "0.7.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "de82498bf48138dde3d90f13c71b35f0a075135c3777648000196cdeee7a1cac",
+      "registry_archive_sha256": "dde5fa55156feb1164629d3026842e09904dd23d59015d0656788611893a3206",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "7270e5ba7a641e83043d064b330e7293b6b897e9ad51f11f867d36ed1f37261e"
+        "sha256": "26e3694f5f5c643bc9c8fb321fdbdc32414a1ab0d341c1fc17f456f9bde82a75"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d",
-          "byte_offset": 22390915,
+          "byte_offset": 25577118,
           "byte_length": 1058,
           "kind": "license_text",
           "source_kind": "supplemental_upstream_repository",
-          "source_url": "https://raw.githubusercontent.com/openmls/openmls/564e52fa06b3af04f1dc726de912c21cace5d26d/LICENSE",
-          "vcs_commit": "564e52fa06b3af04f1dc726de912c21cace5d26d",
+          "source_url": "https://raw.githubusercontent.com/openmls/openmls/b6ba93c45caede1161d2397e1d346b819ba53d1c/LICENSE",
+          "vcs_commit": "b6ba93c45caede1161d2397e1d346b819ba53d1c",
           "source_path": "LICENSE",
           "published_crate_member": false
         }
@@ -19857,7 +20600,19 @@
       "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
-      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "Supplemental repository notice at the exact crate VCS commit; omitted from the published crate archive. The repository root license text matches the declared MIT expression.",
+      "source_vcs": {
+        "commit": "b6ba93c45caede1161d2397e1d346b819ba53d1c",
+        "path_in_vcs": "traits",
+        "metadata_filename": ".cargo_vcs_info.json",
+        "metadata_sha256": "3aaf0e00018981e45fcce0bf960927a9a62198215bc1e868137a01ff03c3228f",
+        "locked_archive_member_verified": true
+      },
+      "original_source_manifest": {
+        "filename": "Cargo.toml.orig",
+        "sha256": "14e3ca0135209b58ed6ca79bb102f2d018ceaf60f5ee744651e45e3aa64c8c75"
+      }
     },
     {
       "name": "openssl-probe",
@@ -24094,42 +24849,42 @@
     },
     {
       "name": "rustix",
-      "version": "1.1.6",
+      "version": "1.1.7",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa",
+      "registry_archive_sha256": "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51",
       "source_available": true,
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "43d4bcaf19bf857aaa17ada056e7561a50abdcb3201a1722770948ce050c77cb"
+        "sha256": "78fcf97c5f3b41b4acf89a82e4f8739d0dc59aecb78b89a66a174464840dba01"
       },
       "source_notices": [
         {
           "filename": "COPYRIGHT",
           "sha256": "377c2e7c53250cc5905c0b0532d35973392af16ffb9596a41d99d202cf3617c9",
-          "byte_offset": 20600945,
+          "byte_offset": 25352273,
           "byte_length": 853,
           "kind": "copyright_or_authors_notice"
         },
         {
           "filename": "LICENSE-APACHE",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
-          "byte_offset": 20601842,
+          "byte_offset": 25353170,
           "byte_length": 10847,
           "kind": "license_text"
         },
         {
           "filename": "LICENSE-Apache-2.0_WITH_LLVM-exception",
           "sha256": "268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5",
-          "byte_offset": 20612757,
+          "byte_offset": 25364085,
           "byte_length": 12243,
           "kind": "license_text"
         },
         {
           "filename": "LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
-          "byte_offset": 20625041,
+          "byte_offset": 25376369,
           "byte_length": 1023,
           "kind": "license_text"
         }
@@ -34041,7 +34796,7 @@
     ]
   },
   "release_blockers": [],
-  "source_review_date": "2026-12-25",
+  "source_review_date": "2026-12-26",
   "maintenance_lock_review_v0_1_1": {
     "record": "release/MAINTENANCE_LOCK_V0_1_1.json",
     "previous_lock_sha256": "c04074fcac1e4943a7d64cb6f713721358fed0c65ad2a897308a1bc894ae49c8",
@@ -40472,5 +41227,258 @@
     "cbom_library_moves": [],
     "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
     "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "automated_refresh_2026_12_26": {
+    "refreshed": "2026-12-26",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "88610cee3e8deb268da4be5df8e25cfa85225f5ac5718cada16e8252c8569b78",
+    "current_lock_sha256": "f9970db341c51c8b1cc3d6e9b4e96bb7d7444362f5243c20faac28bf90b5a7b2",
+    "previous_notices_sha256": "b463096c3647dd365d926428c6abc4d613e193509ad30da241b3cc2ce0aba49b",
+    "previous_notices_bytes": 25336651,
+    "current_notices_bytes": 25377393,
+    "new_or_updated_packages": [
+      "libc:0.2.192",
+      "libcrux-aead:0.0.12",
+      "libcrux-aes:0.0.12",
+      "libcrux-chacha20poly1305:0.0.12",
+      "libcrux-ecdsa:0.0.12",
+      "libcrux-ed25519:0.0.12",
+      "libcrux-hacl-rs:0.0.8",
+      "libcrux-hkdf:0.0.11",
+      "libcrux-hmac:0.0.11",
+      "libcrux-hmac-drbg:0.0.4",
+      "libcrux-intrinsics:0.0.11",
+      "libcrux-macros:0.0.5",
+      "libcrux-ml-dsa:0.0.13",
+      "libcrux-p256:0.0.11",
+      "libcrux-p384:0.0.4",
+      "libcrux-platform:0.0.5",
+      "libcrux-poly1305:0.0.9",
+      "libcrux-secrets:0.0.9",
+      "libcrux-sha2:0.0.11",
+      "libcrux-sha3:0.0.13",
+      "libcrux-traits:0.0.11",
+      "openmls:0.10.0",
+      "openmls_libcrux_crypto:0.5.0",
+      "openmls_memory_storage:0.7.0",
+      "openmls_serialization_helpers:0.1.1",
+      "openmls_traits:0.7.0",
+      "rustix:1.1.7"
+    ],
+    "removed_or_superseded_packages": [
+      "libc:0.2.191",
+      "libcrux-ecdsa:0.0.10",
+      "libcrux-ed25519:0.0.11",
+      "libcrux-ml-dsa:0.0.12",
+      "openmls:0.10.0-rc.3",
+      "openmls_libcrux_crypto:0.5.0-rc.3",
+      "openmls_memory_storage:0.7.0-rc.3",
+      "openmls_serialization_helpers:0.1.1-rc.3",
+      "openmls_traits:0.7.0-rc.3",
+      "rustix:1.1.6"
+    ],
+    "retained_superseded_sections": [
+      {
+        "package": "libc:0.2.191",
+        "filename": "LICENSE-APACHE",
+        "byte_offset": 20452519,
+        "byte_length": 9723,
+        "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+      },
+      {
+        "package": "libc:0.2.191",
+        "filename": "LICENSE-MIT",
+        "byte_offset": 20462283,
+        "byte_length": 1066,
+        "sha256": "123a331b5dbf04c30097fa43b8f858bc85df671fe776de498d01f3d6b7c1f69e"
+      },
+      {
+        "package": "libcrux-ecdsa:0.0.10",
+        "filename": "LICENSE-aucurves",
+        "byte_offset": 21166193,
+        "byte_length": 1101,
+        "sha256": "5a2a86baa5fa5b69be64b293ac245848bb96c50191e10efd47e4ba72dcb4ed80"
+      },
+      {
+        "package": "libcrux-ecdsa:0.0.10",
+        "filename": "LICENSE-fiat-crypto",
+        "byte_offset": 21167377,
+        "byte_length": 1119,
+        "sha256": "0034712d5e97a4f5b900a160a5c19d582b740d8e0638b4e44fd07e7b492dcd13"
+      },
+      {
+        "package": "libcrux-ed25519:0.0.11",
+        "filename": "LICENSE-aucurves",
+        "byte_offset": 21168578,
+        "byte_length": 1101,
+        "sha256": "5a2a86baa5fa5b69be64b293ac245848bb96c50191e10efd47e4ba72dcb4ed80"
+      },
+      {
+        "package": "libcrux-ed25519:0.0.11",
+        "filename": "LICENSE-fiat-crypto",
+        "byte_offset": 21169764,
+        "byte_length": 1119,
+        "sha256": "0034712d5e97a4f5b900a160a5c19d582b740d8e0638b4e44fd07e7b492dcd13"
+      },
+      {
+        "package": "libcrux-ml-dsa:0.0.12",
+        "filename": "LICENSE-aucurves",
+        "byte_offset": 21185272,
+        "byte_length": 1101,
+        "sha256": "5a2a86baa5fa5b69be64b293ac245848bb96c50191e10efd47e4ba72dcb4ed80"
+      },
+      {
+        "package": "libcrux-ml-dsa:0.0.12",
+        "filename": "LICENSE-fiat-crypto",
+        "byte_offset": 21186457,
+        "byte_length": 1119,
+        "sha256": "0034712d5e97a4f5b900a160a5c19d582b740d8e0638b4e44fd07e7b492dcd13"
+      },
+      {
+        "package": "openmls:0.10.0-rc.3",
+        "filename": "LICENSE",
+        "byte_offset": 22386312,
+        "byte_length": 1058,
+        "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d"
+      },
+      {
+        "package": "openmls_libcrux_crypto:0.5.0-rc.3",
+        "filename": "LICENSE",
+        "byte_offset": 22387463,
+        "byte_length": 1058,
+        "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d"
+      },
+      {
+        "package": "openmls_memory_storage:0.7.0-rc.3",
+        "filename": "LICENSE",
+        "byte_offset": 22388614,
+        "byte_length": 1058,
+        "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d"
+      },
+      {
+        "package": "openmls_serialization_helpers:0.1.1-rc.3",
+        "filename": "LICENSE",
+        "byte_offset": 22389772,
+        "byte_length": 1058,
+        "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d"
+      },
+      {
+        "package": "openmls_traits:0.7.0-rc.3",
+        "filename": "LICENSE",
+        "byte_offset": 22390915,
+        "byte_length": 1058,
+        "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d"
+      },
+      {
+        "package": "rustix:1.1.6",
+        "filename": "COPYRIGHT",
+        "byte_offset": 20600945,
+        "byte_length": 853,
+        "sha256": "377c2e7c53250cc5905c0b0532d35973392af16ffb9596a41d99d202cf3617c9"
+      },
+      {
+        "package": "rustix:1.1.6",
+        "filename": "LICENSE-APACHE",
+        "byte_offset": 20601842,
+        "byte_length": 10847,
+        "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+      },
+      {
+        "package": "rustix:1.1.6",
+        "filename": "LICENSE-Apache-2.0_WITH_LLVM-exception",
+        "byte_offset": 20612757,
+        "byte_length": 12243,
+        "sha256": "268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5"
+      },
+      {
+        "package": "rustix:1.1.6",
+        "filename": "LICENSE-MIT",
+        "byte_offset": 20625041,
+        "byte_length": 1023,
+        "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+      }
+    ],
+    "packages_without_selected_notice_files": [
+      "libcrux-aead:0.0.12",
+      "libcrux-aes:0.0.12",
+      "libcrux-chacha20poly1305:0.0.12",
+      "libcrux-ed25519:0.0.12",
+      "libcrux-hacl-rs:0.0.8",
+      "libcrux-hkdf:0.0.11",
+      "libcrux-hmac:0.0.11",
+      "libcrux-hmac-drbg:0.0.4",
+      "libcrux-intrinsics:0.0.11",
+      "libcrux-macros:0.0.5",
+      "libcrux-ml-dsa:0.0.13",
+      "libcrux-p256:0.0.11",
+      "libcrux-platform:0.0.5",
+      "libcrux-poly1305:0.0.9",
+      "libcrux-secrets:0.0.9",
+      "libcrux-sha2:0.0.11",
+      "libcrux-sha3:0.0.13",
+      "libcrux-traits:0.0.11",
+      "openmls:0.10.0",
+      "openmls_libcrux_crypto:0.5.0",
+      "openmls_memory_storage:0.7.0",
+      "openmls_serialization_helpers:0.1.1",
+      "openmls_traits:0.7.0"
+    ],
+    "native_windows_membership_changed": [],
+    "compiler_change": null,
+    "cbom_library_moves": [
+      "openmls:0.10.0-rc.3 -> openmls:0.10.0",
+      "openmls_libcrux_crypto:0.5.0-rc.3 -> openmls_libcrux_crypto:0.5.0"
+    ],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "dependency_review_2026_12_25_openmls_0_10_0": {
+    "reviewed": "2026-12-25",
+    "reason": "Each of the five openmls 0.10.0 / 0.5.0 / 0.7.0 / 0.1.1 crate archives omits the MIT LICENSE file, and the eighteen updated libcrux-* archives omit the Apache-2.0 LICENSE file (while libcrux-p384 0.0.4 moved to a different VCS commit, so sibling supplementation did not match). The notice entries retain the exact repository root LICENSE bytes fetched from the exact locked .cargo_vcs_info.json commits: openmls commit b6ba93c45caede1161d2397e1d346b819ba53d1c (MIT, sha256 43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d) and libcrux commit 764247886d3fdd0868e9f3af5fc8120c2debfd94 (Apache-2.0, sha256 c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564).",
+    "previous_notices_sha256": "fa7875261ce6ac2e1bcda88583b61afb26a14fb9ef896a37161de69bdd2a7b89",
+    "previous_notices_bytes": 25377393,
+    "current_notices_sha256": "508c947a492c7c9cd0480f43496ef504e36989687747dae18a6d55ae1999808d",
+    "current_notices_bytes": 25578177,
+    "upstream_sources": [
+      {
+        "url": "https://raw.githubusercontent.com/openmls/openmls/b6ba93c45caede1161d2397e1d346b819ba53d1c/LICENSE",
+        "vcs_commit": "b6ba93c45caede1161d2397e1d346b819ba53d1c",
+        "license": "MIT",
+        "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d",
+        "byte_length": 1058
+      },
+      {
+        "url": "https://raw.githubusercontent.com/cryspen/libcrux/764247886d3fdd0868e9f3af5fc8120c2debfd94/LICENSE",
+        "vcs_commit": "764247886d3fdd0868e9f3af5fc8120c2debfd94",
+        "license": "Apache-2.0",
+        "sha256": "c517c468fc7f8d83319dd8b3743923f6891e0dfbaf7c57a874758c8f39b98564",
+        "byte_length": 10756
+      }
+    ],
+    "supplemented_packages": [
+      "libcrux-aead:0.0.12",
+      "libcrux-aes:0.0.12",
+      "libcrux-chacha20poly1305:0.0.12",
+      "libcrux-ed25519:0.0.12",
+      "libcrux-hacl-rs:0.0.8",
+      "libcrux-hkdf:0.0.11",
+      "libcrux-hmac-drbg:0.0.4",
+      "libcrux-hmac:0.0.11",
+      "libcrux-intrinsics:0.0.11",
+      "libcrux-macros:0.0.5",
+      "libcrux-ml-dsa:0.0.13",
+      "libcrux-p256:0.0.11",
+      "libcrux-platform:0.0.5",
+      "libcrux-poly1305:0.0.9",
+      "libcrux-secrets:0.0.9",
+      "libcrux-sha2:0.0.11",
+      "libcrux-sha3:0.0.13",
+      "libcrux-traits:0.0.11",
+      "openmls:0.10.0",
+      "openmls_libcrux_crypto:0.5.0",
+      "openmls_memory_storage:0.7.0",
+      "openmls_serialization_helpers:0.1.1",
+      "openmls_traits:0.7.0"
+    ]
   }
 }

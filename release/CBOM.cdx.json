@@ -3070,7 +3070,7 @@
       "type": "cryptographic-asset",
       "bom-ref": "crypto:mls-suite-0x0010",
       "name": "MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519",
-      "description": "Default MLS client suite under openmls 0.10.0-rc.2's draft code point 0x0010 (draft-ietf-mls-pq-ciphersuites-08 requests 0x0010 from IANA). Hybrid key establishment and classical Ed25519 authentication. Independent PQ interoperability remains unverified.",
+      "description": "Default MLS client suite under openmls 0.10.0's draft code point 0x0010 (draft-ietf-mls-pq-ciphersuites-08 requests 0x0010 from IANA). Hybrid key establishment and classical Ed25519 authentication. Independent PQ interoperability remains unverified.",
       "cryptoProperties": {
         "assetType": "protocol",
         "protocolProperties": {
@@ -3186,7 +3186,7 @@
       "type": "cryptographic-asset",
       "bom-ref": "crypto:mls-ml-dsa-65",
       "name": "ML-DSA-65",
-      "description": "FIPS 204 ML-DSA-65 credentials and leaf signatures in the opt-in MLS client suite 0x0021, empty context; signed through agentciv-archive (ml-dsa 0.1.2, hedged), verified by openmls_libcrux_crypto (libcrux-ml-dsa 0.0.12).",
+      "description": "FIPS 204 ML-DSA-65 credentials and leaf signatures in the opt-in MLS client suite 0x0021, empty context; signed through agentciv-archive (ml-dsa 0.1.3, hedged), verified by openmls_libcrux_crypto (libcrux-ml-dsa 0.0.13).",
       "cryptoProperties": {
         "assetType": "algorithm",
         "algorithmProperties": {
@@ -3227,7 +3227,7 @@
       "type": "cryptographic-asset",
       "bom-ref": "crypto:mls-suite-0x0021",
       "name": "MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65",
-      "description": "Opt-in pure post-quantum MLS client suite under openmls 0.10.0-rc.2's draft code point 0x0021 (draft-ietf-mls-pq-ciphersuites-08 requests 0x0021 from IANA). Post-quantum key establishment and authentication without a classical component. Independent PQ interoperability remains unverified.",
+      "description": "Opt-in pure post-quantum MLS client suite under openmls 0.10.0's draft code point 0x0021 (draft-ietf-mls-pq-ciphersuites-08 requests 0x0021 from IANA). Post-quantum key establishment and authentication without a classical component. Independent PQ interoperability remains unverified.",
       "cryptoProperties": {
         "assetType": "protocol",
         "protocolProperties": {
@@ -4092,17 +4092,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/openmls@0.10.0-rc.3",
+      "bom-ref": "pkg:cargo/openmls@0.10.0",
       "name": "openmls",
-      "version": "0.10.0-rc.3",
-      "purl": "pkg:cargo/openmls@0.10.0-rc.3"
+      "version": "0.10.0",
+      "purl": "pkg:cargo/openmls@0.10.0"
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/openmls_libcrux_crypto@0.5.0-rc.3",
+      "bom-ref": "pkg:cargo/openmls_libcrux_crypto@0.5.0",
       "name": "openmls_libcrux_crypto",
-      "version": "0.5.0-rc.3",
-      "purl": "pkg:cargo/openmls_libcrux_crypto@0.5.0-rc.3"
+      "version": "0.5.0",
+      "purl": "pkg:cargo/openmls_libcrux_crypto@0.5.0"
     }
   ],
   "dependencies": [
@@ -4227,7 +4227,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/openmls@0.10.0-rc.3",
+      "ref": "pkg:cargo/openmls@0.10.0",
       "provides": [
         "crypto:mls-suite-0x0001",
         "crypto:mls-suite-0x0010",
@@ -4235,7 +4235,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/openmls_libcrux_crypto@0.5.0-rc.3",
+      "ref": "pkg:cargo/openmls_libcrux_crypto@0.5.0",
       "provides": [
         "crypto:mls-x25519",
         "crypto:mls-ml-kem-768",

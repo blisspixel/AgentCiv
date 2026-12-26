@@ -51,7 +51,7 @@ const MLDSA_LEAF_SEED_LABEL: &[u8] = b"agentciv-mls leaf ml-dsa-65 seed v1\n";
 /// the group is created, and every KeyPackage added to it must name the same suite.
 ///
 /// RC.2 moved these suites to the identifiers requested by `draft-ietf-mls-pq-ciphersuites-08`.
-/// RC.3 still emits those identifiers.
+/// `openmls` 0.10.0 emits those identifiers.
 /// IANA assignment and independently maintained PQ wire interoperability remain open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Suite {
@@ -206,7 +206,7 @@ fn vl_prefix_len(bytes: &[u8]) -> Option<usize> {
 /// `ParentNode`, or an `HPKEPublicKey` itself) carries a key of exactly the suite's length.
 ///
 /// `libcrux-kem` 0.0.9 panicked when it decoded an X-Wing public key shorter than 1184 bytes
-/// (RUSTSEC-2026-0331). The locked `libcrux-kem` 0.0.12 returns an error instead, but a wrong
+/// (RUSTSEC-2026-0331). The locked `libcrux-kem` 0.0.11 returns an error instead, but a wrong
 /// length is still refused here first, with a stated reason, for every peer key this client may
 /// encrypt to.
 fn check_hpke_key(serialized: &[u8], suite: Suite, what: &str) -> Result<(), String> {
@@ -1607,8 +1607,8 @@ mod tests {
             .expect("the genuine KeyPackage still adds");
 
         // Unguarded, openmls 0.9.2 with libcrux-kem 0.0.9 panicked on the same bytes
-        // (RUSTSEC-2026-0331). libcrux-kem 0.0.12, which openmls_libcrux_crypto 0.5.0-rc.3
-        // requires, returns an error instead (0.0.11 was the first patched release). The length
+        // (RUSTSEC-2026-0331). libcrux-kem 0.0.11, which openmls_libcrux_crypto 0.5.0
+        // uses transitively via hpke-rs-libcrux, returns an error instead. The length
         // check above stays as a cheap first refusal that
         // names the problem; this asserts the library underneath no longer panics.
         let mut carol = member("carol");
