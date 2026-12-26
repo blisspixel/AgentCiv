@@ -36,3 +36,11 @@ runs:
     - name: Test offline inheritance components
       shell: bash
       run: python -m unittest discover -s examples/inheritance -p "test_*.py"
+    - name: Test the thin Python SDK and local stdio MCP server with 80 percent coverage
+      shell: bash
+      run: |
+        rm -f .coverage.sdk .coverage.sdk.*
+        python -m coverage run --data-file=.coverage.sdk -m unittest discover -s sdk/python -p "test_*.py" -v
+        python -m coverage report --data-file=.coverage.sdk --include="sdk/python/*" --fail-under=80
+        rm -f .coverage.sdk .coverage.sdk.*
+

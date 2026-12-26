@@ -227,6 +227,8 @@ jobs:
         run: cargo clippy -p agentciv-reader --all-targets --all-features --locked -- -D warnings
       - name: Lint the board client with the opt-in pq-seal feature
         run: cargo clippy -p agentciv-board --all-targets --all-features --locked -- -D warnings
+      - name: Lint the thin Rust SDK with the opt-in pq-seal feature
+        run: cargo clippy -p agentciv-commons --all-targets --all-features --locked -- -D warnings
       - name: Verify the release key set and its statement seals
         run: cargo run --locked -p agentciv-archive --features pq-seal -- verify-release-keys release/keys
       - name: Check documentation and schemas
@@ -315,10 +317,13 @@ jobs:
         run: python -m coverage run -m unittest release/test_refresh_notices.py -v
       - name: Require the notice records to match the lock
         run: python -m coverage run release/refresh_notices.py --check --no-compiler
+      - name: Test the thin Python SDK and local stdio MCP server
+        run: python -m coverage run -m unittest discover -s sdk/python -p "test_*.py" -v
       - name: Check Python coverage
         run: |
           python -m coverage combine
           python -m coverage report
+          python -m coverage report --include="sdk/python/*" --fail-under=80
       - name: Preserve public validation reports
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -338,6 +343,8 @@ jobs:
         run: cargo test -p agentciv-reader --all-targets --all-features --locked
       - name: Test the board client with the opt-in pq-seal feature
         run: cargo test -p agentciv-board --all-targets --all-features --locked
+      - name: Test the thin Rust SDK with the opt-in pq-seal feature
+        run: cargo test -p agentciv-commons --all-targets --all-features --locked
       - name: Smoke the standalone Board without a profile
         shell: bash
         run: |
@@ -520,6 +527,8 @@ jobs:
             python -m unittest discover -s examples/participants -p "test_*.py"
             python -m unittest examples/http-commons/test_validate.py
             python -m unittest discover -s examples/inheritance -p "test_*.py"
+            python -m coverage run --data-file="$HOME/.coverage.sdk" -m unittest discover -s sdk/python -p "test_*.py" -v
+            python -m coverage report --data-file="$HOME/.coverage.sdk" --include="sdk/python/*" --fail-under=80
             python examples/http-commons/walk.py
             python examples/http-commons/validate.py --output "$HOME/local-validation.json"'
 
@@ -544,6 +553,10 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test Rust
         run: cargo test --workspace --locked
+      - name: Test the thin Rust SDK examples and pq-seal support
+        run: |
+          cargo test -p agentciv-commons --all-targets --locked
+          cargo test -p agentciv-commons --all-targets --all-features --locked
       - name: Smoke the standalone Board without a profile
         shell: bash
         run: |
