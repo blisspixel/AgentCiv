@@ -27,6 +27,7 @@ import urllib.parse
 
 TAIL_BATCH = 50
 DEFAULT_PREFIX_CAP = 4096
+DEFAULT_PREFIX_SIZES = (500, 1000, 2000, 4000, 4100, 5000, 10000)
 DEFAULT_POLLS_PER_DAY = 96  # One poll every 15 minutes across a day
 
 
@@ -215,13 +216,15 @@ def _advance_to_tail(origin: str, token: str, prefix_mode: bool) -> tuple[str | 
 
 def measure_prefix_scaling(
     binary: Path,
-    sizes: tuple[int, ...] = (500, 1000, 2000, 4000, 4100),
+    sizes: tuple[int, ...] = DEFAULT_PREFIX_SIZES,
     samples: int = 3,
     tail_batch: int = TAIL_BATCH,
 ) -> dict[str, Any]:
-    """Measure base vs prefix-validated tail reads and reproduce the 4,096 event cliff (#587)."""
+    """Measure base vs prefix-validated tail reads across and past 4,096 events (#587)."""
     rows: list[dict[str, Any]] = []
     cliff_reproduced = False
+    past_4096_sizes = [n for n in sizes if n > DEFAULT_PREFIX_CAP]
+    past_4096_succeeded = bool(past_4096_sizes)
 
     for n in sizes:
         base_ms_samples: list[float] = []
@@ -267,6 +270,8 @@ def measure_prefix_scaling(
                     last_code = str(p_doc["code"]) if "code" in p_doc else None
                     if p_status == 410 and last_code == "prefix_unavailable":
                         cliff_reproduced = True
+                    if n > DEFAULT_PREFIX_CAP and p_status != 200:
+                        past_4096_succeeded = False
 
         base_med = round(statistics.median(base_ms_samples), 3)
         pref_med = round(statistics.median(prefix_ms_samples), 3)
@@ -286,8 +291,10 @@ def measure_prefix_scaling(
 
     return {
         "issue": 587,
-        "prefix_limit_events": DEFAULT_PREFIX_CAP,
+        "prefix_limit_events": None,
+        "prior_cliff_events": DEFAULT_PREFIX_CAP,
         "cliff_reproduced_at_4100": cliff_reproduced,
+        "past_4096_succeeded": past_4096_succeeded,
         "rows": rows,
     }
 
@@ -415,13 +422,13 @@ def main(argv: list[str] | None = None) -> int:
     payload: dict[str, Any] = {"binary": str(binary), "mode": args.mode}
 
     if args.mode == "full":
-        payload["prefix_scaling"] = measure_prefix_scaling(binary, (500, 1000, 2000, 4000, 4100), samples=3)
+        payload["prefix_scaling"] = measure_prefix_scaling(binary, DEFAULT_PREFIX_SIZES, samples=3)
         payload["cursor_exhaustion"] = measure_cursor_exhaustion(binary, quota=args.quota)
     elif args.mode == "quick":
-        payload["prefix_scaling"] = measure_prefix_scaling(binary, (250, 500), samples=1)
+        payload["prefix_scaling"] = measure_prefix_scaling(binary, (250, 500, 4200), samples=1)
         payload["cursor_exhaustion"] = measure_cursor_exhaustion(binary, quota=args.quota)
     elif args.mode == "prefix":
-        payload["prefix_scaling"] = measure_prefix_scaling(binary, (500, 1000, 2000, 4000, 4100), samples=3)
+        payload["prefix_scaling"] = measure_prefix_scaling(binary, DEFAULT_PREFIX_SIZES, samples=3)
     else:
         payload["cursor_exhaustion"] = measure_cursor_exhaustion(binary, quota=args.quota)
 

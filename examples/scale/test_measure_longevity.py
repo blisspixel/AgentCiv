@@ -30,19 +30,20 @@ class LongevityMeasurementTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.binary = find_host_binary()
 
-    def test_prefix_scaling_and_4096_cliff(self) -> None:
-        report = measure_prefix_scaling(self.binary, sizes=(200, 4100), samples=1)
+    def test_prefix_scaling_past_4096_without_cliff(self) -> None:
+        report = measure_prefix_scaling(self.binary, sizes=(200, 4100, 5000), samples=1)
         self.assertEqual(report["issue"], 587)
-        self.assertTrue(report["cliff_reproduced_at_4100"])
+        self.assertIsNone(report["prefix_limit_events"])
+        self.assertFalse(report["cliff_reproduced_at_4100"])
+        self.assertTrue(report["past_4096_succeeded"])
         rows = report["rows"]
-        self.assertEqual(len(rows), 2)
-        self.assertEqual(rows[0]["visible_events"], 200)
-        self.assertEqual(rows[0]["prefix_tail_status"], 200)
-        self.assertIsNone(rows[0]["prefix_tail_code"])
-        self.assertEqual(rows[1]["visible_events"], 4100)
-        self.assertEqual(rows[1]["prefix_tail_status"], 410)
-        self.assertEqual(rows[1]["prefix_tail_code"], "prefix_unavailable")
-        self.assertGreater(rows[1]["prefix_tail_median_ms"], rows[0]["prefix_tail_median_ms"])
+        self.assertEqual(len(rows), 3)
+        for row, expected_size in zip(rows, (200, 4100, 5000)):
+            self.assertEqual(row["visible_events"], expected_size)
+            self.assertEqual(row["prefix_tail_status"], 200)
+            self.assertIsNone(row["prefix_tail_code"])
+        # Tail latency at 5,000 events stays bounded rather than scaling O(history).
+        self.assertLess(rows[2]["prefix_tail_median_ms"], max(rows[0]["prefix_tail_median_ms"] * 4.0, 50.0))
 
     def test_cursor_reuse_and_exhaustion_reproduces_429_cursor_capacity(self) -> None:
         report = measure_cursor_exhaustion(self.binary, quota=16)

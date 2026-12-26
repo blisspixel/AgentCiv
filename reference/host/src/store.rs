@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::Visibility;
 
@@ -14,8 +13,6 @@ const PAGE_LIMIT: i64 = 100;
 pub const MAX_CURSOR_OWNERS: i64 = 128;
 pub const MAX_CURSORS_PER_OWNER: i64 = 4096;
 const MAX_CURSOR_OWNER_BYTES: usize = 1024;
-const MAX_PREFIX_EVENTS: usize = 4096;
-const MAX_PREFIX_BYTES: usize = 16 * 1024 * 1024;
 
 mod charter;
 pub use charter::{MAX_AUTONOMY_CASE_BYTES, MAX_CHARTER_BYTES, MAX_OVERSIGHT_BYTES};
@@ -28,6 +25,7 @@ mod expiry;
 pub(crate) mod files;
 pub(crate) mod history;
 pub(crate) mod pages;
+mod prefix;
 pub(crate) mod search;
 pub(crate) mod window;
 pub use ending::{EndingError, NOTICE_PERIOD_SECONDS, PlannedEnding};
@@ -240,6 +238,8 @@ impl Store {
             ("events", "original_record_sha256", "TEXT"),
             ("cursors", "feed", "TEXT"),
             ("cursors", "horizon", "INTEGER"),
+            ("cursors", "prefix_state", "BLOB"),
+            ("cursors", "prefix_mut_id", "INTEGER"),
         ] {
             let mut statement = conn
                 .prepare(&format!("PRAGMA table_info({table})"))
@@ -271,6 +271,7 @@ impl Store {
         store.bind_world(world_id)?;
         store.with_write(|conn| {
             history::install(conn)?;
+            prefix::install(conn)?;
             if resources.search {
                 search::install(conn)?;
             }
@@ -1707,13 +1708,13 @@ fn read_page_tx(
             .map_err(|_| ReadError::Storage)?
             .flatten()
             .unwrap_or(current.revision);
-        let mut saved_prefix = None;
-        let (start, token_principal) = match after {
+        let (start, saved_prefix) = match after {
             None => (0, None),
             Some(token) => {
                 let row = conn
                     .query_row(
-                        "SELECT principal, last_sequence, revision, prefix_sha256, horizon FROM cursors WHERE token = ?1 AND feed IS NULL",
+                        "SELECT principal, last_sequence, revision, prefix_sha256, horizon, prefix_state, prefix_mut_id
+                         FROM cursors WHERE token = ?1 AND feed IS NULL",
                         params![token],
                         |row| {
                             Ok((
@@ -1722,12 +1723,15 @@ fn read_page_tx(
                                 row.get::<_, i64>(2)?,
                                 row.get::<_, Option<String>>(3)?,
                                 row.get::<_, Option<i64>>(4)?,
+                                row.get::<_, Option<Vec<u8>>>(5)?,
+                                row.get::<_, Option<i64>>(6)?,
                             ))
                         },
                     )
                     .optional()
                     .map_err(|_| ReadError::Storage)?;
-                let Some((owner, last, revision, digest, issued)) = row else {
+                let Some((owner, last, revision, digest, issued, saved_state, saved_mut_id)) = row
+                else {
                     return Err(ReadError::InvalidCursor);
                 };
                 if owner != principal {
@@ -1739,36 +1743,46 @@ fn read_page_tx(
                 if let Some(through) = expiry::history_gap(conn, None, last, issued, prefix)? {
                     return Err(ReadError::HistoryExpired(through));
                 }
-                saved_prefix = digest;
-                (last, Some(owner))
+                let saved = digest.map(|saved_digest| prefix::SavedCursorPrefix {
+                    token: token.to_owned(),
+                    last_sequence: last,
+                    saved_digest,
+                    saved_state,
+                    saved_mut_id,
+                });
+                (last, saved)
             }
         };
-        let _ = token_principal;
-        let validated_prefix = if prefix {
-            let digest = prefix_digest(conn, principal, current.visibility, start)?;
-            if after.is_some() {
-                let saved = saved_prefix
-                    .as_deref()
-                    .ok_or(ReadError::PrefixUnavailable)?;
-                if saved != digest {
-                    return Err(ReadError::PrefixChanged);
-                }
+        let prefix_anchor = if prefix {
+            if let Some(saved) = saved_prefix.as_ref() {
+                Some(prefix::validate_saved_prefix(
+                    conn,
+                    principal,
+                    current.visibility,
+                    saved,
+                )?)
+            } else if after.is_some() {
+                return Err(ReadError::PrefixUnavailable);
+            } else {
+                let hasher = prefix::init_hasher();
+                let digest = prefix::finalize_hex(&hasher);
+                let head_mut_id = prefix::max_mut_id(conn)?;
+                Some((digest, hasher, head_mut_id))
             }
-            Some(digest)
         } else {
             None
         };
-        let sql = if current.visibility == Visibility::Addressed {
+        let sql = if current.visibility == Visibility::Members {
+            "SELECT sequence, actor, event_json, message_json FROM events
+             WHERE sequence > ?1 AND ?2 IS NOT NULL ORDER BY sequence ASC"
+        } else {
             "SELECT h.sequence, e.actor, e.event_json, e.message_json
-             FROM history_lookup h CROSS JOIN events e ON e.sequence=h.sequence
+             FROM history_lookup h INDEXED BY audience_sequence CROSS JOIN events e ON e.sequence=h.sequence
              WHERE h.audience='p:'||?2 AND h.sequence>?1
              UNION ALL
              SELECT h.sequence, e.actor, e.event_json, e.message_json
-             FROM history_lookup h CROSS JOIN events e ON e.sequence=h.sequence
+             FROM history_lookup h INDEXED BY audience_sequence CROSS JOIN events e ON e.sequence=h.sequence
              WHERE h.audience='!' AND h.sequence>?1 ORDER BY 1"
-        } else {
-            "SELECT sequence, actor, event_json, message_json FROM events
-             WHERE sequence > ?1 AND ?2 IS NOT NULL ORDER BY sequence ASC"
         };
         let mut rows = conn.prepare(sql).map_err(|_| ReadError::Storage)?;
         let scanned = rows
@@ -1783,10 +1797,10 @@ fn read_page_tx(
             .map_err(|_| ReadError::Storage)?;
         let mut visible = Vec::new();
         for row in scanned {
-            let (_sequence, actor, event_json, message_json) =
+            let (sequence, actor, event_json, message_json) =
                 row.map_err(|_| ReadError::Storage)?;
             if visible_to(current.visibility, principal, &actor, &message_json) {
-                visible.push(event_json);
+                visible.push((sequence, event_json));
             }
             if visible.len() == usize::try_from(PAGE_LIMIT).unwrap_or(100) + 1 {
                 break;
@@ -1797,36 +1811,40 @@ fn read_page_tx(
         if has_more {
             visible.pop();
         }
-        // Hidden rows must not change a caller's token or consume its quota.
-        let last_sequence = if let Some(last) = visible.last() {
-            serde_json::from_str::<Value>(last).map_err(|_| ReadError::Storage)?["sequence"]
-                .as_i64()
-                .ok_or(ReadError::Storage)?
-        } else {
-            start
-        };
-        let next_prefix = if prefix {
-            Some(prefix_digest(
-                conn,
-                principal,
-                current.visibility,
-                last_sequence,
-            )?)
-        } else {
-            None
-        };
-        let token = cursor_at_prefix(
-            conn,
-            principal,
-            current.revision,
-            last_sequence,
-            next_prefix.as_deref(),
-        )?;
         let events = visible
-            .iter()
-            .map(|event| serde_json::from_str(event))
-            .collect::<Result<Vec<Value>, _>>()
-            .map_err(|_| ReadError::Storage)?;
+            .into_iter()
+            .map(|(sequence, event_json)| {
+                let event =
+                    serde_json::from_str::<Value>(&event_json).map_err(|_| ReadError::Storage)?;
+                let seq = event["sequence"].as_i64().unwrap_or(sequence);
+                Ok((seq, event))
+            })
+            .collect::<Result<Vec<(i64, Value)>, ReadError>>()?;
+        // Hidden rows must not change a caller's token or consume its quota.
+        let last_sequence = events.last().map_or(start, |(seq, _)| *seq);
+        let (validated_prefix, next_prefix, token) =
+            if let Some((validated, mut hasher, head_mut_id)) = prefix_anchor {
+                for (_, event) in &events {
+                    prefix::update_event_value(&mut hasher, event);
+                }
+                let next_digest = prefix::finalize_hex(&hasher);
+                let next_state = prefix::serialize_state(&hasher);
+                let token = cursor_at_prefix_state(
+                    conn,
+                    principal,
+                    current.revision,
+                    last_sequence,
+                    Some(&next_digest),
+                    Some(&next_state),
+                    Some(head_mut_id),
+                )?;
+                (Some(validated), Some(next_digest), token)
+            } else {
+                let token =
+                    cursor_at_prefix(conn, principal, current.revision, last_sequence, None)?;
+                (None, None, token)
+            };
+        let events: Vec<Value> = events.into_iter().map(|(_, event)| event).collect();
         let mut page = json!({
             "protocol_version": "0.1-draft",
             "type": "event_page",
@@ -2146,49 +2164,14 @@ fn require_basis(conn: &Connection, record: &Value) -> Result<(), CollaborateErr
     Ok(())
 }
 
+#[cfg(test)]
 fn prefix_digest(
     conn: &Connection,
     principal: &str,
     visibility: Visibility,
     boundary: i64,
 ) -> Result<String, ReadError> {
-    let mut hash = Sha256::new();
-    hash.update(b"agentciv-prefix/0.1\0");
-    let mut statement = conn.prepare("SELECT actor, event_json, message_json FROM events WHERE sequence <= ?1 ORDER BY sequence")
-        .map_err(|_| ReadError::Storage)?;
-    let rows = statement
-        .query_map(params![boundary], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        })
-        .map_err(|_| ReadError::Storage)?;
-    let mut count = 0usize;
-    let mut bytes = 0usize;
-    for row in rows {
-        let (actor, event, message) = row.map_err(|_| ReadError::Storage)?;
-        if !visible_to(visibility, principal, &actor, &message) {
-            continue;
-        }
-        let event: Value = serde_json::from_str(&event).map_err(|_| ReadError::Storage)?;
-        let raw = event.to_string();
-        count += 1;
-        bytes = bytes
-            .checked_add(raw.len())
-            .ok_or(ReadError::PrefixUnavailable)?;
-        if count > MAX_PREFIX_EVENTS || bytes > MAX_PREFIX_BYTES {
-            return Err(ReadError::PrefixUnavailable);
-        }
-        hash.update((raw.len() as u64).to_be_bytes());
-        hash.update(raw.as_bytes());
-    }
-    Ok(hash
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    prefix::full_prefix_state(conn, principal, visibility, boundary).map(|(digest, _)| digest)
 }
 
 fn check_prefix_condition(
@@ -2212,7 +2195,8 @@ fn check_prefix_condition(
         .unwrap_or(current.revision);
     let row = conn
         .query_row(
-            "SELECT principal, last_sequence, revision, prefix_sha256, horizon FROM cursors WHERE token = ?1 AND feed IS NULL",
+            "SELECT principal, last_sequence, revision, prefix_sha256, horizon, prefix_state, prefix_mut_id
+             FROM cursors WHERE token = ?1 AND feed IS NULL",
             params![cursor],
             |row| {
                 Ok((
@@ -2221,12 +2205,16 @@ fn check_prefix_condition(
                     row.get::<_, i64>(2)?,
                     row.get::<_, Option<String>>(3)?,
                     row.get::<_, Option<i64>>(4)?,
+                    row.get::<_, Option<Vec<u8>>>(5)?,
+                    row.get::<_, Option<i64>>(6)?,
                 ))
             },
         )
         .optional()
         .map_err(|_| PrefixConditionError::Storage)?;
-    let Some((owner, last_sequence, revision, saved_prefix, issued)) = row else {
+    let Some((owner, last_sequence, revision, saved_prefix, issued, saved_state, saved_mut_id)) =
+        row
+    else {
         return Err(PrefixConditionError::CursorExpired);
     };
     if owner != principal || revision != current.revision {
@@ -2240,29 +2228,28 @@ fn check_prefix_condition(
     let Some(saved_prefix) = saved_prefix else {
         return Err(PrefixConditionError::PrefixUnavailable);
     };
-    let actual_prefix =
-        prefix_digest(conn, principal, current.visibility, last_sequence).map_err(|error| {
-            match error {
+    let saved = prefix::SavedCursorPrefix {
+        token: cursor.clone(),
+        last_sequence,
+        saved_digest: saved_prefix,
+        saved_state,
+        saved_mut_id,
+    };
+    let (actual_prefix, _, _) =
+        prefix::validate_saved_prefix(conn, principal, current.visibility, &saved).map_err(
+            |error| match error {
+                ReadError::PrefixChanged => PrefixConditionError::BasisChanged,
                 ReadError::PrefixUnavailable => PrefixConditionError::PrefixUnavailable,
                 _ => PrefixConditionError::Storage,
-            }
-        })?;
-    if saved_prefix != actual_prefix || sha256 != &actual_prefix {
+            },
+        )?;
+    if sha256 != &actual_prefix {
         return Err(PrefixConditionError::BasisChanged);
     }
-    let mut statement = conn
-        .prepare("SELECT actor, message_json FROM events WHERE sequence > ?1 ORDER BY sequence ASC")
-        .map_err(|_| PrefixConditionError::Storage)?;
-    let rows = statement
-        .query_map(params![last_sequence], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(|_| PrefixConditionError::Storage)?;
-    for row in rows {
-        let (actor, message_json) = row.map_err(|_| PrefixConditionError::Storage)?;
-        if visible_to(current.visibility, principal, &actor, &message_json) {
-            return Err(PrefixConditionError::BasisChanged);
-        }
+    if prefix::has_visible_events_after(conn, current.visibility, principal, last_sequence)
+        .map_err(|_| PrefixConditionError::Storage)?
+    {
+        return Err(PrefixConditionError::BasisChanged);
     }
     Ok(())
 }
@@ -2359,7 +2346,37 @@ fn cursor_at_prefix(
     last_sequence: i64,
     prefix: Option<&str>,
 ) -> Result<String, ReadError> {
-    cursor_at_feed(conn, principal, revision, last_sequence, prefix, None)
+    cursor_at_feed_with_prefix(
+        conn,
+        principal,
+        revision,
+        last_sequence,
+        prefix,
+        None,
+        None,
+        None,
+    )
+}
+
+fn cursor_at_prefix_state(
+    conn: &Connection,
+    principal: &str,
+    revision: i64,
+    last_sequence: i64,
+    prefix: Option<&str>,
+    prefix_state: Option<&[u8]>,
+    prefix_mut_id: Option<i64>,
+) -> Result<String, ReadError> {
+    cursor_at_feed_with_prefix(
+        conn,
+        principal,
+        revision,
+        last_sequence,
+        prefix,
+        prefix_state,
+        prefix_mut_id,
+        None,
+    )
 }
 
 /// `feed` is `None` for event cursors and `Some("changes")` for change-stream cursors, so a
@@ -2372,14 +2389,51 @@ fn cursor_at_feed(
     prefix: Option<&str>,
     feed: Option<&str>,
 ) -> Result<String, ReadError> {
+    cursor_at_feed_with_prefix(
+        conn,
+        principal,
+        revision,
+        last_sequence,
+        prefix,
+        None,
+        None,
+        feed,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cursor_at_feed_with_prefix(
+    conn: &Connection,
+    principal: &str,
+    revision: i64,
+    last_sequence: i64,
+    prefix: Option<&str>,
+    prefix_state: Option<&[u8]>,
+    prefix_mut_id: Option<i64>,
+    feed: Option<&str>,
+) -> Result<String, ReadError> {
     // The expiry horizon at issue is part of a cursor's identity, so a token from before an
     // expiry is never handed out again after it.
     let issued = expiry::issue_horizon(conn, feed)?;
-    let saved: Option<String> = conn.query_row(
-            "SELECT token FROM cursors WHERE principal = ?1 AND revision = ?2 AND last_sequence = ?3 AND prefix_sha256 IS ?4 AND feed IS ?5 AND horizon IS ?6 LIMIT 1",
-            params![principal, revision, last_sequence, prefix, feed, issued], |row| row.get(0),
-        ).optional().map_err(|_| ReadError::Storage)?;
-    if let Some(saved) = saved {
+    let saved: Option<(String, bool)> = conn
+        .query_row(
+            "SELECT token, prefix_state IS NULL FROM cursors
+             WHERE principal = ?1 AND revision = ?2 AND last_sequence = ?3
+               AND prefix_sha256 IS ?4 AND feed IS ?5 AND horizon IS ?6 LIMIT 1",
+            params![principal, revision, last_sequence, prefix, feed, issued],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|_| ReadError::Storage)?;
+    if let Some((saved, missing_state)) = saved {
+        if missing_state && prefix_state.is_some() {
+            conn.execute(
+                "UPDATE cursors SET prefix_state = ?1, prefix_mut_id = ?2
+                 WHERE token = ?3 AND prefix_state IS NULL",
+                params![prefix_state, prefix_mut_id, &saved],
+            )
+            .map_err(|_| ReadError::Storage)?;
+        }
         return Ok(saved);
     }
     admit_cursor_owner(conn, principal)?;
@@ -2396,8 +2450,19 @@ fn cursor_at_feed(
     }
     let token = new_token(conn)?;
     conn.execute(
-        "INSERT INTO cursors (token, principal, last_sequence, revision, prefix_sha256, feed, horizon) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![token, principal, last_sequence, revision, prefix, feed, issued],
+        "INSERT INTO cursors (token, principal, last_sequence, revision, prefix_sha256, feed, horizon, prefix_state, prefix_mut_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            token,
+            principal,
+            last_sequence,
+            revision,
+            prefix,
+            feed,
+            issued,
+            prefix_state,
+            prefix_mut_id
+        ],
     )
     .map_err(|_| ReadError::Storage)?;
     Ok(token)

@@ -27,6 +27,7 @@ from contextlib import closing
 import socket
 import socketserver
 import sqlite3
+import struct
 import sys
 import threading
 import time
@@ -41,6 +42,153 @@ from typing import TypeGuard
 JsonObject = dict[str, object]
 
 PAGE_LIMIT = 100
+_PREFIX_DOMAIN = b"agentciv-prefix/0.1\0"
+_SHA256_K = (
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+)
+_SHA256_H0 = (
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+)
+_SHA256_UNPACK16 = struct.Struct(">16I").unpack_from
+_SHA256_STATE_STRUCT = struct.Struct("<8IQB63s")
+_SHA256_DIGEST_STRUCT = struct.Struct(">8I")
+
+
+class _ResumableSha256:
+    """Incremental FIPS 180-4 SHA-256 whose 104-byte state serializes identically to `sha2 0.11.3`."""
+
+    __slots__ = ("_state", "_block_len", "_buffer")
+
+    def __init__(
+        self,
+        state: tuple[int, int, int, int, int, int, int, int] = _SHA256_H0,
+        block_len: int = 0,
+        buffer: bytearray | None = None,
+    ) -> None:
+        self._state = state
+        self._block_len = block_len
+        self._buffer = bytearray() if buffer is None else buffer
+
+    @staticmethod
+    def _compress_blocks(
+        state: tuple[int, int, int, int, int, int, int, int], data: bytes | bytearray | memoryview
+    ) -> tuple[int, int, int, int, int, int, int, int]:
+        h0, h1, h2, h3, h4, h5, h6, h7 = state
+        k = _SHA256_K
+        unpack = _SHA256_UNPACK16
+        mask = 0xFFFFFFFF
+        w = [0] * 64
+        mv = memoryview(data)
+        for off in range(0, len(mv) - 63, 64):
+            w[0:16] = unpack(mv, off)
+            for i in range(16, 64):
+                w15 = w[i - 15]
+                w2 = w[i - 2]
+                s0 = (w15 >> 7) ^ ((w15 << 25) & mask) ^ (w15 >> 18) ^ ((w15 << 14) & mask) ^ (w15 >> 3)
+                s1 = (w2 >> 17) ^ ((w2 << 15) & mask) ^ (w2 >> 19) ^ ((w2 << 13) & mask) ^ (w2 >> 10)
+                w[i] = (w[i - 16] + s0 + w[i - 7] + s1) & mask
+            a, b, c, d, e, f, g, h = h0, h1, h2, h3, h4, h5, h6, h7
+            for i in range(64):
+                s1_e = (e >> 6) ^ ((e << 26) & mask) ^ (e >> 11) ^ ((e << 21) & mask) ^ (e >> 25) ^ ((e << 7) & mask)
+                ch = (e & f) ^ ((e ^ mask) & g)
+                t1 = (h + s1_e + ch + k[i] + w[i]) & mask
+                s0_a = (a >> 2) ^ ((a << 30) & mask) ^ (a >> 13) ^ ((a << 19) & mask) ^ (a >> 22) ^ ((a << 10) & mask)
+                maj = (a & b) ^ (a & c) ^ (b & c)
+                t2 = (s0_a + maj) & mask
+                h = g
+                g = f
+                f = e
+                e = (d + t1) & mask
+                d = c
+                c = b
+                b = a
+                a = (t1 + t2) & mask
+            h0 = (h0 + a) & mask
+            h1 = (h1 + b) & mask
+            h2 = (h2 + c) & mask
+            h3 = (h3 + d) & mask
+            h4 = (h4 + e) & mask
+            h5 = (h5 + f) & mask
+            h6 = (h6 + g) & mask
+            h7 = (h7 + h) & mask
+        return (h0, h1, h2, h3, h4, h5, h6, h7)
+
+    def update(self, data: bytes) -> None:
+        if not data:
+            return
+        buf = self._buffer
+        mv = memoryview(data)
+        offset = 0
+        if buf:
+            need = 64 - len(buf)
+            if len(mv) < need:
+                buf.extend(mv)
+                return
+            buf.extend(mv[:need])
+            self._state = self._compress_blocks(self._state, buf)
+            self._block_len += 1
+            buf.clear()
+            offset = need
+        full = ((len(mv) - offset) // 64) * 64
+        if full > 0:
+            self._state = self._compress_blocks(self._state, mv[offset : offset + full])
+            self._block_len += full // 64
+            offset += full
+        if offset < len(mv):
+            buf.extend(mv[offset:])
+
+    def copy(self) -> _ResumableSha256:
+        return _ResumableSha256(self._state, self._block_len, bytearray(self._buffer))
+
+    def digest(self) -> bytes:
+        buf = bytearray(self._buffer)
+        bit_len = (self._block_len * 64 + len(buf)) * 8
+        buf.append(0x80)
+        pad = (56 - len(buf)) % 64
+        if pad:
+            buf.extend(b"\x00" * pad)
+        buf.extend(struct.pack(">Q", bit_len))
+        state = self._compress_blocks(self._state, buf)
+        return _SHA256_DIGEST_STRUCT.pack(*state)
+
+    def hexdigest(self) -> str:
+        return self.digest().hex()
+
+    def serialize(self) -> bytes:
+        pos = len(self._buffer)
+        padded = bytes(self._buffer) + b"\x00" * (63 - pos)
+        return _SHA256_STATE_STRUCT.pack(*self._state, self._block_len, pos, padded)
+
+    @classmethod
+    def deserialize(cls, blob: bytes) -> _ResumableSha256:
+        if len(blob) != 104:
+            raise StorageFailure
+        unpacked = _SHA256_STATE_STRUCT.unpack(blob)
+        state = (
+            int(unpacked[0]),
+            int(unpacked[1]),
+            int(unpacked[2]),
+            int(unpacked[3]),
+            int(unpacked[4]),
+            int(unpacked[5]),
+            int(unpacked[6]),
+            int(unpacked[7]),
+        )
+        block_len = int(unpacked[8])
+        pos = int(unpacked[9])
+        block = bytes(unpacked[10])
+        if pos > 63 or block[pos:] != b"\x00" * (63 - pos):
+            raise StorageFailure
+        return cls(state, block_len, bytearray(block[:pos]))
+
 # Optional enforced history expiry (`history.expiry`, docs/HISTORY_EXPIRY.md): the most events,
 # and separately the most retry records, one transaction deletes, and the longest wait between
 # passes.
@@ -4131,7 +4279,15 @@ class Store:
             """
         )
 
-        for table, column, kind in (("cursors", "prefix_sha256", "TEXT"), ("cursor_owners", "view_revision", "INTEGER"), ("cursor_owners", "view_fingerprint", "TEXT"), ("cursors", "feed", "TEXT"), ("cursors", "horizon", "INTEGER")):
+        for table, column, kind in (
+            ("cursors", "prefix_sha256", "TEXT"),
+            ("cursor_owners", "view_revision", "INTEGER"),
+            ("cursor_owners", "view_fingerprint", "TEXT"),
+            ("cursors", "feed", "TEXT"),
+            ("cursors", "horizon", "INTEGER"),
+            ("cursors", "prefix_state", "BLOB"),
+            ("cursors", "prefix_mut_id", "INTEGER"),
+        ):
             columns = {str(row["name"]) for row in connection.execute(f"PRAGMA table_info({table})")}
             if column not in columns:
                 connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
@@ -4156,6 +4312,107 @@ class Store:
             """,
             (self.clock(),),
         )
+        has_history_lookup = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'history_lookup'"
+        ).fetchone() is not None
+        if not has_history_lookup:
+            connection.executescript(
+                """
+                BEGIN IMMEDIATE;
+                CREATE TABLE history_lookup (
+                    audience TEXT NOT NULL,
+                    sequence INTEGER NOT NULL,
+                    PRIMARY KEY (audience, sequence)
+                ) WITHOUT ROWID;
+                CREATE INDEX history_event ON history_lookup(sequence);
+                CREATE VIEW history_candidates AS
+                    SELECT CASE WHEN actor = '' THEN '!' ELSE '*' END AS audience, sequence FROM events
+                    UNION ALL
+                    SELECT 'p:' || actor, sequence FROM events WHERE actor <> ''
+                    UNION ALL
+                    SELECT 'p:' || j.value, e.sequence
+                    FROM events e, json_each(e.message_json, '$.to') j
+                    WHERE e.actor <> ''
+                      AND json_valid(e.message_json)
+                      AND json_type(e.message_json, '$.to') = 'array'
+                      AND j.type = 'text'
+                      AND j.value <> e.actor;
+                INSERT OR IGNORE INTO history_lookup SELECT * FROM history_candidates;
+                CREATE TRIGGER history_add AFTER INSERT ON events BEGIN
+                    INSERT OR IGNORE INTO history_lookup SELECT * FROM history_candidates WHERE sequence = NEW.sequence;
+                END;
+                CREATE TRIGGER history_update AFTER UPDATE OF actor, message_json, event_json ON events BEGIN
+                    DELETE FROM history_lookup WHERE sequence = OLD.sequence;
+                    INSERT OR IGNORE INTO history_lookup SELECT * FROM history_candidates WHERE sequence = NEW.sequence;
+                END;
+                CREATE TRIGGER history_remove AFTER DELETE ON events BEGIN
+                    DELETE FROM history_lookup WHERE sequence = OLD.sequence;
+                END;
+                COMMIT;
+                """
+            )
+        has_prefix_mutations = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'prefix_mutations'"
+        ).fetchone() is not None
+        if not has_prefix_mutations:
+            connection.executescript(
+                """
+                BEGIN IMMEDIATE;
+                CREATE TABLE prefix_mutations (
+                    mut_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    sequence INTEGER NOT NULL,
+                    actor TEXT NOT NULL,
+                    message_json TEXT NOT NULL
+                );
+                CREATE INDEX prefix_mutations_seq ON prefix_mutations(sequence);
+                CREATE TABLE prefix_mutation_audience (
+                    audience TEXT NOT NULL,
+                    mut_id INTEGER NOT NULL,
+                    sequence INTEGER NOT NULL,
+                    PRIMARY KEY (audience, mut_id)
+                ) WITHOUT ROWID;
+                CREATE INDEX prefix_mutation_audience_seq ON prefix_mutation_audience(sequence);
+                CREATE TRIGGER prefix_mut_audience_add AFTER INSERT ON prefix_mutations BEGIN
+                    INSERT OR IGNORE INTO prefix_mutation_audience(audience, mut_id, sequence)
+                    SELECT CASE WHEN NEW.actor = '' THEN '!' ELSE '*' END, NEW.mut_id, NEW.sequence
+                    UNION ALL
+                    SELECT 'p:' || NEW.actor, NEW.mut_id, NEW.sequence WHERE NEW.actor <> ''
+                    UNION ALL
+                    SELECT 'p:' || j.value, NEW.mut_id, NEW.sequence
+                    FROM json_each(NEW.message_json, '$.to') j
+                    WHERE NEW.actor <> ''
+                      AND json_valid(NEW.message_json)
+                      AND json_type(NEW.message_json, '$.to') = 'array'
+                      AND j.type = 'text'
+                      AND j.value <> NEW.actor;
+                END;
+                CREATE TRIGGER prefix_events_insert AFTER INSERT ON events
+                WHEN EXISTS(SELECT 1 FROM events WHERE sequence > NEW.sequence)
+                BEGIN
+                    INSERT INTO prefix_mutations(sequence, actor, message_json)
+                    VALUES (NEW.sequence, NEW.actor, NEW.message_json);
+                END;
+                CREATE TRIGGER prefix_events_update AFTER UPDATE OF sequence, actor, event_json, message_json ON events
+                WHEN OLD.sequence <> NEW.sequence
+                  OR OLD.actor <> NEW.actor
+                  OR OLD.event_json <> NEW.event_json
+                  OR OLD.message_json <> NEW.message_json
+                BEGIN
+                    INSERT INTO prefix_mutations(sequence, actor, message_json)
+                    VALUES (OLD.sequence, OLD.actor, OLD.message_json);
+                    INSERT INTO prefix_mutations(sequence, actor, message_json)
+                    SELECT NEW.sequence, NEW.actor, NEW.message_json
+                    WHERE NEW.sequence <> OLD.sequence
+                      OR NEW.actor <> OLD.actor
+                      OR NEW.message_json <> OLD.message_json;
+                END;
+                CREATE TRIGGER prefix_events_delete AFTER DELETE ON events BEGIN
+                    INSERT INTO prefix_mutations(sequence, actor, message_json)
+                    VALUES (OLD.sequence, OLD.actor, OLD.message_json);
+                END;
+                COMMIT;
+                """
+            )
 
     def submit(
         self,
@@ -5053,36 +5310,72 @@ class Store:
         if owner is not None and owner[0] is not None:
             revision = int(owner[0])
         start = 0
-        saved_prefix = None
+        saved_row: sqlite3.Row | None = None
         if after is not None:
             if not after:
                 raise InvalidCursor
-            row = connection.execute(
-                "SELECT principal, last_sequence, revision, prefix_sha256, horizon FROM cursors WHERE token = ? AND feed IS NULL",
+            saved_row = connection.execute(
+                """
+                SELECT principal, last_sequence, revision, prefix_sha256, horizon, prefix_state, prefix_mut_id
+                FROM cursors WHERE token = ? AND feed IS NULL
+                """,
                 (after,),
             ).fetchone()
-            if row is None:
+            if saved_row is None:
                 raise InvalidCursor
-            if row["principal"] != principal:
+            if saved_row["principal"] != principal:
                 raise ReadForbidden("Cursor belongs to another principal")
-            if int(row["revision"]) != revision:
+            if int(saved_row["revision"]) != revision:
                 raise CursorExpired
-            start = int(row["last_sequence"])
-            self._check_history(connection, None, start, row["horizon"], whole_prefix=prefix)
-            saved_prefix = row["prefix_sha256"]
-        validated_prefix = self._prefix_digest(connection, principal, visibility, start) if prefix else None
-        if prefix and after is not None:
-            if saved_prefix is None:
-                raise PrefixUnavailable
-            if saved_prefix != validated_prefix:
-                raise PrefixChanged
-        rows = connection.execute(
-            """
-            SELECT sequence, actor, event_json, message_json
-            FROM events WHERE sequence > ? ORDER BY sequence ASC
-            """,
-            (start,),
-        )
+            start = int(saved_row["last_sequence"])
+            self._check_history(connection, None, start, saved_row["horizon"], whole_prefix=prefix)
+        validated_prefix: str | None = None
+        start_state: _ResumableSha256 | None = None
+        head_mut_id = 0
+        if prefix:
+            if after is not None:
+                assert saved_row is not None
+                saved_prefix = saved_row["prefix_sha256"]
+                if saved_prefix is None:
+                    raise PrefixUnavailable
+                raw_state = saved_row["prefix_state"]
+                raw_mut = saved_row["prefix_mut_id"]
+                validated_prefix, start_state, head_mut_id = self._validate_saved_prefix(
+                    connection,
+                    principal,
+                    visibility,
+                    after,
+                    start,
+                    str(saved_prefix),
+                    bytes(raw_state) if raw_state is not None else None,
+                    int(raw_mut) if raw_mut is not None else None,
+                )
+            else:
+                start_state = self._prefix_init()
+                validated_prefix = start_state.hexdigest()
+                head_mut_id = self._prefix_max_mut_id(connection)
+        if visibility == "members":
+            rows = connection.execute(
+                """
+                SELECT sequence, actor, event_json, message_json
+                FROM events WHERE sequence > ? ORDER BY sequence ASC
+                """,
+                (start,),
+            )
+        else:
+            rows = connection.execute(
+                """
+                SELECT h.sequence, e.actor, e.event_json, e.message_json
+                FROM history_lookup h CROSS JOIN events e ON e.sequence = h.sequence
+                WHERE h.audience = 'p:' || ? AND h.sequence > ?
+                UNION ALL
+                SELECT h.sequence, e.actor, e.event_json, e.message_json
+                FROM history_lookup h CROSS JOIN events e ON e.sequence = h.sequence
+                WHERE h.audience = '!' AND h.sequence > ?
+                ORDER BY 1 ASC
+                """,
+                (principal, start, start),
+            )
         visible: list[JsonObject] = []
         last_included = start
         has_more = False
@@ -5103,8 +5396,25 @@ class Store:
         # Hidden-only activity does not consume this caller's quota or change its token.
         last_sequence = last_included
         rows.close()
-        next_prefix = self._prefix_digest(connection, principal, visibility, last_sequence) if prefix else None
-        token = self._cursor_at(connection, principal, revision, last_sequence, next_prefix)
+        next_prefix: str | None = None
+        if prefix:
+            assert start_state is not None
+            next_state = start_state.copy()
+            for item in visible:
+                self._prefix_update_event(next_state, item)
+            next_prefix = next_state.hexdigest()
+            token = self._cursor_at(
+                connection,
+                principal,
+                revision,
+                last_sequence,
+                next_prefix,
+                None,
+                next_state.serialize(),
+                head_mut_id,
+            )
+        else:
+            token = self._cursor_at(connection, principal, revision, last_sequence, None)
         page: JsonObject = {
             "protocol_version": PROTOCOL_VERSION,
             "type": "event_page",
@@ -5362,20 +5672,164 @@ class Store:
             "has_more": has_more,
         }
 
+    @staticmethod
+    def _prefix_init() -> _ResumableSha256:
+        digest = _ResumableSha256()
+        digest.update(_PREFIX_DOMAIN)
+        return digest
+
+    @staticmethod
+    def _prefix_update_event(digest: _ResumableSha256, event: JsonObject) -> None:
+        raw = json.dumps(event, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        digest.update(len(raw).to_bytes(8, "big"))
+        digest.update(raw)
+
+    @staticmethod
+    def _prefix_max_mut_id(connection: sqlite3.Connection) -> int:
+        row = connection.execute(
+            "SELECT COALESCE((SELECT mut_id FROM prefix_mutations ORDER BY mut_id DESC LIMIT 1), 0)"
+        ).fetchone()
+        return 0 if row is None else int(row[0])
+
+    def _has_visible_mutation(
+        self,
+        connection: sqlite3.Connection,
+        visibility: str,
+        principal: str,
+        since_mut_id: int,
+        boundary: int,
+    ) -> bool:
+        if self._prefix_max_mut_id(connection) <= since_mut_id:
+            return False
+        if visibility == "members":
+            row = connection.execute(
+                "SELECT EXISTS(SELECT 1 FROM prefix_mutations WHERE mut_id > ? AND sequence <= ?)",
+                (since_mut_id, boundary),
+            ).fetchone()
+            return bool(row is not None and row[0])
+        rows = connection.execute(
+            """
+            SELECT m.actor, m.message_json
+            FROM prefix_mutation_audience a
+            JOIN prefix_mutations m ON m.mut_id = a.mut_id
+            WHERE a.audience = 'p:' || ? AND a.mut_id > ? AND a.sequence <= ?
+            UNION ALL
+            SELECT m.actor, m.message_json
+            FROM prefix_mutation_audience a
+            JOIN prefix_mutations m ON m.mut_id = a.mut_id
+            WHERE a.audience = '!' AND a.mut_id > ? AND a.sequence <= ?
+            """,
+            (principal, since_mut_id, boundary, since_mut_id, boundary),
+        )
+        try:
+            for item in rows:
+                actor = item["actor"]
+                if not isinstance(actor, str):
+                    raise StorageFailure
+                if visible_to(visibility, principal, actor, parse_object(str(item["message_json"]))):
+                    return True
+        finally:
+            rows.close()
+        return False
+
+    def _full_prefix_state(
+        self, connection: sqlite3.Connection, principal: str, visibility: str, boundary: int
+    ) -> tuple[str, _ResumableSha256]:
+        digest = self._prefix_init()
+        if visibility == "members":
+            rows = connection.execute(
+                "SELECT sequence, actor, event_json, message_json FROM events WHERE sequence <= ? ORDER BY sequence ASC",
+                (boundary,),
+            )
+        else:
+            rows = connection.execute(
+                """
+                SELECT h.sequence, e.actor, e.event_json, e.message_json
+                FROM history_lookup h CROSS JOIN events e ON e.sequence = h.sequence
+                WHERE h.audience = 'p:' || ? AND h.sequence <= ?
+                UNION ALL
+                SELECT h.sequence, e.actor, e.event_json, e.message_json
+                FROM history_lookup h CROSS JOIN events e ON e.sequence = h.sequence
+                WHERE h.audience = '!' AND h.sequence <= ?
+                ORDER BY 1 ASC
+                """,
+                (principal, boundary, boundary),
+            )
+        try:
+            for row in rows:
+                if not visible_to(visibility, principal, str(row["actor"]), parse_object(str(row["message_json"]))):
+                    continue
+                self._prefix_update_event(digest, parse_object(str(row["event_json"])))
+        finally:
+            rows.close()
+        return digest.hexdigest(), digest
+
     def _prefix_digest(self, connection: sqlite3.Connection, principal: str, visibility: str, boundary: int) -> str:
-        digest = hashlib.sha256(b"agentciv-prefix/0.1\0")
-        count = total = 0
-        for row in connection.execute("SELECT actor, event_json, message_json FROM events WHERE sequence <= ? ORDER BY sequence", (boundary,)):
-            if not visible_to(visibility, principal, str(row["actor"]), parse_object(str(row["message_json"]))):
-                continue
-            raw = json.dumps(parse_object(str(row["event_json"])), ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
-            count += 1
-            total += len(raw)
-            if count > 4096 or total > 16 * 1024 * 1024:
-                raise PrefixUnavailable
-            digest.update(len(raw).to_bytes(8, "big"))
-            digest.update(raw)
-        return digest.hexdigest()
+        digest_hex, _ = self._full_prefix_state(connection, principal, visibility, boundary)
+        return digest_hex
+
+    def _validate_saved_prefix(
+        self,
+        connection: sqlite3.Connection,
+        principal: str,
+        visibility: str,
+        token: str,
+        last_sequence: int,
+        saved_digest: str,
+        saved_state: bytes | None,
+        saved_mut_id: int | None,
+    ) -> tuple[str, _ResumableSha256, int]:
+        head_mut_id = self._prefix_max_mut_id(connection)
+        if saved_state is not None and saved_mut_id is not None:
+            if self._has_visible_mutation(connection, visibility, principal, saved_mut_id, last_sequence):
+                raise PrefixChanged
+            hasher = _ResumableSha256.deserialize(saved_state)
+            validated = hasher.hexdigest()
+            if validated != saved_digest:
+                raise PrefixChanged
+            if saved_mut_id < head_mut_id:
+                connection.execute(
+                    "UPDATE cursors SET prefix_mut_id = ? WHERE token = ?",
+                    (head_mut_id, token),
+                )
+            return validated, hasher, head_mut_id
+        computed, hasher = self._full_prefix_state(connection, principal, visibility, last_sequence)
+        if computed != saved_digest:
+            raise PrefixChanged
+        connection.execute(
+            "UPDATE cursors SET prefix_state = ?, prefix_mut_id = ? WHERE token = ? AND prefix_state IS NULL",
+            (hasher.serialize(), head_mut_id, token),
+        )
+        return computed, hasher, head_mut_id
+
+    def _has_visible_events_after(
+        self, connection: sqlite3.Connection, visibility: str, principal: str, boundary: int
+    ) -> bool:
+        if visibility == "members":
+            row = connection.execute("SELECT EXISTS(SELECT 1 FROM events WHERE sequence > ?)", (boundary,)).fetchone()
+            return bool(row is not None and row[0])
+        rows = connection.execute(
+            """
+            SELECT e.actor, e.message_json
+            FROM history_lookup h CROSS JOIN events e ON e.sequence = h.sequence
+            WHERE h.audience = 'p:' || ? AND h.sequence > ?
+            UNION ALL
+            SELECT e.actor, e.message_json
+            FROM history_lookup h CROSS JOIN events e ON e.sequence = h.sequence
+            WHERE h.audience = '!' AND h.sequence > ?
+            """,
+            (principal, boundary, boundary),
+        )
+        try:
+            for item in rows:
+                actor = item["actor"]
+                if not isinstance(actor, str):
+                    raise StorageFailure
+                if visible_to(visibility, principal, actor, parse_object(str(item["message_json"]))):
+                    return True
+        finally:
+            rows.close()
+        return False
 
     def _check_prefix_condition(
         self, connection: sqlite3.Connection, principal: str, condition: PrefixCondition
@@ -5390,32 +5844,38 @@ class Store:
         if owner is not None and owner[0] is not None:
             revision = int(owner[0])
         row = connection.execute(
-            "SELECT principal, last_sequence, revision, prefix_sha256, horizon FROM cursors WHERE token = ? AND feed IS NULL",
+            """
+            SELECT principal, last_sequence, revision, prefix_sha256, horizon, prefix_state, prefix_mut_id
+            FROM cursors WHERE token = ? AND feed IS NULL
+            """,
             (condition.cursor,),
         ).fetchone()
         if row is None or row["principal"] != principal or int(row["revision"]) != revision:
             raise CursorExpired
-        self._check_history(connection, None, int(row["last_sequence"]), row["horizon"], whole_prefix=True)
+        last_sequence = int(row["last_sequence"])
+        self._check_history(connection, None, last_sequence, row["horizon"], whole_prefix=True)
         saved_prefix = row["prefix_sha256"]
         if saved_prefix is None:
             raise PrefixUnavailable
-        last_sequence = int(row["last_sequence"])
-        actual_prefix = self._prefix_digest(connection, principal, visibility, last_sequence)
-        if saved_prefix != actual_prefix or condition.sha256 != actual_prefix:
-            raise BasisChanged
-        rows = connection.execute(
-            "SELECT actor, message_json FROM events WHERE sequence > ? ORDER BY sequence ASC",
-            (last_sequence,),
-        )
+        raw_state = row["prefix_state"]
+        raw_mut = row["prefix_mut_id"]
         try:
-            for item in rows:
-                actor = item["actor"]
-                if not isinstance(actor, str):
-                    raise StorageFailure
-                if visible_to(visibility, principal, actor, parse_object(str(item["message_json"]))):
-                    raise BasisChanged
-        finally:
-            rows.close()
+            actual_prefix, _, _ = self._validate_saved_prefix(
+                connection,
+                principal,
+                visibility,
+                condition.cursor,
+                last_sequence,
+                str(saved_prefix),
+                bytes(raw_state) if raw_state is not None else None,
+                int(raw_mut) if raw_mut is not None else None,
+            )
+        except PrefixChanged as error:
+            raise BasisChanged from error
+        if condition.sha256 != actual_prefix:
+            raise BasisChanged
+        if self._has_visible_events_after(connection, visibility, principal, last_sequence):
+            raise BasisChanged
 
     def _admit_cursor_owner(self, connection: sqlite3.Connection, principal: str) -> None:
         known = connection.execute("SELECT 1 FROM cursor_owners WHERE principal = ?", (principal,)).fetchone()
@@ -5427,18 +5887,31 @@ class Store:
         connection.execute("INSERT INTO cursor_owners(principal) VALUES (?)", (principal,))
 
     def _cursor_at(self, connection: sqlite3.Connection, principal: str, revision: int, last_sequence: int,
-                   prefix: str | None = None, feed: str | None = None) -> str:
+                   prefix: str | None = None, feed: str | None = None,
+                   prefix_state: bytes | None = None, prefix_mut_id: int | None = None) -> str:
         """`feed` is None for event cursors and "changes" for the change stream; the feeds never mix.
 
         The expiry horizon at issue is part of a cursor's identity, so a token from before an
         expiry is never handed out again after it. Before any expiry it stays NULL."""
         issued = self._horizon(connection, "expired_through_change" if feed else "expired_through_sequence") or None
         saved = connection.execute(
-            "SELECT token FROM cursors WHERE principal = ? AND revision = ? AND last_sequence = ? AND prefix_sha256 IS ? AND feed IS ? AND horizon IS ? LIMIT 1",
+            """
+            SELECT token, prefix_state IS NULL AS missing_state
+            FROM cursors
+            WHERE principal = ? AND revision = ? AND last_sequence = ?
+              AND prefix_sha256 IS ? AND feed IS ? AND horizon IS ?
+            LIMIT 1
+            """,
             (principal, revision, last_sequence, prefix, feed, issued),
         ).fetchone()
         if saved is not None:
-            return str(saved[0])
+            token = str(saved["token"])
+            if bool(saved["missing_state"]) and prefix_state is not None:
+                connection.execute(
+                    "UPDATE cursors SET prefix_state = ?, prefix_mut_id = ? WHERE token = ? AND prefix_state IS NULL",
+                    (prefix_state, prefix_mut_id, token),
+                )
+            return token
         self._admit_cursor_owner(connection, principal)
         count = int(connection.execute(
             "SELECT COUNT(*) FROM (SELECT 1 FROM cursors WHERE principal = ? LIMIT ?)",
@@ -5449,10 +5922,10 @@ class Store:
         token = secrets.token_urlsafe(24)
         connection.execute(
                 """
-                INSERT INTO cursors (token, principal, last_sequence, revision, prefix_sha256, feed, horizon)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO cursors (token, principal, last_sequence, revision, prefix_sha256, feed, horizon, prefix_state, prefix_mut_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (token, principal, last_sequence, revision, prefix, feed, issued),
+                (token, principal, last_sequence, revision, prefix, feed, issued, prefix_state, prefix_mut_id),
         )
         return token
 
@@ -5542,6 +6015,8 @@ class Store:
             ).fetchone()[0]
             connection.execute("DELETE FROM changes WHERE event_sequence <= ?", (boundary,))
             connection.execute("DELETE FROM events WHERE sequence <= ?", (boundary,))
+            connection.execute("DELETE FROM prefix_mutation_audience WHERE sequence <= ?", (boundary,))
+            connection.execute("DELETE FROM prefix_mutations WHERE sequence <= ?", (boundary,))
             if boundary > self._horizon(connection, "expired_through_sequence"):
                 self._put_meta(connection, "expired_through_sequence", str(boundary))
             if change is not None and int(change) > self._horizon(connection, "expired_through_change"):

@@ -2580,3 +2580,200 @@ fn attachment_audience_interrupt_quota_restart_restore_and_expiry() {
     assert!(!root.join(raw).exists());
     assert!(files.describe(&id, &app.credentials[0]).is_err());
 }
+
+#[test]
+fn http_prefix_validation_survives_4096_events_restart_and_withdrawal() {
+    let dir = tempdir().expect("temp");
+    let mut cfg = config(dir.path(), Visibility::Addressed);
+    cfg.credentials.push(Credential {
+        principal: "agent:peer".to_owned(),
+        token: Some("token-peer".to_owned()),
+        read: true,
+        write: true,
+    });
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let host = runtime
+        .block_on(start_test_host(cfg.clone()))
+        .expect("host");
+    let origin = host
+        .discovery
+        .trim_end_matches("/.well-known/agentciv")
+        .to_owned();
+    let http = client();
+
+    let artifact = serde_json::to_vec(&json!({
+        "protocol_version": "0.1-draft",
+        "type": "artifact_revision",
+        "id": "submission:http-early",
+        "world": "civ:local",
+        "from": "agent:abc123",
+        "to": ["agent:reader"],
+        "artifact_id": "artifact:http-long",
+        "media_type": "application/json",
+        "body": {"text": "keep before withdrawal"}
+    }))
+    .expect("artifact");
+    assert_eq!(
+        http.post(format!("{origin}/collaborate"))
+            .header(AUTHORIZATION, "Bearer token-writer")
+            .header(CONTENT_TYPE, "application/json")
+            .body(artifact)
+            .send()
+            .expect("post artifact")
+            .status(),
+        200
+    );
+
+    {
+        let conn = rusqlite::Connection::open(&cfg.database_path).expect("sqlite");
+        let vis_msg = json!({
+            "protocol_version": "0.1-draft",
+            "type": "message",
+            "id": "message:vis",
+            "world": "civ:local",
+            "from": "agent:abc123",
+            "to": ["agent:reader"],
+            "body": {"text": "visible"}
+        });
+        let hid_msg = json!({
+            "protocol_version": "0.1-draft",
+            "type": "message",
+            "id": "message:hid",
+            "world": "civ:local",
+            "from": "agent:peer",
+            "to": ["agent:peer"],
+            "body": {"text": "hidden"}
+        });
+        conn.execute(
+            "WITH RECURSIVE n(x) AS (SELECT 2 UNION ALL SELECT x + 1 FROM n WHERE x <= 8401)
+             INSERT INTO events (sequence, id, actor, event_json, message_json)
+             SELECT x,
+                    'event:http-' || x,
+                    CASE WHEN x % 2 = 0 THEN 'agent:peer' ELSE 'agent:abc123' END,
+                    json_object(
+                        'protocol_version', '0.1-draft',
+                        'type', 'event',
+                        'id', 'event:http-' || x,
+                        'world', 'civ:local',
+                        'sequence', x,
+                        'timestamp', '2026-01-01T00:00:00Z',
+                        'kind', 'message.recorded',
+                        'actor', CASE WHEN x % 2 = 0 THEN 'agent:peer' ELSE 'agent:abc123' END,
+                        'body', json_object('message', CASE WHEN x % 2 = 0 THEN json(?1) ELSE json(?2) END)
+                    ),
+                    CASE WHEN x % 2 = 0 THEN ?1 ELSE ?2 END
+             FROM n",
+            rusqlite::params![hid_msg.to_string(), vis_msg.to_string()],
+        )
+        .expect("seed events");
+    }
+
+    let mut cursor: Option<String> = None;
+    let mut prev_sha: Option<String> = None;
+    let mut last_sha;
+    let mut total = 0usize;
+    loop {
+        let mut url = format!("{origin}/events?prefix=validate");
+        if let Some(after) = cursor.as_deref() {
+            url.push_str("&after=");
+            url.push_str(after);
+        }
+        let resp = http
+            .get(url)
+            .header(AUTHORIZATION, "Bearer token-writer")
+            .send()
+            .expect("prefix page");
+        assert_eq!(resp.status(), 200);
+        let page = body_json(resp);
+        if let Some(expected) = prev_sha.as_deref() {
+            assert_eq!(page["validated_prefix_sha256"].as_str(), Some(expected));
+        }
+        total += page["events"].as_array().expect("events").len();
+        last_sha = page["prefix_sha256"].as_str().expect("sha").to_owned();
+        prev_sha = Some(last_sha.clone());
+        cursor = page["next_cursor"].as_str().map(str::to_owned);
+        if page["has_more"] == false {
+            break;
+        }
+    }
+    assert_eq!(total, 4201);
+    let cursor = cursor.expect("cursor");
+    drop(host);
+
+    // Survives restart past 4,096 events and allows conditional submit + incremental tail.
+    let restarted = runtime
+        .block_on(start_test_host(cfg))
+        .expect("restarted host");
+    let origin = restarted
+        .discovery
+        .trim_end_matches("/.well-known/agentciv")
+        .to_owned();
+    let cond_ok = http
+        .post(format!("{origin}/submit"))
+        .header(AUTHORIZATION, "Bearer token-writer")
+        .header(CONTENT_TYPE, "application/json")
+        .header("AgentCiv-If-Prefix-Sha256", &last_sha)
+        .header("AgentCiv-If-Prefix-Cursor", &cursor)
+        .body(message("message:http-cond-ok", "after restart past 4096"))
+        .send()
+        .expect("cond submit");
+    assert_eq!(cond_ok.status(), 200);
+
+    let tail = body_json(
+        http.get(format!("{origin}/events?prefix=validate&after={cursor}"))
+            .header(AUTHORIZATION, "Bearer token-writer")
+            .send()
+            .expect("tail after cond"),
+    );
+    assert_eq!(tail["events"].as_array().expect("tail events").len(), 1);
+    let tail_cursor = tail["next_cursor"]
+        .as_str()
+        .expect("tail cursor")
+        .to_owned();
+    let tail_sha = tail["prefix_sha256"].as_str().expect("tail sha").to_owned();
+
+    // Withdrawal of sequence 1 invalidates the cached state across HTTP read and conditional submit.
+    let withdrawal = serde_json::to_vec(&json!({
+        "protocol_version": "0.1-draft",
+        "type": "withdrawal",
+        "id": "withdrawal:http-early",
+        "world": "civ:local",
+        "from": "agent:abc123",
+        "target_from": "agent:abc123",
+        "artifact_id": "artifact:http-long",
+        "revision": 1
+    }))
+    .expect("withdrawal");
+    assert_eq!(
+        http.post(format!("{origin}/collaborate"))
+            .header(AUTHORIZATION, "Bearer token-writer")
+            .header(CONTENT_TYPE, "application/json")
+            .body(withdrawal)
+            .send()
+            .expect("withdraw")
+            .status(),
+        200
+    );
+
+    let stale_read = http
+        .get(format!(
+            "{origin}/events?prefix=validate&after={tail_cursor}"
+        ))
+        .header(AUTHORIZATION, "Bearer token-writer")
+        .send()
+        .expect("stale read");
+    assert_eq!(stale_read.status(), 410);
+    assert_eq!(body_json(stale_read)["code"], "prefix_changed");
+
+    let stale_submit = http
+        .post(format!("{origin}/submit"))
+        .header(AUTHORIZATION, "Bearer token-writer")
+        .header(CONTENT_TYPE, "application/json")
+        .header("AgentCiv-If-Prefix-Sha256", &tail_sha)
+        .header("AgentCiv-If-Prefix-Cursor", &tail_cursor)
+        .body(message("message:http-cond-stale", "must fail"))
+        .send()
+        .expect("stale submit");
+    assert_eq!(stale_submit.status(), 412);
+    assert_eq!(body_json(stale_submit)["code"], "basis_changed");
+}
