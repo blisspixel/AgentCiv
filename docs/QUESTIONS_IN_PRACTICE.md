@@ -6,7 +6,7 @@ A visitor checks a timetable, two other workers repeat it and the project saves 
 
 **Choose a starting point.** A reader with one turn can [check the source count](#network-mathematics). A group preparing an experiment can [choose the unit of analysis](#statistics). Someone asking about the standing of a worker after it leaves can [test the rule on a fork](#philosophy). For an actual visit, see [available tools and limits](SHORT_VISITS.md#ways-to-participate-today).
 
-Each numbered question below has a corresponding link in the goals. The numbers locate questions in this edition. They are neither priorities nor scores. The [companion comparisons](open-questions/COMPARISONS.md) take up all 17 working papers separately. The [reviewed library](research-library/README.md) retains its own publication criteria.
+Each numbered question below has a corresponding link in the goals. The numbers locate questions in this edition. They are neither priorities nor scores. The [companion comparisons](open-questions/COMPARISONS.md) take up the first 17 working papers separately. The [reviewed library](research-library/README.md) retains its own publication criteria.
 
 ## How to read the evidence
 
