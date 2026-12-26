@@ -200,8 +200,16 @@ NEXT_SEQUENCE_SQL = """SELECT MAX(
     COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'expired_through_sequence'), 0)
 ) + 1"""
 MAX_CURSOR_OWNERS = 128
+# A bounded window of retirable read positions per principal, not a lifetime quota (#588).
 MAX_CURSORS_PER_OWNER = 4096
 MAX_CURSOR_OWNER_BYTES = 1024
+# Minted tokens: hex of a 16-byte nonce, a 12-byte issue tag and a 12-byte owner tag.
+CURSOR_KEY_META = "cursor_tag_key"
+_CURSOR_DOMAIN = b"agentciv-cursor/0.1\0"
+CURSOR_NONCE_BYTES = 16
+CURSOR_TAG_BYTES = 12
+CURSOR_TOKEN_HEX = 2 * (CURSOR_NONCE_BYTES + 2 * CURSOR_TAG_BYTES)
+_NEXT_CURSOR_USE = "SELECT COALESCE(MAX(used), 0) + 1 FROM cursors WHERE principal = ? AND used IS NOT NULL"
 MAX_WINDOW_SIDE = 25
 MAX_WINDOW_SCAN = 2048
 WATCH_SCAN_BATCH = 256
@@ -4287,10 +4295,15 @@ class Store:
             ("cursors", "horizon", "INTEGER"),
             ("cursors", "prefix_state", "BLOB"),
             ("cursors", "prefix_mut_id", "INTEGER"),
+            # Recency of a retirable row (#588). NULL marks a legacy row that is never retired.
+            ("cursors", "used", "INTEGER"),
         ):
             columns = {str(row["name"]) for row in connection.execute(f"PRAGMA table_info({table})")}
             if column not in columns:
                 connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS cursor_recency ON cursors(principal, used) WHERE used IS NOT NULL"
+        )
         # A history written before the change stream gets one `recorded` row per event, in
         # sequence order and stamped with the event's own time, then one row per current
         # tombstone stamped now, because the removal time was not kept. Idempotent.
@@ -5322,13 +5335,14 @@ class Store:
                 (after,),
             ).fetchone()
             if saved_row is None:
-                raise InvalidCursor
+                raise self._missing_cursor(connection, principal, None, after)
             if saved_row["principal"] != principal:
                 raise ReadForbidden("Cursor belongs to another principal")
             if int(saved_row["revision"]) != revision:
                 raise CursorExpired
             start = int(saved_row["last_sequence"])
             self._check_history(connection, None, start, saved_row["horizon"], whole_prefix=prefix)
+            self._touch_cursor(connection, principal, after)
         validated_prefix: str | None = None
         start_state: _ResumableSha256 | None = None
         head_mut_id = 0
@@ -5625,13 +5639,14 @@ class Store:
                 (after,),
             ).fetchone()
             if row is None:
-                raise InvalidCursor
+                raise self._missing_cursor(connection, principal, "changes", after)
             if row["principal"] != principal:
                 raise ReadForbidden("Cursor belongs to another principal")
             if int(row["revision"]) != revision:
                 raise CursorExpired
             start = int(row["last_sequence"])
             self._check_history(connection, "changes", start, row["horizon"], whole_prefix=False)
+            self._touch_cursor(connection, principal, after)
         rows = connection.execute(
             """
             SELECT changes.change_seq, changes.change, changes.changed_unix,
@@ -5911,23 +5926,90 @@ class Store:
                     "UPDATE cursors SET prefix_state = ?, prefix_mut_id = ? WHERE token = ? AND prefix_state IS NULL",
                     (prefix_state, prefix_mut_id, token),
                 )
+            self._touch_cursor(connection, principal, token)
             return token
         self._admit_cursor_owner(connection, principal)
-        count = int(connection.execute(
-            "SELECT COUNT(*) FROM (SELECT 1 FROM cursors WHERE principal = ? LIMIT ?)",
-            (principal, MAX_CURSORS_PER_OWNER),
-        ).fetchone()[0])
-        if count >= MAX_CURSORS_PER_OWNER:
-            raise CursorCapacity
-        token = secrets.token_urlsafe(24)
+        # A bounded window, not a lifetime quota: the least recently used rows retire.
+        used = self._admit_cursor_row(connection, principal, MAX_CURSORS_PER_OWNER)
+        token = self._mint_cursor(connection, principal, feed)
         connection.execute(
                 """
-                INSERT INTO cursors (token, principal, last_sequence, revision, prefix_sha256, feed, horizon, prefix_state, prefix_mut_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO cursors (token, principal, last_sequence, revision, prefix_sha256, feed, horizon,
+                                     prefix_state, prefix_mut_id, used)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (token, principal, last_sequence, revision, prefix, feed, issued, prefix_state, prefix_mut_id),
+                (token, principal, last_sequence, revision, prefix, feed, issued, prefix_state, prefix_mut_id, used),
         )
         return token
+
+    def _cursor_key(self, connection: sqlite3.Connection, create: bool) -> bytes | None:
+        """The host key for cursor tags, created with the first minted token in this database."""
+        stored = self._meta(connection, CURSOR_KEY_META)
+        if stored is None:
+            if not create:
+                return None
+            stored = secrets.token_hex(32)
+            self._put_meta(connection, CURSOR_KEY_META, stored)
+        if not re.fullmatch(r"[0-9a-f]{64}", stored):
+            raise StorageFailure
+        return bytes.fromhex(stored)
+
+    def _mint_cursor(self, connection: sqlite3.Connection, principal: str, feed: str | None) -> str:
+        key = self._cursor_key(connection, True)
+        assert key is not None
+        nonce = secrets.token_bytes(CURSOR_NONCE_BYTES)
+        issued, owner = cursor_tags(key, feed or "", principal, nonce)
+        return (nonce + issued + owner).hex()
+
+    def _missing_cursor(self, connection: sqlite3.Connection, principal: str, feed: str | None,
+                        token: str) -> Exception:
+        """The answer for a token without a row on this feed: a retired position of this caller
+        is expired, one minted for another principal is foreign, anything else is unknown."""
+        if len(token) != CURSOR_TOKEN_HEX or not re.fullmatch(r"[0-9a-f]+", token):
+            return InvalidCursor()
+        key = self._cursor_key(connection, False)
+        if key is None:
+            return InvalidCursor()
+        raw = bytes.fromhex(token)
+        nonce = raw[:CURSOR_NONCE_BYTES]
+        issued = raw[CURSOR_NONCE_BYTES:CURSOR_NONCE_BYTES + CURSOR_TAG_BYTES]
+        owner = raw[CURSOR_NONCE_BYTES + CURSOR_TAG_BYTES:]
+        want_issued, want_owner = cursor_tags(key, feed or "", principal, nonce)
+        if not hmac.compare_digest(want_issued, issued):
+            return InvalidCursor()
+        if hmac.compare_digest(want_owner, owner):
+            return CursorExpired()
+        return ReadForbidden("Cursor belongs to another principal")
+
+    @staticmethod
+    def _touch_cursor(connection: sqlite3.Connection, principal: str, token: str) -> None:
+        """Mark a retirable row most recently used; the newest row is left unwritten."""
+        connection.execute(
+            f"""
+            UPDATE cursors SET used = ({_NEXT_CURSOR_USE})
+            WHERE token = ? AND principal = ? AND used IS NOT NULL
+              AND used < (SELECT MAX(used) FROM cursors WHERE principal = ? AND used IS NOT NULL)
+            """,
+            (principal, token, principal, principal),
+        )
+
+    @staticmethod
+    def _admit_cursor_row(connection: sqlite3.Connection, principal: str, limit: int) -> int:
+        """Retire the least recently used rows beyond `limit` and return the next recency value.
+        Legacy rows (`used IS NULL`) are neither counted nor retired."""
+        count = int(connection.execute(
+            "SELECT COUNT(*) FROM cursors WHERE principal = ? AND used IS NOT NULL", (principal,)
+        ).fetchone()[0])
+        if count >= limit:
+            connection.execute(
+                """
+                DELETE FROM cursors WHERE token IN (
+                    SELECT token FROM cursors WHERE principal = ? AND used IS NOT NULL
+                    ORDER BY used ASC LIMIT ?)
+                """,
+                (principal, count - limit + 1),
+            )
+        return int(connection.execute(_NEXT_CURSOR_USE, (principal,)).fetchone()[0])
 
     def _horizon(self, connection: sqlite3.Connection, key: str) -> int:
         value = self._meta(connection, key)
@@ -6409,6 +6491,23 @@ class Store:
             "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             (key, value),
         )
+
+
+def cursor_tags(key: bytes, feed: str, principal: str, nonce: bytes) -> tuple[bytes, bytes]:
+    """Truncated HMAC-SHA-256 tags of a minted read position (#588), as in the Rust host.
+
+    The issue tag binds the nonce to this host and feed; the owner tag adds the principal.
+    """
+    feed_bytes = feed.encode("utf-8")
+    owner_bytes = principal.encode("utf-8")
+    framed_feed = len(feed_bytes).to_bytes(4, "big") + feed_bytes
+    issued = hmac.new(key, _CURSOR_DOMAIN + b"issued\0" + framed_feed + nonce, hashlib.sha256).digest()
+    owner = hmac.new(
+        key,
+        _CURSOR_DOMAIN + b"owner\0" + framed_feed + len(owner_bytes).to_bytes(4, "big") + owner_bytes + nonce,
+        hashlib.sha256,
+    ).digest()
+    return issued[:CURSOR_TAG_BYTES], owner[:CURSOR_TAG_BYTES]
 
 
 def tokens_equal(left: str, right: str) -> bool:

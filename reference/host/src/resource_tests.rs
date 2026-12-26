@@ -77,7 +77,7 @@ fn configurable_limits_and_scoped_retry_after() {
 }
 
 #[test]
-fn increased_capacity_survives_restart_without_recycling_prior_slots() {
+fn a_one_position_window_survives_restart_without_recycling_prior_slots() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("board.sqlite");
     let grants: Vec<_> = (0..500)
@@ -107,7 +107,9 @@ fn increased_capacity_survives_restart_without_recycling_prior_slots() {
     store
         .submit("agent:p0", "civ:test", post.as_bytes())
         .unwrap();
-    assert!(matches!(read(&store), Err(ReadError::Capacity)));
+    // The new boundary retires the only earlier position instead of refusing the reader.
+    let later = read(&store).unwrap();
+    assert_ne!(later["next_cursor"], page["next_cursor"]);
     drop(store);
     assert!(matches!(
         Store::open(&path, "civ:test", Visibility::Members, 42, &[]),
@@ -116,8 +118,18 @@ fn increased_capacity_survives_restart_without_recycling_prior_slots() {
     let reopened = open().unwrap();
     assert!(matches!(
         reopened.read_page("agent:p499", "civ:test", page["next_cursor"].as_str(), true),
-        Err(ReadError::Capacity)
+        Err(ReadError::Expired)
     ));
+    assert!(
+        reopened
+            .read_page(
+                "agent:p499",
+                "civ:test",
+                later["next_cursor"].as_str(),
+                true
+            )
+            .is_ok()
+    );
     assert!(
         reopened
             .read_page("agent:p0", "civ:test", None, true)

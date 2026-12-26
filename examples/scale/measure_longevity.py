@@ -299,14 +299,22 @@ def measure_prefix_scaling(
     }
 
 
-def measure_cursor_exhaustion(
+def _problem_outcome(origin: str, path: str, token: str) -> dict[str, Any]:
+    status, doc = _http_json(origin, path, token)
+    return {"status": status, "code": doc.get("code")}
+
+
+def measure_cursor_longevity(
     binary: Path,
-    quota: int = 24,
+    window: int = 24,
+    boundaries: int = 120,
     polls_per_day: int = DEFAULT_POLLS_PER_DAY,
 ) -> dict[str, Any]:
-    """Exercise cursor consumption across endpoints and reproduce ``429 cursor_capacity`` (#588)."""
-    if quota < 4:
-        raise ValueError("quota must be at least 4 to cover all cursor consumers")
+    """Exercise multi-feed polling past the active window without ``429 cursor_capacity`` (#588)."""
+    if window < 4:
+        raise ValueError("window must be at least 4 to cover all cursor consumers")
+    if boundaries < window:
+        raise ValueError("boundaries must be at least window to exercise retirement")
 
     with tempfile.TemporaryDirectory(prefix="longevity-c-") as tmp:
         root = Path(tmp)
@@ -314,7 +322,7 @@ def measure_cursor_exhaustion(
         conf = root / "config.json"
         reader_tok = secrets.token_hex(16)
         writer_tok = secrets.token_hex(16)
-        _write_host_config(conf, db, reader_tok, writer_tok, max_cursors_per_principal=quota)
+        _write_host_config(conf, db, reader_tok, writer_tok, max_cursors_per_principal=window)
 
         with running_host(binary, conf):
             pass
@@ -324,6 +332,7 @@ def measure_cursor_exhaustion(
             st_e, ev_page = _http_json(origin, "/events", reader_tok)
             assert st_e == 200
             ev_cursor = str(ev_page["next_cursor"])
+            first_ev_cursor = ev_cursor
 
             # Unchanged boundary reuse check: 3 repeated polls at the same head allocate 0 rows.
             for _ in range(3):
@@ -339,24 +348,30 @@ def measure_cursor_exhaustion(
                     ).fetchone()[0]
                 )
 
-            # Consume remaining cursor slots across /changes, /events?browse=newest, /events/search, and new /events writes.
+            st_p, pref_page = _http_json(origin, "/events?prefix=validate", reader_tok)
+            assert st_p == 200
+            pref_cursor = str(pref_page["next_cursor"])
+            first_pref_cursor = pref_cursor
+
             st_c, ch_page = _http_json(origin, "/changes", reader_tok)
             assert st_c == 200
             ch_cursor = str(ch_page["next_cursor"])
+            first_ch_cursor = ch_cursor
 
-            _http_json(origin, "/events?browse=newest", reader_tok)
-            _http_json(
+            st_b, _ = _http_json(origin, "/events?browse=newest", reader_tok)
+            assert st_b == 200
+            st_s, _ = _http_json(
                 origin,
                 "/events/search",
                 reader_tok,
                 {"text": "needle", "room": "Garden"},
             )
+            assert st_s == 200
 
-            capacity_refusal: dict[str, Any] | None = None
-            steps = 0
+            boundaries_crossed = 4
+            capacity_refusals = 0
             seq = 96
-            while steps < quota + 20:
-                steps += 1
+            for step in range(1, boundaries + 1):
                 seq += 1
                 st_w, _ = _http_json(
                     origin,
@@ -370,19 +385,86 @@ def measure_cursor_exhaustion(
                     origin, f"/events?after={urllib.parse.quote(ev_cursor, safe='')}", reader_tok
                 )
                 if st_n == 429:
-                    capacity_refusal = {"endpoint": "/events", "status": st_n, "code": doc_n.get("code")}
-                    break
-                assert st_n == 200
-                ev_cursor = str(doc_n["next_cursor"])
+                    capacity_refusals += 1
+                else:
+                    assert st_n == 200
+                    next_ev = str(doc_n["next_cursor"])
+                    if next_ev != ev_cursor:
+                        boundaries_crossed += 1
+                    ev_cursor = next_ev
+
+                st_pr, doc_pr = _http_json(
+                    origin,
+                    f"/events?after={urllib.parse.quote(pref_cursor, safe='')}&prefix=validate",
+                    reader_tok,
+                )
+                if st_pr == 429:
+                    capacity_refusals += 1
+                else:
+                    assert st_pr == 200
+                    next_pr = str(doc_pr["next_cursor"])
+                    if next_pr != pref_cursor:
+                        boundaries_crossed += 1
+                    pref_cursor = next_pr
 
                 st_ch, doc_ch = _http_json(
                     origin, f"/changes?after={urllib.parse.quote(ch_cursor, safe='')}", reader_tok
                 )
                 if st_ch == 429:
-                    capacity_refusal = {"endpoint": "/changes", "status": st_ch, "code": doc_ch.get("code")}
-                    break
-                assert st_ch == 200
-                ch_cursor = str(doc_ch["next_cursor"])
+                    capacity_refusals += 1
+                else:
+                    assert st_ch == 200
+                    next_ch = str(doc_ch["next_cursor"])
+                    if next_ch != ch_cursor:
+                        boundaries_crossed += 1
+                    ch_cursor = next_ch
+
+                if step % 16 == 0:
+                    st_hi, _ = _http_json(origin, "/events?browse=newest", reader_tok)
+                    if st_hi == 429:
+                        capacity_refusals += 1
+                    else:
+                        assert st_hi == 200
+                    st_se, _ = _http_json(
+                        origin,
+                        "/events/search",
+                        reader_tok,
+                        {"text": "needle", "room": "Garden"},
+                    )
+                    if st_se == 429:
+                        capacity_refusals += 1
+                    else:
+                        assert st_se == 200
+
+            retired_checks = {
+                "events_owner": _problem_outcome(
+                    origin, f"/events?after={urllib.parse.quote(first_ev_cursor, safe='')}", reader_tok
+                ),
+                "events_foreign": _problem_outcome(
+                    origin, f"/events?after={urllib.parse.quote(first_ev_cursor, safe='')}", writer_tok
+                ),
+                "events_cross_feed": _problem_outcome(
+                    origin, f"/changes?after={urllib.parse.quote(first_ev_cursor, safe='')}", reader_tok
+                ),
+                "prefix_owner": _problem_outcome(
+                    origin,
+                    f"/events?after={urllib.parse.quote(first_pref_cursor, safe='')}&prefix=validate",
+                    reader_tok,
+                ),
+                "changes_owner": _problem_outcome(
+                    origin, f"/changes?after={urllib.parse.quote(first_ch_cursor, safe='')}", reader_tok
+                ),
+            }
+            latest_ev_status, latest_ev_doc = _http_json(
+                origin, f"/events?after={urllib.parse.quote(ev_cursor, safe='')}", reader_tok
+            )
+            assert latest_ev_status == 200 and str(latest_ev_doc["next_cursor"]) == ev_cursor
+            latest_pr_status, latest_pr_doc = _http_json(
+                origin,
+                f"/events?after={urllib.parse.quote(pref_cursor, safe='')}&prefix=validate",
+                reader_tok,
+            )
+            assert latest_pr_status == 200 and str(latest_pr_doc["next_cursor"]) == pref_cursor
 
         with closing(sqlite3.connect(db)) as conn:
             grouped = {
@@ -391,17 +473,29 @@ def measure_cursor_exhaustion(
                     "SELECT principal, COUNT(*) FROM cursors GROUP BY principal"
                 ).fetchall()
             }
+            retirable_rows = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM cursors WHERE principal = ? AND used IS NOT NULL",
+                    ("agent:reader",),
+                ).fetchone()[0]
+            )
 
-    days_at_4096 = round(4096 / (polls_per_day * 2), 1)  # 2 new boundaries/poll (/events + /changes)
-    days_at_16384 = round(16384 / (polls_per_day * 2), 1)
+    prior_days_at_4096 = round(4096 / (polls_per_day * 2), 1)
+    prior_days_at_16384 = round(16384 / (polls_per_day * 2), 1)
     return {
         "issue": 588,
-        "configured_quota": quota,
+        "configured_window": window,
+        "boundaries_crossed": boundaries_crossed,
+        "window_turnover_multiple": round(boundaries_crossed / window, 2),
         "rows_after_three_unchanged_polls": rows_after_reuse,
+        "capacity_refusals": capacity_refusals,
         "final_cursor_rows_by_principal": grouped,
-        "capacity_refusal": capacity_refusal,
-        "projected_days_at_4096_for_2feed_15min_poller": days_at_4096,
-        "projected_days_at_16384_for_2feed_15min_poller": days_at_16384,
+        "retirable_rows": retirable_rows,
+        "retired_token_checks": retired_checks,
+        "latest_events_poll_status": latest_ev_status,
+        "latest_prefix_poll_status": latest_pr_status,
+        "prior_projected_days_at_4096_for_2feed_15min_poller": prior_days_at_4096,
+        "prior_projected_days_at_16384_for_2feed_15min_poller": prior_days_at_16384,
     }
 
 
@@ -415,22 +509,44 @@ def main(argv: list[str] | None = None) -> int:
         help="Which longevity benchmark subset to execute.",
     )
     parser.add_argument("--binary", type=Path, default=None, help="Path to agentciv-host executable.")
-    parser.add_argument("--quota", type=int, default=24, help="Cursor quota cap for cursor check.")
+    parser.add_argument(
+        "--window",
+        "--quota",
+        dest="window",
+        type=int,
+        default=24,
+        help="Retirable cursor window size per principal for cursor longevity check.",
+    )
+    parser.add_argument(
+        "--boundaries",
+        type=int,
+        default=None,
+        help="Number of new visible messages to step across (3 feeds per message).",
+    )
     args = parser.parse_args(argv)
 
     binary = find_host_binary(args.binary)
     payload: dict[str, Any] = {"binary": str(binary), "mode": args.mode}
 
     if args.mode == "full":
+        steps = args.boundaries if args.boundaries is not None else 200
         payload["prefix_scaling"] = measure_prefix_scaling(binary, DEFAULT_PREFIX_SIZES, samples=3)
-        payload["cursor_exhaustion"] = measure_cursor_exhaustion(binary, quota=args.quota)
+        payload["cursor_longevity"] = measure_cursor_longevity(
+            binary, window=args.window, boundaries=steps
+        )
     elif args.mode == "quick":
+        steps = args.boundaries if args.boundaries is not None else 48
         payload["prefix_scaling"] = measure_prefix_scaling(binary, (250, 500, 4200), samples=1)
-        payload["cursor_exhaustion"] = measure_cursor_exhaustion(binary, quota=args.quota)
+        payload["cursor_longevity"] = measure_cursor_longevity(
+            binary, window=args.window, boundaries=steps
+        )
     elif args.mode == "prefix":
         payload["prefix_scaling"] = measure_prefix_scaling(binary, DEFAULT_PREFIX_SIZES, samples=3)
     else:
-        payload["cursor_exhaustion"] = measure_cursor_exhaustion(binary, quota=args.quota)
+        steps = args.boundaries if args.boundaries is not None else 200
+        payload["cursor_longevity"] = measure_cursor_longevity(
+            binary, window=args.window, boundaries=steps
+        )
 
     print(json.dumps(payload, indent=2, sort_keys=True))
     return 0
