@@ -220,6 +220,9 @@ pub struct BoardView {
     /// Last authenticated refresh that actually finished, distinct from an attempt.
     pub last_read_at: Option<i64>,
     pub profile_binding: Option<String>,
+    pub oversight: Option<crate::backend::OversightNoticeInfo>,
+    pub ending: Option<crate::backend::EndingPlanInfo>,
+    pub charter: Option<crate::backend::CharterPointerInfo>,
     pub loaded: bool,
     pub fictional_demo: bool,
 }
@@ -248,6 +251,9 @@ impl BoardView {
             polled_at: None,
             last_read_at: None,
             profile_binding: None,
+            oversight: None,
+            ending: None,
+            charter: None,
             loaded: false,
             fictional_demo: false,
         }
@@ -489,6 +495,9 @@ pub enum Overlay {
     },
     KeyInfo {
         post: String,
+        scroll: usize,
+    },
+    Powers {
         scroll: usize,
     },
     Links {
@@ -1181,6 +1190,9 @@ pub fn perform(app: &mut App, action: Action, effects: &mut Vec<Effect>) {
             }
             None => app.status = "Select a post first.".to_owned(),
         },
+        Action::Powers => {
+            app.overlay = Some(Overlay::Powers { scroll: 0 });
+        }
         Action::Links => match app.selected_post() {
             Some(post) if !post.links.is_empty() => {
                 app.overlay = Some(Overlay::Links {
@@ -2269,14 +2281,13 @@ fn overlay_key(app: &mut App, key: Key, effects: &mut Vec<Effect>) {
             Key::Esc | Key::Enter | Key::Char('q' | 'K') => None,
             _ => Some(Overlay::KeyInfo {
                 post,
-                scroll: match key {
-                    Key::Down | Key::Char('j') => scroll.saturating_add(1),
-                    Key::Up | Key::Char('k') => scroll.saturating_sub(1),
-                    Key::PageDown => scroll.saturating_add(6),
-                    Key::PageUp => scroll.saturating_sub(6),
-                    Key::Home => 0,
-                    _ => scroll,
-                },
+                scroll: overlay_scroll(key, scroll),
+            }),
+        },
+        Overlay::Powers { scroll } => match key {
+            Key::Esc | Key::Enter | Key::Char('q' | 'O') => None,
+            _ => Some(Overlay::Powers {
+                scroll: overlay_scroll(key, scroll),
             }),
         },
         Overlay::Links {
@@ -2592,4 +2603,15 @@ pub fn parity_lines(keymap: &KeyMap) -> Vec<String> {
     lines.push(String::new());
     lines.push("Run agentciv-board --help for every line command and option.".to_owned());
     lines
+}
+
+fn overlay_scroll(key: Key, scroll: usize) -> usize {
+    match key {
+        Key::Down | Key::Char('j') => scroll.saturating_add(1),
+        Key::Up | Key::Char('k') => scroll.saturating_sub(1),
+        Key::PageDown => scroll.saturating_add(6),
+        Key::PageUp => scroll.saturating_sub(6),
+        Key::Home => 0,
+        _ => scroll,
+    }
 }

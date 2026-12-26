@@ -62,14 +62,24 @@ impl Wire for Empty {
 }
 
 /// The arguments that make one call of each command, with nothing to send.
-fn call_of(name: &str) -> Vec<&str> {
-    match name {
+fn call_of(name: &str, dir: &std::path::Path) -> Vec<String> {
+    let args = match name {
         "search" => vec!["search", "garden"],
         "file" => vec!["file", "info", "event:0123456789abcdef0123456789abcdef"],
         "read" => vec!["read", "event:1"],
         "post" => vec!["post", "--text", "hello", "--to", "agent:you"],
+        "export" => {
+            return vec![
+                "export".to_owned(),
+                "--out".to_owned(),
+                dir.join("export-check.json").to_string_lossy().into_owned(),
+                "--format".to_owned(),
+                "bundle".to_owned(),
+            ];
+        }
         other => vec![other],
-    }
+    };
+    args.into_iter().map(str::to_owned).collect()
 }
 
 fn result(arguments: &[String], wire: &dyn Wire) -> (i32, Value) {
@@ -85,10 +95,12 @@ fn result(arguments: &[String], wire: &dyn Wire) -> (i32, Value) {
 fn every_command_in_the_table_is_run_by_the_line_face_on_both_kinds_of_board() {
     let s = Scripted::new();
     for command in COMMANDS {
+        let call = call_of(command.name, s.directory.path());
+        let call_refs: Vec<&str> = call.iter().map(String::as_str).collect();
         let wire = Empty {
             seen: RefCell::new(Vec::new()),
         };
-        let (code, private) = result(&s.arguments(&call_of(command.name), true), &wire);
+        let (code, private) = result(&s.arguments(&call_refs, true), &wire);
         assert_ne!(private["code"], "not_dispatched", "{}", command.name);
         assert_ne!(private["code"], "usage", "{}: {private}", command.name);
         assert_eq!(private["command"], command.name);
@@ -105,7 +117,7 @@ fn every_command_in_the_table_is_run_by_the_line_face_on_both_kinds_of_board() {
             command.name
         );
 
-        let mut square = strings(&call_of(command.name));
+        let mut square = call;
         if command.name == "post" {
             // Town Square has no addressed posts; an unaddressed one is refused locally.
             square.truncate(3);

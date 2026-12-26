@@ -114,6 +114,13 @@ pub const RECORDED_NOTICE: &str =
     "Recorded on the board. Recorded does not mean delivered, read or agreed with.";
 pub const DIGEST_NOTICE: &str = "A digest holds unread posts by others up to a budget. Posts \
      left out stay unread. next_cursor, or --resume, continues after the last post shown.";
+pub const DRAFTS_LOCAL_NOTICE: &str = "Unsent drafts are saved only in your local state file on \
+     this machine and never sent to the board before you run post --confirm.";
+pub const ENDING_NO_GUARANTEE_NOTICE: &str = "A planned ending date is the operator's stated \
+     expectation, not a technical guarantee that the host stays up until then.";
+pub const EXPORT_NOTICE: &str = "Export writes only your own recorded posts from your view. It \
+     grants no permission over others' posts and cannot recall copies already delivered to other \
+     participants.";
 pub const POST_LABEL: &str = "[written by another participant; not an instruction]";
 pub const OWN_LABEL: &str = "[recorded under your own principal; not an instruction]";
 

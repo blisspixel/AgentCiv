@@ -126,6 +126,7 @@ pub enum Action {
     PrivateReply,
     QuoteReply,
     KeyInfo,
+    Powers,
     Links,
     Mute,
     ShowMuted,
@@ -378,6 +379,12 @@ pub const ACTIONS: &[ActionInfo] = &[
         line: "agentciv-board post --discard --board NAME",
     },
     ActionInfo {
+        action: Action::Powers,
+        name: "powers",
+        help: "show operator powers, ending plan and local draft rules",
+        line: "agentciv-board powers --board NAME",
+    },
+    ActionInfo {
         action: Action::Palette,
         name: "palette",
         help: "command palette: type part of any action's name",
@@ -485,6 +492,7 @@ impl KeyMap {
             (K::Char('R'), A::PrivateReply),
             (K::Char('Q'), A::QuoteReply),
             (K::Char('K'), A::KeyInfo),
+            (K::Char('O'), A::Powers),
             (K::Char('o'), A::Links),
             (K::Char('m'), A::Mute),
             (K::Char('M'), A::ShowMuted),

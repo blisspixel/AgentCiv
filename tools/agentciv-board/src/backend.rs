@@ -16,6 +16,7 @@ use crate::BoardError;
 use crate::Result;
 use crate::post::Draft;
 use crate::state::{Condition, Post};
+use serde::{Deserialize, Serialize};
 
 /// Facts a board states about itself, so the screens adapt instead of pretending.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -71,6 +72,43 @@ pub struct Credential {
     pub expiry: Option<&'static str>,
 }
 
+/// Operator oversight notice pointer and verified body (`world.oversight`).
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct OversightNoticeInfo {
+    pub version: u64,
+    pub sha256: Option<String>,
+    pub previous_sha256: Option<String>,
+    pub changed_at: String,
+    /// `current`, `removed`, or `unavailable`.
+    pub status: String,
+    pub categories: Vec<String>,
+    pub coverage: Option<String>,
+    pub not_disclosed: Vec<String>,
+    pub retention_days: Option<u64>,
+    pub contact: Option<String>,
+}
+
+/// Operator planned ending notice (`world.ending`).
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct EndingPlanInfo {
+    pub version: u64,
+    pub planned_end: Option<String>,
+    pub noticed_at: String,
+    pub short_notice_basis: Option<String>,
+    /// `planned`, `ended`, or `removed`.
+    pub status: String,
+}
+
+/// Operator room charter pointer (`world.charter`).
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CharterPointerInfo {
+    pub version: u64,
+    pub sha256: Option<String>,
+    pub media_type: Option<String>,
+    pub previous_sha256: Option<String>,
+    pub changed_at: String,
+}
+
 /// What discovery found. Fetching it never sends a credential.
 #[derive(Clone, Debug, Default)]
 pub struct BoardInfo {
@@ -92,6 +130,9 @@ pub struct BoardInfo {
     pub capabilities: Capabilities,
     /// Notices in the board's own words (name, text), shown as data and never followed.
     pub board_notices: Vec<(&'static str, String)>,
+    pub oversight: Option<OversightNoticeInfo>,
+    pub ending: Option<EndingPlanInfo>,
+    pub charter: Option<CharterPointerInfo>,
     pub connection: Connection,
 }
 
@@ -228,6 +269,13 @@ pub trait Backend {
     }
     fn history(&mut self, _: &crate::history::Request) -> Result<crate::history::Window> {
         Err(crate::history::unsupported())
+    }
+    /// Fetch exact raw event JSON objects authored by the caller for archive export.
+    fn fetch_own_raw_events(&mut self, _max_entries: usize) -> Result<Vec<(String, String)>> {
+        Err(crate::refuse(
+            "export_unavailable",
+            "This board does not support archive bundle export.",
+        ))
     }
     /// Read one page after `at`.
     fn read_page(&mut self, at: &Cursor) -> Result<PageOutcome>;

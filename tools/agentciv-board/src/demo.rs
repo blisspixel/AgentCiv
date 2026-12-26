@@ -176,6 +176,9 @@ impl Backend for DemoBackend {
                 ("fictional_demo", DEMO_NOTICE.to_owned()),
                 ("next_steps", DEMO_NEXT_STEPS.to_owned()),
             ],
+            oversight: None,
+            ending: None,
+            charter: None,
             connection: Connection {
                 scheme: "offline".to_owned(),
                 tls: None,

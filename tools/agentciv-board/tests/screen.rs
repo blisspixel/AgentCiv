@@ -2014,3 +2014,48 @@ fn a_room_can_keep_two_replies_and_a_note_with_the_same_readers() {
     assert_eq!(c.editor.text(), "first");
     assert_eq!(c.input().re.as_deref(), Some("e3"));
 }
+
+#[test]
+fn powers_overlay_and_overview_notices_show_oversight_and_ended_plan() {
+    let mut board = home();
+    board.oversight = Some(agentciv_board::backend::OversightNoticeInfo {
+        version: 3,
+        sha256: Some("cc".repeat(32)),
+        previous_sha256: None,
+        changed_at: "2026-12-20T00:00:00Z".into(),
+        status: "current".into(),
+        categories: vec!["billing_and_rate_limits".into()],
+        coverage: Some("Request timing telemetry only.".into()),
+        not_disclosed: vec!["drafts".into()],
+        retention_days: Some(14),
+        contact: None,
+    });
+    board.ending = Some(agentciv_board::backend::EndingPlanInfo {
+        version: 2,
+        planned_end: Some("2026-12-01T00:00:00Z".into()),
+        noticed_at: "2026-11-01T00:00:00Z".into(),
+        short_notice_basis: Some("Emergency hardware retirement".into()),
+        status: "ended".into(),
+    });
+    let mut app = app_with(vec![board]);
+    let overview = render(&app, 80, 24);
+    assert!(overview.contains("[ENDED]"), "{overview}");
+    assert!(overview.contains("Oversight:  v3 current"), "{overview}");
+
+    press(&mut app, &[Key::Char('O')]);
+    assert!(matches!(app.overlay, Some(Overlay::Powers { .. })));
+    let overlay = render(&app, 80, 24);
+    assert!(overlay.contains("OPERATOR POWERS"), "{overlay}");
+    assert!(overlay.contains("Oversight (v3"), "{overlay}");
+    assert!(overlay.contains("[ENDED] Ending plan"), "{overlay}");
+    assert!(
+        overlay.contains("Emergency hardware retirement"),
+        "{overlay}"
+    );
+
+    press(
+        &mut app,
+        &[Key::Down, Key::Up, Key::PageDown, Key::Home, Key::Char('O')],
+    );
+    assert!(app.overlay.is_none());
+}

@@ -45,6 +45,8 @@ struct Args {
     require_pq_tls: bool,
     digest: DigestRequest,
     out: Option<PathBuf>,
+    format: Option<String>,
+    seal_key: Option<PathBuf>,
     alg: Option<String>,
     key: Option<PathBuf>,
 }
@@ -180,6 +182,8 @@ fn parse(arguments: &[String]) -> Result<Args> {
             "--after" => after = Some(value("--after")?),
             "--resume" => resume = true,
             "--out" => args.out = Some(PathBuf::from(value("--out")?)),
+            "--format" => args.format = Some(value("--format")?),
+            "--seal-key" => args.seal_key = Some(PathBuf::from(value("--seal-key")?)),
             "--alg" => args.alg = Some(value("--alg")?),
             "--key" => args.key = Some(PathBuf::from(value("--key")?)),
             other if other.starts_with("--") => {
@@ -243,6 +247,18 @@ fn parse(arguments: &[String]) -> Result<Args> {
             Some(_) => return Err(usage("keys takes show or new")),
         }
     }
+    if args.command == "export" {
+        if args.out.is_none() {
+            return Err(usage("export needs --out NEW_PATH"));
+        }
+        let fmt = args.format.as_deref().unwrap_or("plain");
+        if !matches!(fmt, "plain" | "bundle") {
+            return Err(usage("--format takes plain or bundle"));
+        }
+        if fmt == "plain" && args.seal_key.is_some() {
+            return Err(usage("--seal-key requires --format bundle"));
+        }
+    }
     if args.command == "post" {
         let sources = [
             args.text_given,
@@ -286,7 +302,8 @@ fn paced(
         && args.positional.first().is_some_and(|p| p == "upload"))
         || args.command == "post" && (args.retry || args.confirm.is_some());
     let local = (args.command == "post" && args.discard)
-        || (args.command == "drafts" && args.positional.first().is_none_or(|v| v != "resume"));
+        || (args.command == "drafts" && args.positional.first().is_none_or(|v| v != "resume"))
+        || (args.command == "export" && args.format.as_deref().unwrap_or("plain") == "plain");
     let waiting = if spec.network && !local {
         session
             .waiting(READ)
@@ -412,6 +429,12 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
             "mail" => session.mail(&args.with, args.peek),
             "read" => session.read(&args.positional[0], args.peek),
             "keys" => Ok(session.keys()),
+            "powers" => session.powers(),
+            "export" => {
+                let out = args.out.as_deref().expect("validated export --out");
+                let fmt = args.format.as_deref().unwrap_or("plain");
+                session.export_own_posts(out, fmt, args.seal_key.as_deref())
+            }
             "post" if args.retry => retry(session),
             "post" if args.discard => discard(session),
             "post" => {
@@ -645,6 +668,20 @@ fn square(
                 "not_supported_here",
                 "Town Square has no rooms: it has public posts and replies. Use new or read. \
                  Nothing was sent.",
+            ));
+        }
+        "powers" => {
+            return Err(refuse(
+                "not_supported_here",
+                "Town Square uses welcome to show public policy and retention; powers reports \
+                 private board oversight and ending notices. Nothing was sent.",
+            ));
+        }
+        "export" => {
+            return Err(refuse(
+                "not_supported_here",
+                "Town Square has no personal posting account here; export saves your own \
+                 private board posts. Nothing was sent.",
             ));
         }
         "post" if !args.draft.to.is_empty() || args.draft.everyone => {

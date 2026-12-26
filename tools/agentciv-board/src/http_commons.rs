@@ -3,8 +3,9 @@
 //! conflict rules.
 
 use crate::backend::{
-    Backend, BoardInfo, Capabilities, Connection, Credential, Cursor, Listing, Lookup, Page,
-    PageOutcome, Prepared, SubmitOutcome,
+    Backend, BoardInfo, Capabilities, CharterPointerInfo, Connection, Credential, Cursor,
+    EndingPlanInfo, Listing, Lookup, OversightNoticeInfo, Page, PageOutcome, Prepared,
+    SubmitOutcome,
 };
 use crate::client::{ClientFile, checked_url, same_origin};
 use crate::http::{Method, Wire, WireError};
@@ -19,8 +20,13 @@ use crate::{
 };
 use agentciv_archive::parse_unique;
 use agentciv_archive::request_signing::fresh_nonce;
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::{Value, json, value::RawValue};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
+
+const MAX_OVERSIGHT_NOTICE_BYTES: usize = 4096;
+const OVERSIGHT_FORMAT: &str = "agentciv-oversight-notice/0.1-draft";
 
 pub const SUBMIT_CAPABILITY: &str = "messages.submit";
 
@@ -54,6 +60,94 @@ pub fn visibility_words(visibility: &str) -> &'static str {
 fn decode(raw: &[u8]) -> Option<Value> {
     let text = std::str::from_utf8(raw).ok()?;
     parse_unique(text).ok().filter(Value::is_object)
+}
+
+fn valid_hex64(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .filter(|hex| {
+            hex.len() == 64
+                && hex
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+        .map(str::to_owned)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn ending_from_discovery(
+    document: &Value,
+    advertised: &BTreeSet<String>,
+    now: i64,
+) -> Option<EndingPlanInfo> {
+    if !advertised.contains("world.ending") {
+        return None;
+    }
+    let ending = document.get("ending")?.as_object()?;
+    let version = ending.get("version")?.as_u64().filter(|&v| v >= 1)?;
+    let noticed_at = plain(ending.get("noticed_at")?.as_str()?, false);
+    let planned_end = match ending.get("planned_end") {
+        Some(Value::String(text)) if !text.is_empty() => Some(plain(text, false)),
+        Some(Value::Null) | None => None,
+        _ => return None,
+    };
+    let short_notice_basis = ending
+        .get("short_notice_basis")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(|s| plain(s, false));
+    let status = match planned_end.as_deref() {
+        None => "removed",
+        Some(text) if crate::time::parse_rfc3339(text).is_some_and(|ts| ts <= now) => "ended",
+        Some(_) => "planned",
+    }
+    .to_owned();
+    Some(EndingPlanInfo {
+        version,
+        planned_end,
+        noticed_at,
+        short_notice_basis,
+        status,
+    })
+}
+
+fn charter_from_discovery(
+    document: &Value,
+    advertised: &BTreeSet<String>,
+) -> Option<CharterPointerInfo> {
+    if !advertised.contains("world.charter") {
+        return None;
+    }
+    let charter = document.get("charter")?.as_object()?;
+    let version = charter.get("version")?.as_u64().filter(|&v| v >= 1)?;
+    let changed_at = plain(charter.get("changed_at")?.as_str()?, false);
+    Some(CharterPointerInfo {
+        version,
+        sha256: charter.get("sha256").and_then(valid_hex64),
+        media_type: charter
+            .get("media_type")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(|s| plain(s, false)),
+        previous_sha256: charter.get("previous_sha256").and_then(valid_hex64),
+        changed_at,
+    })
+}
+
+fn clean_strings(value: &Value, limit: usize) -> Option<Vec<String>> {
+    let items = value.as_array()?;
+    let mut out = Vec::with_capacity(items.len().min(limit));
+    for item in items.iter().take(limit) {
+        let s = item.as_str().filter(|s| !s.is_empty())?;
+        out.push(plain(s, false));
+    }
+    Some(out)
 }
 
 /// The `code` member of a problem answer when it is a short lowercase identifier.
@@ -247,6 +341,73 @@ impl<'a> HttpCommons<'a> {
         Ok(Some(offer.clone()))
     }
 
+    fn oversight_from_discovery(
+        &mut self,
+        document: &Value,
+        advertised: &BTreeSet<String>,
+    ) -> Option<OversightNoticeInfo> {
+        if !advertised.contains("world.oversight") {
+            return None;
+        }
+        let pointer = document.get("oversight")?.as_object()?;
+        let version = pointer.get("version")?.as_u64().filter(|&v| v >= 1)?;
+        let changed_at = plain(pointer.get("changed_at")?.as_str()?, false);
+        let sha256 = pointer.get("sha256").and_then(valid_hex64);
+        let previous_sha256 = pointer.get("previous_sha256").and_then(valid_hex64);
+        let mut info = OversightNoticeInfo {
+            version,
+            sha256: sha256.clone(),
+            previous_sha256,
+            changed_at,
+            status: if sha256.is_none() {
+                "removed".to_owned()
+            } else {
+                "unavailable".to_owned()
+            },
+            ..OversightNoticeInfo::default()
+        };
+        let Some(expected_sha) = sha256 else {
+            return Some(info);
+        };
+        let Some(url) = document["endpoints"]["oversight"].as_str().filter(|url| {
+            same_origin(&self.client.origin, url)
+                && checked_url(url).is_some_and(|parsed| parsed.query().is_none())
+        }) else {
+            return Some(info);
+        };
+        // Unauthenticated GET: oversight notices are identical for every reader and never carry credentials.
+        let Ok((200, raw)) = self
+            .paced
+            .request(Method::Get, url, None, None, &[], Retry::Safe)
+        else {
+            return Some(info);
+        };
+        if raw.len() > MAX_OVERSIGHT_NOTICE_BYTES || sha256_hex(&raw) != expected_sha {
+            return Some(info);
+        }
+        let Some(notice) = decode(&raw) else {
+            return Some(info);
+        };
+        if notice["format"] != OVERSIGHT_FORMAT {
+            return Some(info);
+        }
+        let (Some(categories), Some(coverage), Some(not_disclosed), Some(contact)) = (
+            clean_strings(&notice["categories"], 32).filter(|c| !c.is_empty()),
+            notice["coverage"].as_str().filter(|s| !s.is_empty()),
+            clean_strings(&notice["not_disclosed"], 16),
+            notice["contact"].as_str().filter(|s| !s.is_empty()),
+        ) else {
+            return Some(info);
+        };
+        info.status = "current".to_owned();
+        info.categories = categories;
+        info.coverage = Some(self.scrub(&plain(coverage, false)));
+        info.not_disclosed = not_disclosed;
+        info.retention_days = notice["retention_days"].as_u64();
+        info.contact = Some(self.scrub(&plain(contact, false)));
+        Some(info)
+    }
+
     fn world_mismatch(&self, found: Option<&str>) -> BoardError {
         let message = match &self.board_name {
             Some(name) => format!(
@@ -357,14 +518,19 @@ impl<'a> HttpCommons<'a> {
                 ));
             }
         };
+        let events_url = endpoint("events")?;
+        let submit_url = endpoint("submit")?;
         let signature = offer(&document);
         let credential = self.credential(signature.as_ref());
+        let oversight = self.oversight_from_discovery(&document, &advertised);
+        let ending = ending_from_discovery(&document, &advertised, self.paced.now());
+        let charter = charter_from_discovery(&document, &advertised);
         let found = Discovered {
             search: advertised.contains("events.search")
                 && matches!(visibility.as_str(), "addressed" | "members"),
             signature,
-            events_url: endpoint("events")?,
-            submit_url: endpoint("submit")?,
+            events_url,
+            submit_url,
             terms_revision,
             info: BoardInfo {
                 history: advertised.contains("events.history"),
@@ -382,6 +548,9 @@ impl<'a> HttpCommons<'a> {
                 ),
                 kind: crate::profiles::KIND_HTTP_COMMONS,
                 board_notices: Vec::new(),
+                oversight,
+                ending,
+                charter,
                 connection: Connection {
                     scheme: self
                         .client
@@ -526,6 +695,43 @@ impl<'a> HttpCommons<'a> {
         let kind = event["kind"].as_str();
         let message = &event["body"]["message"];
         if kind != Some(MESSAGE_KIND) || !message.is_object() {
+            let notice_summary = match kind {
+                Some("oversight.changed") => {
+                    let o = &event["body"]["oversight"];
+                    let ver = o["version"].as_u64().unwrap_or(0);
+                    match o["sha256"].as_str() {
+                        Some(sha) => {
+                            Some(format!("oversight v{ver} ({})", &sha[..sha.len().min(12)]))
+                        }
+                        None => Some(format!("oversight v{ver} (removed)")),
+                    }
+                }
+                Some("ending.noticed") => {
+                    let e = &event["body"]["ending"];
+                    let ver = e["version"].as_u64().unwrap_or(0);
+                    match e["planned_end"].as_str() {
+                        Some(end) => {
+                            let basis = e["short_notice_basis"]
+                                .as_str()
+                                .map(|b| format!(" [basis: {}]", self.scrub(&plain(b, false))))
+                                .unwrap_or_default();
+                            Some(format!("ending v{ver}: {}{basis}", plain(end, false)))
+                        }
+                        None => Some(format!("ending v{ver}: removed")),
+                    }
+                }
+                Some("charter.changed") => {
+                    let c = &event["body"]["charter"];
+                    let ver = c["version"].as_u64().unwrap_or(0);
+                    match c["sha256"].as_str() {
+                        Some(sha) => {
+                            Some(format!("charter v{ver} ({})", &sha[..sha.len().min(12)]))
+                        }
+                        None => Some(format!("charter v{ver} (removed)")),
+                    }
+                }
+                _ => None,
+            };
             return Some(Post {
                 event_id: event_id.to_owned(),
                 sequence,
@@ -535,6 +741,7 @@ impl<'a> HttpCommons<'a> {
                     .unwrap_or("unreadable")
                     .to_owned(),
                 author: text(&event["actor"]).unwrap_or_default(),
+                notice_summary,
                 ..Post::default()
             });
         }
@@ -1100,6 +1307,87 @@ impl Backend for HttpCommons<'_> {
 
     fn pacing(&self) -> crate::pace::Report {
         self.paced.report()
+    }
+
+    fn fetch_own_raw_events(&mut self, max_entries: usize) -> Result<Vec<(String, String)>> {
+        #[derive(Deserialize)]
+        struct RawEventPage {
+            world: String,
+            events: Vec<Box<RawValue>>,
+            next_cursor: String,
+            has_more: bool,
+        }
+
+        let found = self.discovered()?;
+        let invalid_page = || {
+            refuse(
+                "invalid_page",
+                "The host sent an event page this client cannot use. Nothing was written.",
+            )
+        };
+        let mut out = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut seen_cursors = BTreeSet::new();
+        for _ in 0..crate::MAX_READ_REQUESTS {
+            let mut url = checked_url(&found.events_url).ok_or_else(invalid_page)?;
+            if let Some(after) = &cursor {
+                url.query_pairs_mut().append_pair("after", after);
+            }
+            let (status, raw) = match self.authorized(Method::Get, url.as_str(), None, &[]) {
+                Ok(answer) => answer,
+                Err(WireError::NotSent(error)) => return Err(error),
+                Err(WireError::Uncertain) => {
+                    return Err(refuse(
+                        "host_unreachable",
+                        "The host did not answer while fetching events for export. Nothing was written.",
+                    ));
+                }
+            };
+            if status != 200 {
+                return Err(self.read_failure(status, &raw));
+            }
+            let text = std::str::from_utf8(&raw).map_err(|_| invalid_page())?;
+            parse_unique(text).map_err(|_| invalid_page())?;
+            let page: RawEventPage = serde_json::from_str(text).map_err(|_| invalid_page())?;
+            if page.world != self.client.world || page.next_cursor.is_empty() {
+                return Err(invalid_page());
+            }
+            for item in &page.events {
+                let raw_json = item.get();
+                let parsed = parse_unique(raw_json).map_err(|_| invalid_page())?;
+                if parsed["world"].as_str() != Some(self.client.world.as_str()) {
+                    return Err(invalid_page());
+                }
+                if parsed["actor"].as_str() == Some(self.client.principal.as_str()) {
+                    let event_id = parsed["id"]
+                        .as_str()
+                        .filter(|id| !id.is_empty())
+                        .ok_or_else(invalid_page)?
+                        .to_owned();
+                    out.push((event_id, raw_json.to_owned()));
+                    if out.len() > max_entries {
+                        return Err(refuse(
+                            "export_limit",
+                            format!(
+                                "More than {max_entries} of your posts were returned; archive \
+                                 bundles accept at most {max_entries} entries. Nothing was written."
+                            ),
+                        ));
+                    }
+                }
+            }
+            if !page.has_more
+                || page.events.is_empty()
+                || !seen_cursors.insert(page.next_cursor.clone())
+            {
+                return Ok(out);
+            }
+            cursor = Some(page.next_cursor);
+        }
+        Err(refuse(
+            "export_limit",
+            "Board history exceeded the single-run page limit during export. Nothing was written.",
+        ))
     }
 }
 

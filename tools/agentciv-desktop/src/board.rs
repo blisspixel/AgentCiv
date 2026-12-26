@@ -88,6 +88,9 @@ pub struct Terms {
     pub notices: Vec<String>,
     pub revision: Option<String>,
     pub writable: bool,
+    pub oversight: Option<agentciv_board::backend::OversightNoticeInfo>,
+    pub ending: Option<agentciv_board::backend::EndingPlanInfo>,
+    pub charter: Option<agentciv_board::backend::CharterPointerInfo>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -115,7 +118,7 @@ pub enum Update {
     Drafts(Vec<agentciv_board::drafts::Summary>, bool),
     Edit(DraftInput),
     Saved,
-    Policy(Terms),
+    Policy(Box<Terms>),
     Board(Box<BoardView>, Seen),
     Marked(String),
     Review(Preview),
@@ -199,7 +202,7 @@ pub fn run(
 ) -> Result<Update> {
     if matches!(identity.profile.target, Target::Demo) {
         return match action {
-            Action::Check => open_demo().map(|(_, terms, _, _)| Update::Policy(terms)),
+            Action::Check => open_demo().map(|(_, terms, _, _)| Update::Policy(Box::new(terms))),
             Action::Read => open_demo().map(|(_, _, view, seen)| Update::Board(view, seen)),
             Action::Preview(input) => preview_demo(input).map(Update::Review),
             Action::Confirm(previous, typed) if !typed.is_empty() && previous.code == typed => {
@@ -285,7 +288,7 @@ pub fn run(
             *line = s.scrub(line);
         }
         if matches!(action, Action::Check) {
-            return Ok(Update::Policy(terms));
+            return Ok(Update::Policy(Box::new(terms)));
         }
         if expected != Some(&terms) {
             return Err(CHANGED);
@@ -322,6 +325,9 @@ fn policy(info: &BoardInfo, revision: Option<&str>, public: bool) -> Terms {
             && info.visibility == "addressed"
             && info.capabilities.writes_open
             && info.capabilities.addressed_notes,
+        oversight: info.oversight.clone(),
+        ending: info.ending.clone(),
+        charter: info.charter.clone(),
     }
 }
 

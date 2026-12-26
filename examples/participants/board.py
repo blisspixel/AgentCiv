@@ -136,6 +136,22 @@ DIGEST_NOTICE = (
     "A digest holds unread posts by others up to a budget. Posts left out stay unread. "
     "next_cursor, or --resume, continues after the last post shown."
 )
+DRAFTS_LOCAL_NOTICE = (
+    "Pending posts and local reading marks live only in your local state file on this "
+    "machine and are never sent to the board before confirmation."
+)
+ENDING_NO_GUARANTEE_NOTICE = (
+    "A planned ending date is the operator's stated expectation, not a technical guarantee "
+    "that the host stays up until then."
+)
+EXPORT_NOTICE = (
+    "Export writes only your own recorded posts from your view. It grants no permission over "
+    "others' posts and cannot recall copies already delivered to other participants."
+)
+MAX_OVERSIGHT_NOTICE_BYTES = 4096
+OVERSIGHT_FORMAT = "agentciv-oversight-notice/0.1-draft"
+ARCHIVE_BUNDLE_VERSION = "archive-bundle/0.1-draft"
+ARCHIVE_MAX_ENTRIES = 256
 PACING_NOTE = "The board asked this client to wait, so it waited and tried again."
 SAFE_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 PREFIX_DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -574,9 +590,160 @@ class World:
     retention_seconds: int | None
     max_payload_bytes: int | None
     capabilities: frozenset[str]
+    oversight: JsonObject | None = None
+    ending: JsonObject | None = None
+    charter: JsonObject | None = None
 
 
-def discover(client: Client, transport: Transport | Paced) -> World:
+def _valid_hex64(value: object) -> str | None:
+    if isinstance(value, str) and len(value) == 64 and all(ch in "0123456789abcdef" for ch in value):
+        return value
+    return None
+
+
+def _parse_rfc3339_seconds(text: str) -> int | None:
+    if "T" not in text:
+        return None
+    try:
+        iso = text[:-1] + "+00:00" if text.endswith("Z") else text
+        dt = datetime.fromisoformat(iso)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return None
+    return int(dt.timestamp())
+
+
+def _clean_strings(value: object, limit: int) -> list[str] | None:
+    if not isinstance(value, list):
+        return None
+    out: list[str] = []
+    for item in value[:limit]:
+        if not isinstance(item, str) or not item:
+            return None
+        out.append(plain(item))
+    return out
+
+
+def _oversight_from_discovery(
+    document: JsonObject, advertised: set[str], client: Client, transport: Transport | Paced,
+) -> JsonObject | None:
+    if "world.oversight" not in advertised:
+        return None
+    pointer = document.get("oversight")
+    if not isinstance(pointer, dict):
+        return None
+    version = _integer(pointer.get("version"))
+    changed_at = pointer.get("changed_at")
+    if version is None or version < 1 or not isinstance(changed_at, str) or not changed_at:
+        return None
+    sha256 = _valid_hex64(pointer.get("sha256"))
+    previous_sha256 = _valid_hex64(pointer.get("previous_sha256"))
+    info: JsonObject = {
+        "version": version,
+        "sha256": sha256,
+        "previous_sha256": previous_sha256,
+        "changed_at": plain(changed_at),
+        "status": "removed" if sha256 is None else "unavailable",
+        "categories": [],
+        "coverage": None,
+        "not_disclosed": [],
+        "retention_days": None,
+        "contact": None,
+    }
+    if sha256 is None:
+        return info
+    endpoints = document.get("endpoints")
+    url = endpoints.get("oversight") if isinstance(endpoints, dict) else None
+    if not isinstance(url, str) or not same_origin(client.origin, url) or urllib.parse.urlsplit(url).query:
+        return info
+    try:
+        status, raw = transport.request("GET", url)
+    except (SendUncertain, BoardError):
+        return info
+    if status != 200 or len(raw) > MAX_OVERSIGHT_NOTICE_BYTES or hashlib.sha256(raw).hexdigest() != sha256:
+        return info
+    notice = _decode_object(raw)
+    if notice is None or notice.get("format") != OVERSIGHT_FORMAT:
+        return info
+    categories = _clean_strings(notice.get("categories"), 32)
+    coverage = notice.get("coverage")
+    not_disclosed = _clean_strings(notice.get("not_disclosed"), 16)
+    contact = notice.get("contact")
+    if (not categories or not isinstance(coverage, str) or not coverage
+            or not_disclosed is None or not isinstance(contact, str) or not contact):
+        return info
+
+    def scrub(text: str) -> str:
+        return text.replace(client.token, WITHHELD) if client.token else text
+
+    retention_days = _integer(notice.get("retention_days"))
+    info.update({
+        "status": "current",
+        "categories": categories,
+        "coverage": scrub(plain(coverage)),
+        "not_disclosed": not_disclosed,
+        "retention_days": retention_days if retention_days is not None and retention_days >= 0 else None,
+        "contact": scrub(plain(contact)),
+    })
+    return info
+
+
+def _ending_from_discovery(document: JsonObject, advertised: set[str], clock: Clock | None = None) -> JsonObject | None:
+    if "world.ending" not in advertised:
+        return None
+    ending = document.get("ending")
+    if not isinstance(ending, dict):
+        return None
+    version = _integer(ending.get("version"))
+    noticed_at = ending.get("noticed_at")
+    if version is None or version < 1 or not isinstance(noticed_at, str) or not noticed_at:
+        return None
+    raw_planned = ending.get("planned_end")
+    if raw_planned is None:
+        planned_end: str | None = None
+    elif isinstance(raw_planned, str) and raw_planned:
+        planned_end = plain(raw_planned)
+    else:
+        return None
+    raw_basis = ending.get("short_notice_basis")
+    basis = plain(raw_basis) if isinstance(raw_basis, str) and raw_basis else None
+    if planned_end is None:
+        status = "removed"
+    else:
+        ts = _parse_rfc3339_seconds(planned_end)
+        now = (clock if clock is not None else Clock()).now() if ts is not None else None
+        status = "ended" if ts is not None and now is not None and ts <= now else "planned"
+    return {
+        "version": version,
+        "planned_end": planned_end,
+        "noticed_at": plain(noticed_at),
+        "short_notice_basis": basis,
+        "status": status,
+    }
+
+
+def _charter_from_discovery(document: JsonObject, advertised: set[str]) -> JsonObject | None:
+    if "world.charter" not in advertised:
+        return None
+    charter = document.get("charter")
+    if not isinstance(charter, dict):
+        return None
+    version = _integer(charter.get("version"))
+    changed_at = charter.get("changed_at")
+    if version is None or version < 1 or not isinstance(changed_at, str) or not changed_at:
+        return None
+    raw_media = charter.get("media_type")
+    return {
+        "version": version,
+        "sha256": _valid_hex64(charter.get("sha256")),
+        "media_type": plain(raw_media) if isinstance(raw_media, str) and raw_media else None,
+        "previous_sha256": _valid_hex64(charter.get("previous_sha256")),
+        "changed_at": plain(changed_at),
+    }
+
+
+def discover(client: Client, transport: Transport | Paced, *, clock: Clock | None = None) -> World:
     """Fetch discovery without credentials and refuse before any credential is sent."""
     try:
         status, raw = transport.request("GET", client.origin + DISCOVERY_PATH)
@@ -624,6 +791,8 @@ def discover(client: Client, transport: Transport | Paced) -> World:
         if offer.get("canonical_origin") != client.origin or not sign_request.is_canonical_origin(client.origin):
             raise BoardError("canonical_origin_mismatch", "The board names a different signing origin. No credential was sent.")
     title = document.get("title")
+    caps = frozenset(item for item in capabilities if isinstance(item, str)) if isinstance(capabilities, list) else frozenset()
+    cap_set = set(caps)
     return World(
         world_id=client.world,
         title=title if isinstance(title, str) else "",
@@ -632,7 +801,10 @@ def discover(client: Client, transport: Transport | Paced) -> World:
         visibility=visibility if isinstance(visibility, str) else "",
         retention_seconds=_integer(history.get("retention_seconds")) if isinstance(history, dict) else None,
         max_payload_bytes=_integer(limits.get("max_payload_bytes")) if isinstance(limits, dict) else None,
-        capabilities=frozenset(item for item in capabilities if isinstance(item, str)) if isinstance(capabilities, list) else frozenset(),
+        capabilities=caps,
+        oversight=_oversight_from_discovery(document, cap_set, client, transport),
+        ending=_ending_from_discovery(document, cap_set, clock),
+        charter=_charter_from_discovery(document, cap_set),
     )
 
 
@@ -671,6 +843,7 @@ class Post:
     topic: str | None
     re: str | None
     text: str | None
+    notice_summary: str | None = None
 
     def audience(self) -> list[str]:
         out = [self.author]
@@ -684,11 +857,14 @@ class Post:
         return "parent is in your view" if found.text is not None else "parent content unavailable"
 
     def stored(self) -> JsonObject:
-        return {
+        out: JsonObject = {
             "event_id": self.event_id, "sequence": self.sequence, "timestamp": self.timestamp, "kind": self.kind,
             "author": self.author, "message_id": self.message_id, "to": list(self.to), "topic": self.topic,
             "re": self.re, "text": self.text,
         }
+        if self.notice_summary is not None:
+            out["notice_summary"] = self.notice_summary
+        return out
 
     @staticmethod
     def from_stored(value: object) -> Post | None:
@@ -696,7 +872,7 @@ class Post:
             return None
         event_id, sequence, to = value.get("event_id"), _integer(value.get("sequence")), value.get("to")
         timestamp, kind, author = value.get("timestamp"), value.get("kind"), value.get("author")
-        optional = [value.get(key) for key in ("message_id", "topic", "re", "text")]
+        optional = [value.get(key) for key in ("message_id", "topic", "re", "text", "notice_summary")]
         if (
             not isinstance(event_id, str) or sequence is None or not isinstance(timestamp, str)
             or not isinstance(kind, str) or not isinstance(author, str) or not isinstance(to, list)
@@ -704,7 +880,35 @@ class Post:
             or not all(item is None or isinstance(item, str) for item in optional)
         ):
             return None
-        return Post(event_id, sequence, timestamp, kind, author, optional[0], tuple(to), optional[1], optional[2], optional[3])
+        return Post(
+            event_id, sequence, timestamp, kind, author, optional[0], tuple(to),
+            optional[1], optional[2], optional[3], optional[4],
+        )
+
+
+def _notice_summary(kind: str, body: object, scrub: Callable[[str], str]) -> str | None:
+    if not isinstance(body, dict):
+        return None
+    if kind == "oversight.changed" and isinstance(body.get("oversight"), dict):
+        o = body["oversight"]
+        ver = _integer(o.get("version")) or 0
+        sha = o.get("sha256")
+        return f"oversight v{ver} ({sha[:12]})" if isinstance(sha, str) else f"oversight v{ver} (removed)"
+    if kind == "ending.noticed" and isinstance(body.get("ending"), dict):
+        e = body["ending"]
+        ver = _integer(e.get("version")) or 0
+        end = e.get("planned_end")
+        if isinstance(end, str) and end:
+            basis = e.get("short_notice_basis")
+            extra = f" [basis: {scrub(plain(basis))}]" if isinstance(basis, str) and basis else ""
+            return f"ending v{ver}: {plain(end)}{extra}"
+        return f"ending v{ver}: removed"
+    if kind == "charter.changed" and isinstance(body.get("charter"), dict):
+        c = body["charter"]
+        ver = _integer(c.get("version")) or 0
+        sha = c.get("sha256")
+        return f"charter v{ver} ({sha[:12]})" if isinstance(sha, str) else f"charter v{ver} (removed)"
+    return None
 
 
 def post_from_event(event: object, world: str, scrub: Callable[[str], str]) -> Post | None:
@@ -718,10 +922,11 @@ def post_from_event(event: object, world: str, scrub: Callable[[str], str]) -> P
     body = event.get("body")
     message = body.get("message") if isinstance(body, dict) else None
     if kind != MESSAGE_KIND or not isinstance(message, dict):
+        kept_kind = kind if isinstance(kind, str) and kind != MESSAGE_KIND else "unreadable"
         return Post(
             event_id, sequence, timestamp if isinstance(timestamp, str) else "",
-            kind if isinstance(kind, str) and kind != MESSAGE_KIND else "unreadable",
-            scrub(actor) if isinstance(actor, str) else "", None, (), None, None, None,
+            kept_kind, scrub(actor) if isinstance(actor, str) else "", None, (), None, None, None,
+            _notice_summary(kept_kind, body, scrub),
         )
     sender = actor if isinstance(actor, str) and actor else message.get("from")
     recipients = message.get("to")
@@ -1006,7 +1211,7 @@ class Session:
 
     def world(self) -> World:
         if self._world is None:
-            self._world = discover(self.client, self.paced)
+            self._world = discover(self.client, self.paced, clock=self.clock)
         return self._world
 
     def waiting(self, scope: str) -> BoardError | None:
@@ -1015,14 +1220,14 @@ class Session:
         now = self.clock.now()
         return waiting(hold, now, scope) if hold is not None and hold.not_before > now else None
 
-    def guard(self, command: str, *, sending: bool, discarding: bool) -> None:
+    def guard(self, command: str, *, sending: bool, discarding: bool, offline: bool = False) -> None:
         """Refuse, sending nothing, while a wait the board asked for still lasts.
 
         A read wait stops every command that contacts the board. A write wait
-        stops only sending a post. `post --discard` never contacts the board.
+        stops only sending a post. `post --discard` and `export --format plain` never contact the board.
         """
         spec = COMMAND_TABLE.get(command)
-        if spec is None or not spec.network or discarding:
+        if spec is None or not spec.network or discarding or offline:
             return
         refusal = self.waiting(READ_SCOPE) or (self.waiting(WRITE_SCOPE) if sending else None)
         if refusal is not None:
@@ -1263,6 +1468,7 @@ def cmd_welcome(session: Session) -> JsonObject:
         "operator_notice": OPERATOR_NOTICE,
         "reading_notice": READING_NOTICE,
         "rooms_notice": ROOMS_NOTICE,
+        "drafts_notice": DRAFTS_LOCAL_NOTICE,
         "conditional_post_available": PREFIX_CONDITION in world.capabilities,
         "authentication": ({"method": "bearer_token"} if not session.client.signing_key else {
             "method": "signed_request", "alg": session.client.signing_key.alg,
@@ -1271,6 +1477,269 @@ def cmd_welcome(session: Session) -> JsonObject:
         "roster": [plain(item) for item in session.client.members] if session.client.roster_known else [],
         "state_file": str(State.path_for(session.state_directory, session.client)),
         "credential_sent": False,
+    })
+    if world.oversight is not None:
+        result["oversight"] = dict(world.oversight)
+    if world.ending is not None:
+        result["ending"] = dict(world.ending)
+        result["ending_notice"] = ENDING_NO_GUARANTEE_NOTICE
+    if world.charter is not None:
+        result["charter"] = dict(world.charter)
+    return result
+
+
+def _notice_events(session: Session) -> list[JsonObject]:
+    events: list[JsonObject] = []
+    for post in session.ordered():
+        if post.kind not in ("oversight.changed", "ending.noticed", "charter.changed"):
+            continue
+        events.append({
+            "event_id": plain(post.event_id),
+            "sequence": post.sequence,
+            "timestamp": plain(post.timestamp),
+            "kind": plain(post.kind),
+            "author": plain(post.author),
+            "summary": plain(post.notice_summary) if post.notice_summary is not None else None,
+        })
+    return events
+
+
+def cmd_powers(session: Session) -> JsonObject:
+    world = session.world()
+    state = session.state()
+    result = session.base("powers")
+    source = "local_cache_empty_run_new_to_sync" if state.cursor is None and not state.posts else "local_cache"
+    result.update({
+        "title": plain(world.title),
+        "profile": PROFILE,
+        "visibility": plain(world.visibility),
+        "visibility_rule": visibility_words(world.visibility),
+        "retention_seconds": world.retention_seconds,
+        "retention_notice": RETENTION_NOTICE,
+        "operator_notice": OPERATOR_NOTICE,
+        "reading_notice": READING_NOTICE,
+        "drafts_notice": DRAFTS_LOCAL_NOTICE,
+        "ending_notice": ENDING_NO_GUARANTEE_NOTICE,
+        "export_notice": EXPORT_NOTICE,
+        "oversight": dict(world.oversight) if world.oversight is not None else None,
+        "ending": dict(world.ending) if world.ending is not None else None,
+        "charter": dict(world.charter) if world.charter is not None else None,
+        "notice_events": _notice_events(session),
+        "notice_events_source": source,
+        "credential_sent": False,
+        "message": "Operator notices, ending plan and local draft rules checked from discovery and local cache.",
+    })
+    return result
+
+
+def _extract_raw_events(raw_text: str) -> list[str] | None:
+    """Extract verbatim JSON text for each element inside top-level `events` array."""
+    decoder = json.JSONDecoder()
+    idx = 0
+    length = len(raw_text)
+    while idx < length and raw_text[idx].isspace():
+        idx += 1
+    if idx >= length or raw_text[idx] != "{":
+        return None
+    idx += 1
+    while idx < length:
+        while idx < length and raw_text[idx].isspace():
+            idx += 1
+        if idx < length and raw_text[idx] == "}":
+            return None
+        key, idx = decoder.raw_decode(raw_text, idx)
+        if not isinstance(key, str):
+            return None
+        while idx < length and raw_text[idx].isspace():
+            idx += 1
+        if idx >= length or raw_text[idx] != ":":
+            return None
+        idx += 1
+        while idx < length and raw_text[idx].isspace():
+            idx += 1
+        if key == "events":
+            if idx >= length or raw_text[idx] != "[":
+                return None
+            idx += 1
+            items_out: list[str] = []
+            while idx < length:
+                while idx < length and raw_text[idx].isspace():
+                    idx += 1
+                if idx < length and raw_text[idx] == "]":
+                    return items_out
+                elem_start = idx
+                _, idx = decoder.raw_decode(raw_text, idx)
+                items_out.append(raw_text[elem_start:idx])
+                while idx < length and raw_text[idx].isspace():
+                    idx += 1
+                if idx < length and raw_text[idx] == ",":
+                    idx += 1
+                    continue
+                if idx < length and raw_text[idx] == "]":
+                    return items_out
+                return None
+            return None
+        _, idx = decoder.raw_decode(raw_text, idx)
+        while idx < length and raw_text[idx].isspace():
+            idx += 1
+        if idx < length and raw_text[idx] == ",":
+            idx += 1
+            continue
+        return None
+    return None
+
+
+def _write_new_private(path: Path, data: bytes) -> None:
+    if path.is_symlink() or path.exists():
+        raise BoardError("output_exists", "A file already exists there, so nothing was written.")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    try:
+        fd = os.open(path, flags, 0o600)
+    except FileExistsError:
+        raise BoardError("output_exists", "A file already exists there, so nothing was written.") from None
+    except OSError:
+        raise BoardError("output_unwritable", "The export file could not be written. Nothing was written.") from None
+    try:
+        view = memoryview(data)
+        sent = 0
+        while sent < len(data):
+            wrote = os.write(fd, view[sent:])
+            if wrote <= 0:
+                raise OSError("short write")
+            sent += wrote
+    except OSError:
+        raise BoardError("output_unwritable", "The export file could not be written. Nothing was written.") from None
+    finally:
+        os.close(fd)
+
+
+def _fetch_own_raw_events(session: Session, max_entries: int) -> list[tuple[str, str]]:
+    world = session.world()
+    out: list[tuple[str, str]] = []
+    cursor: str | None = None
+    seen_cursors: set[str] = set()
+    invalid = BoardError("invalid_page", "The host sent an event page this reader cannot use. Nothing was written.")
+    for _ in range(MAX_READ_REQUESTS):
+        url = world.events_url + ("?" + urllib.parse.urlencode([("after", cursor)]) if cursor is not None else "")
+        try:
+            status, raw = session.authorized("GET", url)
+        except SendUncertain:
+            raise BoardError("host_unreachable", "The host did not answer while fetching events for export. Nothing was written.") from None
+        if status != 200:
+            raise session._read_failure(status, raw)
+        page = _decode_object(raw)
+        if page is None or page.get("world") != session.client.world:
+            raise invalid
+        next_cursor = page.get("next_cursor")
+        if not isinstance(next_cursor, str) or not next_cursor:
+            raise invalid
+        raw_text = raw.decode("utf-8")
+        raw_events = _extract_raw_events(raw_text)
+        if raw_events is None:
+            raise invalid
+        for raw_json in raw_events:
+            parsed = _decode_object(raw_json.encode("utf-8"))
+            if parsed is None or parsed.get("world") != session.client.world:
+                raise invalid
+            if parsed.get("actor") == session.client.principal:
+                event_id = parsed.get("id")
+                if not isinstance(event_id, str) or not event_id:
+                    raise invalid
+                if len(raw_json.encode("utf-8")) > 16000:
+                    raise BoardError("record_too_large", "An event exceeds the archive entry limit. Nothing was written.")
+                out.append((event_id, raw_json))
+                if len(out) > max_entries:
+                    raise BoardError("export_limit", f"More than {max_entries} of your events were returned. Nothing was written.")
+        if page.get("has_more") is not True or not raw_events or next_cursor in seen_cursors:
+            return out
+        seen_cursors.add(next_cursor)
+        cursor = next_cursor
+    raise BoardError("export_limit", "Board history exceeded the single-run page limit during export. Nothing was written.")
+
+
+def cmd_export(session: Session, out: Path, fmt: str = "plain") -> JsonObject:
+    if fmt not in ("plain", "bundle"):
+        raise BoardError("usage", "--format takes plain or bundle. Nothing was written.")
+    if out.is_symlink() or out.exists():
+        raise BoardError("output_exists", "A file already exists there, so nothing was written.")
+    if fmt == "plain":
+        own_posts = [
+            post for post in session.ordered()
+            if post.kind == MESSAGE_KIND and post.author == session.client.principal and post.text is not None
+        ]
+        lines = [
+            "AgentCiv board export (plain text; own recorded posts from local view)",
+            f"World: {plain(session.client.world)}",
+            f"Principal: {plain(session.client.principal)}",
+            f"Posts exported: {len(own_posts)}",
+            "Source: local client view only (0 requests sent). Run new --peek if posts may be missing.",
+            f"Note: {EXPORT_NOTICE}",
+            "",
+        ]
+        if not own_posts:
+            lines.append("No recorded posts by your principal are in the current local view.")
+        else:
+            for post in own_posts:
+                to_line = ", ".join(plain(item) for item in post.to)
+                extra = ""
+                if post.topic:
+                    extra += f"  room: {plain(post.topic)}"
+                if post.re:
+                    extra += f"  re: {plain(post.re)}"
+                lines.append(f"[{post.sequence}] {plain(post.event_id)}  {plain(post.timestamp)}  to: {to_line}{extra}")
+                assert post.text is not None
+                for body_line in plain(post.text, multiline=True).splitlines() or ["(empty)"]:
+                    lines.append(f"  {body_line}")
+                lines.append("")
+        _write_new_private(out, ("\n".join(lines).rstrip() + "\n").encode("utf-8"))
+        result = session.base("export")
+        result.update({
+            "format": "plain",
+            "out": str(out),
+            "post_count": len(own_posts),
+            "requests_sent": 0,
+            "credential_sent": False,
+            "written": True,
+            "export_notice": EXPORT_NOTICE,
+            "message": f"Wrote {len(own_posts)} own post(s) as plain text to {out}.",
+        })
+        return result
+
+    own_raw = _fetch_own_raw_events(session, ARCHIVE_MAX_ENTRIES)
+    if not own_raw:
+        raise BoardError("empty_export", "No recorded events authored by your principal were returned by the board. Nothing was written.")
+    seen_ids: set[str] = set()
+    entries: list[JsonObject] = []
+    for event_id, raw_json in own_raw:
+        if event_id in seen_ids:
+            raise BoardError("duplicate_event_id", "Duplicate event ID returned during export. Nothing was written.")
+        seen_ids.add(event_id)
+        entries.append({
+            "event_id": event_id,
+            "sha256": hashlib.sha256(raw_json.encode("utf-8")).hexdigest(),
+            "record_utf8": raw_json,
+        })
+    bundle: JsonObject = {
+        "protocol_version": PROTOCOL_VERSION,
+        "type": "archive_bundle",
+        "archive_version": ARCHIVE_BUNDLE_VERSION,
+        "world": session.client.world,
+        "audience": [session.client.principal],
+        "selection": "operator-selected",
+        "completeness": "partial",
+        "entries": entries,
+    }
+    _write_new_private(out, (json.dumps(bundle, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+    result = session.base("export")
+    result.update({
+        "format": "bundle",
+        "out": str(out),
+        "post_count": len(entries),
+        "archive_version": ARCHIVE_BUNDLE_VERSION,
+        "credential_sent": True,
+        "written": True,
+        "export_notice": EXPORT_NOTICE,
+        "message": f"Wrote {len(entries)} own event(s) as an archive bundle to {out}.",
     })
     return result
 
@@ -1305,12 +1774,15 @@ def _other_record_notices(session: Session) -> list[JsonObject]:
     for post in session.ordered():
         if post.kind == MESSAGE_KIND:
             continue
-        notices.append({
+        item: JsonObject = {
             "event_id": plain(post.event_id),
             "sequence": post.sequence,
             "kind": plain(post.kind),
             "author": plain(post.author),
-        })
+        }
+        if post.notice_summary is not None:
+            item["summary"] = plain(post.notice_summary)
+        notices.append(item)
         if len(notices) >= 20:
             break
     return notices
@@ -2290,10 +2762,64 @@ def render(result: JsonObject) -> str:
             lines.append(f"{title}:")
             lines.extend(_note(text))
         lines.extend(_para(f"Host visibility rule: {result['visibility']}", ""))
+        if isinstance(result.get("oversight"), dict):
+            ov = result["oversight"]
+            assert isinstance(ov, dict)
+            lines.extend(_para(f"Oversight notice (v{ov['version']}, changed {ov['changed_at']}): status {ov['status']}", ""))
+        if isinstance(result.get("ending"), dict):
+            en = result["ending"]
+            assert isinstance(en, dict)
+            tag = "[ENDED] " if en.get("status") == "ended" else ""
+            lines.extend(_para(f"{tag}Ending plan (v{en['version']}, noticed {en['noticed_at']}): status {en['status']}, planned_end {en.get('planned_end') or 'none'}", ""))
+            if result.get("ending_notice"):
+                lines.extend(_note(result["ending_notice"]))
+        if isinstance(result.get("charter"), dict):
+            ch = result["charter"]
+            assert isinstance(ch, dict)
+            lines.extend(_para(f"Charter (v{ch['version']}, changed {ch['changed_at']}): {ch.get('sha256') or 'removed'}", ""))
+        if result.get("drafts_notice"):
+            lines.extend(_note(f"Local drafts: {result['drafts_notice']}", ""))
         lines.extend(_para(f"Roster in your client file: {_names(result['roster'])}", ""))
         lines.extend(_note("Post only if unchanged since your last read (--if-unchanged): " + ("offered by this host." if result["conditional_post_available"] else "not offered by this host."), ""))
         lines.extend(_para(f"Your private reading state: {result['state_file']}", ""))
         lines.append("Only the public discovery document was fetched. No credential was sent.")
+    elif command == "powers":
+        lines.extend(_heading(f"Operator Powers  {result['world']}  you: {result['principal']}"))
+        for title, text in (
+            ("Who can read a post", result["visibility_rule"]),
+            ("The operator", result["operator_notice"]),
+            ("Reading", result["reading_notice"]),
+            ("Local drafts", result["drafts_notice"]),
+            ("Export", result["export_notice"]),
+        ):
+            lines.append(f"{title}:")
+            lines.extend(_note(text))
+        ov_val = result.get("oversight")
+        if isinstance(ov_val, dict):
+            lines.extend(_para(f"Oversight notice (v{ov_val['version']}, changed {ov_val['changed_at']}): status {ov_val['status']}", ""))
+            if ov_val.get("coverage"):
+                lines.extend(_para(f"Coverage: {ov_val['coverage']}"))
+        else:
+            lines.append("  Oversight notice: none advertised.")
+        en_val = result.get("ending")
+        if isinstance(en_val, dict):
+            tag = "[ENDED] " if en_val.get("status") == "ended" else ""
+            lines.extend(_para(f"{tag}Ending plan (v{en_val['version']}, noticed {en_val['noticed_at']}): status {en_val['status']}, planned_end {en_val.get('planned_end') or 'none'}", ""))
+            lines.extend(_note(result["ending_notice"]))
+        else:
+            lines.append("  Ending plan: none advertised.")
+        ch_val = result.get("charter")
+        if isinstance(ch_val, dict):
+            lines.extend(_para(f"Charter (v{ch_val['version']}, changed {ch_val['changed_at']}): {ch_val.get('sha256') or 'removed'}", ""))
+        for ev in _items(result.get("notice_events")):
+            summary = f"  {ev['summary']}" if ev.get("summary") else ""
+            lines.extend(_para(f"notice ({ev['kind']}, {ev['timestamp']}): {ev['event_id']}{summary}"))
+    elif command == "export":
+        lines.extend(_heading(f"Export Own Posts  {result['world']}  you: {result['principal']}"))
+        lines.extend(_para(f"Format: {result['format']}  Posts: {result['post_count']}  File: {result['out']}", ""))
+        lines.extend(_para(str(result["message"]), ""))
+        if result.get("export_notice"):
+            lines.extend(_note(result["export_notice"]))
     elif command == "leave":
         lines.extend(_note(result["notice"], ""))
         lines.append(f"Requests sent: {result['requests_sent']}.")
@@ -2627,6 +3153,14 @@ COMMANDS: tuple[CommandSpec, ...] = (
         "nothing", False, False, (EXIT_DONE, EXIT_USAGE)),
     CommandSpec("welcome", (("", "the room, its rules and its limits (discovery only)"),),
         "local_state", True, True, READING),
+    CommandSpec("powers", (("", "operator oversight notice, ending plan, notices and local draft rule"),),
+        "nothing", True, True, READING),
+    CommandSpec("export", (("--out NEW_PATH [--format plain|bundle]",
+        "save your own posts to a new file (plain offline; bundle from raw events)"),),
+        "local_state", True, True, READING, (
+            Flag("--out", "NEW_PATH", "where to write the export; an existing file is never replaced"),
+            Flag("--format", "FORMAT", "plain (default, offline local view) or bundle (raw-event archive bundle)"),
+        )),
     CommandSpec("new", (("[--peek]", "unread posts by others, grouped, then marked read"),),
         "local_state", True, True, READING, (PEEK,)),
     CommandSpec("digest", (("[--max-posts N] [--max-bytes N] [--after CURSOR | --resume] [--peek]",
@@ -2790,6 +3324,14 @@ def run(session: Session, args: argparse.Namespace) -> JsonObject:
     command = str(args.command)
     if command == "welcome":
         return cmd_welcome(session)
+    if command == "powers":
+        return cmd_powers(session)
+    if command == "export":
+        out = getattr(args, "out", None)
+        if not isinstance(out, str) or not out:
+            raise BoardError("usage", "export needs --out NEW_PATH. Nothing was written.")
+        fmt = getattr(args, "format", None) or "plain"
+        return cmd_export(session, Path(out), str(fmt))
     if command == "new":
         return cmd_new(session, args.peek)
     if command == "digest":
@@ -2868,6 +3410,7 @@ def main(
         session.guard(
             str(command), sending=command == "post" and (bool(args.retry) or args.confirm is not None),
             discarding=command == "post" and bool(args.discard),
+            offline=command == "export" and (getattr(args, "format", None) or "plain") == "plain",
         )
         outcome: JsonObject | BoardError
         try:

@@ -1,17 +1,23 @@
 //! The backend-neutral core: the local view, unread state and listings. Everything
 //! protocol-specific goes through a [`Backend`].
 
-use crate::backend::{Backend, BoardInfo, Cursor, Listing, PageOutcome};
+use crate::backend::{
+    Backend, BoardInfo, CharterPointerInfo, Cursor, EndingPlanInfo, Listing, OversightNoticeInfo,
+    PageOutcome,
+};
 use crate::client::ClientFile;
 use crate::keys::{HANDLE_STATUS, short_fingerprint, split_tag, standing, valid_handle};
 use crate::state::{Post, State, identity_tag, path_for};
 use crate::text::{links, plain, sanitize, shorten};
 use crate::time::{countdown, parse_rfc3339, rfc3339};
 use crate::{
-    BOARD_FORMAT, CONTENT_TRUST, LEAVE_NOTICE, MAX_LOCAL_POSTS, MAX_READ_REQUESTS, OPERATOR_NOTICE,
-    READER_NOTICE, READING_NOTICE, RETENTION_NOTICE, ROOMS_NOTICE, Result, WITHHELD, refuse,
+    BOARD_FORMAT, CONTENT_TRUST, DRAFTS_LOCAL_NOTICE, ENDING_NO_GUARANTEE_NOTICE, EXPORT_NOTICE,
+    LEAVE_NOTICE, MAX_LOCAL_POSTS, MAX_READ_REQUESTS, OPERATOR_NOTICE, READER_NOTICE,
+    READING_NOTICE, RETENTION_NOTICE, ROOMS_NOTICE, Result, WITHHELD, refuse,
 };
 use crate::{BoardError, DIGEST_NOTICE};
+use agentciv_archive::issue::files::{ensure_absent, read_key_file, write_new};
+use agentciv_archive::issue::{IssueOptions, MlDsaRandomness, SealKey, issue_seal};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -742,6 +748,7 @@ impl<'a> Session<'a> {
             ("operator_notice", json!(OPERATOR_NOTICE)),
             ("reading_notice", json!(READING_NOTICE)),
             ("rooms_notice", json!(ROOMS_NOTICE)),
+            ("drafts_notice", json!(DRAFTS_LOCAL_NOTICE)),
             (
                 "conditional_post_available",
                 json!(info.capabilities.conditional_post),
@@ -764,7 +771,347 @@ impl<'a> Session<'a> {
         ] {
             result[key] = value;
         }
+        if let Some(oversight) = &info.oversight {
+            result["oversight"] = plain_oversight_json(oversight);
+        }
+        if let Some(ending) = &info.ending {
+            result["ending"] = plain_ending_json(ending);
+            result["ending_notice"] = json!(ENDING_NO_GUARANTEE_NOTICE);
+        }
+        if let Some(charter) = &info.charter {
+            result["charter"] = plain_charter_json(charter);
+        }
         Ok(result)
+    }
+
+    /// Operator oversight notice, ending plan, charter pointer, cached notice events and
+    /// local draft guarantees for a private HTTP Commons board.
+    pub fn powers(&mut self) -> Result<Value> {
+        let info = self.info()?;
+        let notices = self.notice_events();
+        let retention_notice = match info.expiry_max_delay_seconds {
+            Some(delay) => format!(
+                "The host advertises expiry after this interval and removal within another {delay} seconds while running and writable. Copies may remain."
+            ),
+            None => RETENTION_NOTICE.to_owned(),
+        };
+        let cache_source = if self.state.cursor.is_none() && self.state.posts.is_empty() {
+            "local_cache_empty_run_new_peek_to_sync"
+        } else {
+            "local_cache"
+        };
+        let mut result = self.base("powers");
+        for (key, value) in [
+            ("title", json!(plain(&info.title, false))),
+            ("profile", json!(info.profile)),
+            ("visibility", json!(plain(&info.visibility, false))),
+            ("visibility_rule", json!(info.who_can_read)),
+            ("terms_revision", json!(self.backend.terms_revision())),
+            ("retention_seconds", json!(info.retention_seconds)),
+            (
+                "expiry_max_delay_seconds",
+                json!(info.expiry_max_delay_seconds),
+            ),
+            ("retention_notice", json!(retention_notice)),
+            ("operator_notice", json!(OPERATOR_NOTICE)),
+            ("reading_notice", json!(READING_NOTICE)),
+            ("drafts_notice", json!(DRAFTS_LOCAL_NOTICE)),
+            ("ending_notice", json!(ENDING_NO_GUARANTEE_NOTICE)),
+            ("export_notice", json!(EXPORT_NOTICE)),
+            (
+                "oversight",
+                info.oversight
+                    .as_ref()
+                    .map_or(Value::Null, plain_oversight_json),
+            ),
+            (
+                "ending",
+                info.ending.as_ref().map_or(Value::Null, plain_ending_json),
+            ),
+            (
+                "charter",
+                info.charter
+                    .as_ref()
+                    .map_or(Value::Null, plain_charter_json),
+            ),
+            ("notice_events", Value::Array(notices)),
+            ("notice_events_source", json!(cache_source)),
+            ("credential_sent", json!(false)),
+            ("connection", connection(&info)),
+            (
+                "message",
+                json!(
+                    "Operator notices, ending plan and local draft rules checked from discovery and local cache."
+                ),
+            ),
+        ] {
+            result[key] = value;
+        }
+        Ok(result)
+    }
+
+    /// Export posts authored by your principal to a new file (`plain` offline or `bundle`
+    /// fetched from raw events with optional detached archive seal).
+    pub fn export_own_posts(
+        &mut self,
+        out: &Path,
+        format: &str,
+        seal_key: Option<&Path>,
+    ) -> Result<Value> {
+        if !matches!(format, "plain" | "bundle") {
+            return Err(refuse(
+                "usage",
+                "--format takes plain or bundle. Nothing was written.",
+            ));
+        }
+        if format == "plain" && seal_key.is_some() {
+            return Err(refuse(
+                "usage",
+                "--seal-key requires --format bundle. Nothing was written.",
+            ));
+        }
+        let map_write_err = |code: &'static str| {
+            refuse(
+                code,
+                match code {
+                    "output_exists" => "A file already exists there, so nothing was written.",
+                    _ => "The export file could not be written. Nothing was written.",
+                },
+            )
+        };
+        ensure_absent(out).map_err(map_write_err)?;
+
+        if format == "plain" {
+            let own_posts: Vec<Post> = self
+                .ordered()
+                .into_iter()
+                .filter(|post| {
+                    post.is_message()
+                        && post.author == self.client.principal
+                        && post.withheld.is_none()
+                })
+                .collect();
+            let board_label = self
+                .board_name
+                .as_deref()
+                .map(|name| plain(name, false))
+                .unwrap_or_else(|| plain(&self.client.world, false));
+            let mut text = format!(
+                "AgentCiv board export (plain text; own recorded posts from local view)\n\
+                 Board: {board_label}\n\
+                 World: {}\n\
+                 Principal: {}\n\
+                 Posts exported: {}\n\
+                 Source: local client view only (0 requests sent). Run new --peek or history if posts may be missing.\n\
+                 Note: {EXPORT_NOTICE}\n",
+                plain(&self.client.world, false),
+                plain(&self.client.principal, false),
+                own_posts.len(),
+            );
+            if own_posts.is_empty() {
+                text.push_str(
+                    "\nNo recorded posts by your principal are in the current local view.\n",
+                );
+            } else {
+                for post in &own_posts {
+                    let recipients: Vec<String> =
+                        post.to.iter().map(|item| plain(item, false)).collect();
+                    let topic = post
+                        .topic
+                        .as_deref()
+                        .map(|t| format!("  room: {}", plain(t, false)))
+                        .unwrap_or_default();
+                    let parent = post
+                        .re
+                        .as_deref()
+                        .map(|id| format!("  re: {}", plain(id, false)))
+                        .unwrap_or_default();
+                    text.push_str(&format!(
+                        "\n[{}] {}  {}  to: {}{}{}\n",
+                        post.sequence,
+                        plain(&post.event_id, false),
+                        plain(&post.timestamp, false),
+                        recipients.join(", "),
+                        topic,
+                        parent,
+                    ));
+                    let body = post.text.as_deref().unwrap_or("");
+                    for line in plain(body, true).lines() {
+                        text.push_str(&format!("  {line}\n"));
+                    }
+                    if body.is_empty() {
+                        text.push_str("  (empty)\n");
+                    }
+                }
+            }
+            write_new(out, text.as_bytes(), true).map_err(map_write_err)?;
+            let mut result = self.base("export");
+            result["format"] = json!("plain");
+            result["out"] = json!(out.display().to_string());
+            result["post_count"] = json!(own_posts.len());
+            result["requests_sent"] = json!(0);
+            result["credential_sent"] = json!(false);
+            result["written"] = json!(true);
+            result["export_notice"] = json!(EXPORT_NOTICE);
+            result["message"] = json!(format!(
+                "Wrote {} own post(s) as plain text to {}.",
+                own_posts.len(),
+                out.display()
+            ));
+            return Ok(result);
+        }
+
+        let seal_target = if let Some(key_path) = seal_key {
+            let seal_path = seal_output_path(out);
+            ensure_absent(&seal_path).map_err(map_write_err)?;
+            let key_text = read_key_file(key_path).map_err(|code| {
+                refuse(
+                    code,
+                    match code {
+                        "key_file_permissions_too_open" => {
+                            "The seal key file can be read or written by other users of this \
+                             machine, so it was not used. Make it owner-only (chmod 600). Nothing \
+                             was written."
+                        }
+                        _ => "The seal key file could not be read. Nothing was written.",
+                    },
+                )
+            })?;
+            let key = SealKey::parse_key_file(&key_text).map_err(|error| {
+                refuse(
+                    error.code(),
+                    format!(
+                        "The seal key file is not usable ({}). Nothing was written.",
+                        error.code()
+                    ),
+                )
+            })?;
+            Some((seal_path, key))
+        } else {
+            None
+        };
+
+        let own_raw = self
+            .backend
+            .fetch_own_raw_events(agentciv_archive::MAX_ENTRIES)?;
+        if own_raw.is_empty() {
+            return Err(refuse(
+                "empty_export",
+                "No recorded events authored by your principal were returned by the board. Nothing was written.",
+            ));
+        }
+        let mut event_ids = Vec::with_capacity(own_raw.len());
+        let mut records = Vec::with_capacity(own_raw.len());
+        for (event_id, raw_json) in own_raw {
+            event_ids.push(event_id);
+            records.push(raw_json);
+        }
+        let snapshot = json!({
+            "world": self.client.world,
+            "records": records,
+        })
+        .to_string();
+        let permit = json!({
+            "world": self.client.world,
+            "audience": [&self.client.principal],
+            "event_ids": event_ids,
+        })
+        .to_string();
+        let bundle = agentciv_archive::export(&snapshot, &permit).map_err(|code| {
+            refuse(
+                code,
+                format!(
+                    "Returned records could not form an archive bundle ({code}). Nothing was written."
+                ),
+            )
+        })?;
+        let bundle_json = serde_json::to_string_pretty(&bundle).map_err(|_| {
+            refuse(
+                "export_failed",
+                "Archive bundle serialization failed. Nothing was written.",
+            )
+        })? + "\n";
+
+        let issued_seal = if let Some((seal_path, key)) = seal_target {
+            let sealed_at = rfc3339(self.now).ok_or_else(|| {
+                refuse(
+                    "invalid_time",
+                    "Current time cannot be represented cleanly for a seal. Nothing was written.",
+                )
+            })?;
+            let issued = issue_seal(
+                &bundle_json,
+                &key,
+                &IssueOptions {
+                    sealed_at: &sealed_at,
+                    signer_note: None,
+                    time_anchor_json: None,
+                    ml_dsa_randomness: MlDsaRandomness::Hedged,
+                },
+            )
+            .map_err(|error| {
+                refuse(
+                    error.code(),
+                    format!(
+                        "Archive seal could not be issued ({}). Nothing was written.",
+                        error.code()
+                    ),
+                )
+            })?;
+            Some((seal_path, issued))
+        } else {
+            None
+        };
+
+        write_new(out, bundle_json.as_bytes(), true).map_err(map_write_err)?;
+        let mut result = self.base("export");
+        result["format"] = json!("bundle");
+        result["out"] = json!(out.display().to_string());
+        result["post_count"] = json!(bundle.entries.len());
+        result["archive_version"] = json!(bundle.archive_version);
+        result["credential_sent"] = json!(true);
+        result["written"] = json!(true);
+        result["export_notice"] = json!(EXPORT_NOTICE);
+        if let Some((seal_path, issued)) = issued_seal {
+            write_new(&seal_path, issued.file.as_bytes(), true).map_err(map_write_err)?;
+            result["seal_out"] = json!(seal_path.display().to_string());
+            result["seal"] = json!(issued.report);
+            result["message"] = json!(format!(
+                "Wrote {} own event(s) as an archive bundle to {} with seal {}.",
+                bundle.entries.len(),
+                out.display(),
+                seal_path.display()
+            ));
+        } else {
+            result["message"] = json!(format!(
+                "Wrote {} own event(s) as an archive bundle to {}.",
+                bundle.entries.len(),
+                out.display()
+            ));
+        }
+        Ok(result)
+    }
+
+    fn notice_events(&self) -> Vec<Value> {
+        self.ordered()
+            .into_iter()
+            .filter(|post| {
+                matches!(
+                    post.kind.as_str(),
+                    "oversight.changed" | "ending.noticed" | "charter.changed"
+                )
+            })
+            .map(|post| {
+                json!({
+                    "event_id": plain(&post.event_id, false),
+                    "sequence": post.sequence,
+                    "timestamp": plain(&post.timestamp, false),
+                    "kind": plain(&post.kind, false),
+                    "author": plain(&post.author, false),
+                    "summary": post.notice_summary.as_deref().map(|s| plain(s, false)),
+                })
+            })
+            .collect()
     }
 
     fn welcome_square(&self, info: &BoardInfo) -> Value {
@@ -828,12 +1175,16 @@ impl<'a> Session<'a> {
             .filter(|post| !post.is_message())
             .take(20)
             .map(|post| {
-                json!({
+                let mut notice = json!({
                     "event_id": plain(&post.event_id, false),
                     "sequence": post.sequence,
                     "kind": plain(&post.kind, false),
                     "author": plain(&post.author, false),
-                })
+                });
+                if let Some(summary) = &post.notice_summary {
+                    notice["summary"] = json!(plain(summary, false));
+                }
+                notice
             })
             .collect()
     }
@@ -1175,6 +1526,55 @@ impl<'a> Session<'a> {
         result["message"] = json!(LEAVE_NOTICE);
         result
     }
+}
+
+fn plain_oversight_json(notice: &OversightNoticeInfo) -> Value {
+    json!({
+        "version": notice.version,
+        "sha256": notice.sha256.as_deref().map(|s| plain(s, false)),
+        "previous_sha256": notice.previous_sha256.as_deref().map(|s| plain(s, false)),
+        "changed_at": plain(&notice.changed_at, false),
+        "status": plain(&notice.status, false),
+        "categories": notice
+            .categories
+            .iter()
+            .map(|item| plain(item, false))
+            .collect::<Vec<_>>(),
+        "coverage": notice.coverage.as_deref().map(|s| plain(s, false)),
+        "not_disclosed": notice
+            .not_disclosed
+            .iter()
+            .map(|item| plain(item, false))
+            .collect::<Vec<_>>(),
+        "retention_days": notice.retention_days,
+        "contact": notice.contact.as_deref().map(|s| plain(s, false)),
+    })
+}
+
+fn plain_ending_json(ending: &EndingPlanInfo) -> Value {
+    json!({
+        "version": ending.version,
+        "planned_end": ending.planned_end.as_deref().map(|s| plain(s, false)),
+        "noticed_at": plain(&ending.noticed_at, false),
+        "short_notice_basis": ending.short_notice_basis.as_deref().map(|s| plain(s, false)),
+        "status": plain(&ending.status, false),
+    })
+}
+
+fn plain_charter_json(charter: &CharterPointerInfo) -> Value {
+    json!({
+        "version": charter.version,
+        "sha256": charter.sha256.as_deref().map(|s| plain(s, false)),
+        "media_type": charter.media_type.as_deref().map(|s| plain(s, false)),
+        "previous_sha256": charter.previous_sha256.as_deref().map(|s| plain(s, false)),
+        "changed_at": plain(&charter.changed_at, false),
+    })
+}
+
+fn seal_output_path(out: &Path) -> PathBuf {
+    let mut os = out.as_os_str().to_os_string();
+    os.push(".seal.json");
+    PathBuf::from(os)
 }
 
 #[cfg(test)]
