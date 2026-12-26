@@ -1461,17 +1461,11 @@ impl Backend for HttpCommons<'_> {
                 "The host sent a malformed room descriptor list.",
             )
         })?;
-        if parsed
+        parsed
             .rooms
-            .iter()
-            .any(|room| !valid_room_id(&room.room_id))
-        {
-            return Err(refuse(
-                "invalid_room_descriptor",
-                "The host returned a room with an invalid room_id.",
-            ));
-        }
-        Ok(parsed.rooms)
+            .into_iter()
+            .map(validate_room_descriptor)
+            .collect()
     }
 
     fn get_room(&mut self, room_id: &str) -> Result<HostedRoomDescriptor> {
@@ -1650,16 +1644,64 @@ impl Backend for HttpCommons<'_> {
         })?;
         let op_type = payload["type"].take();
         if op_type == "room.decline" && body["declined"] == true {
-            let room_id = body["room_id"].as_str().unwrap_or_default().to_owned();
+            let room_id = checked_room_id(&body)?;
             return Ok(RoomOpResult::Declined { room_id });
         }
         if op_type == "room.leave" && body["left"] == true {
-            let room_id = body["room_id"].as_str().unwrap_or_default().to_owned();
+            let room_id = checked_room_id(&body)?;
             return Ok(RoomOpResult::Left { room_id });
         }
         let room = self.parse_room_value(body.get("room").cloned())?;
         Ok(RoomOpResult::Room(Box::new(room)))
     }
+}
+
+fn checked_room_id(body: &Value) -> Result<String> {
+    body["room_id"]
+        .as_str()
+        .filter(|id| valid_room_id(id))
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            refuse(
+                "invalid_room_descriptor",
+                "The host returned a room with an invalid room_id.",
+            )
+        })
+}
+
+fn validate_room_descriptor(room: HostedRoomDescriptor) -> Result<HostedRoomDescriptor> {
+    if !valid_room_id(&room.room_id) {
+        return Err(refuse(
+            "invalid_room_descriptor",
+            "The host returned a room with an invalid room_id.",
+        ));
+    }
+    if !matches!(
+        room.history_visibility.as_str(),
+        "addressed_at_send_time" | "shared_from_join"
+    ) {
+        return Err(refuse(
+            "invalid_room_descriptor",
+            "The host returned a room with an invalid history_visibility.",
+        ));
+    }
+    if room.revision == 0 {
+        return Err(refuse(
+            "invalid_room_descriptor",
+            "The host returned a room with an invalid revision.",
+        ));
+    }
+    if room
+        .members
+        .iter()
+        .any(|member| !matches!(member.role.as_str(), "steward" | "member"))
+    {
+        return Err(refuse(
+            "invalid_room_descriptor",
+            "The host returned a room member with an invalid role.",
+        ));
+    }
+    Ok(room)
 }
 
 impl HttpCommons<'_> {
@@ -1686,13 +1728,7 @@ impl HttpCommons<'_> {
                 "The host returned a malformed room descriptor.",
             )
         })?;
-        if !valid_room_id(&parsed.room_id) {
-            return Err(refuse(
-                "invalid_room_descriptor",
-                "The host returned a room with an invalid room_id.",
-            ));
-        }
-        Ok(parsed)
+        validate_room_descriptor(parsed)
     }
 
     fn room_failure(&self, status: u16, raw: &[u8]) -> BoardError {
@@ -1908,5 +1944,97 @@ mod tests {
             error.message
         );
         assert!(!error.message.contains("civ:"), "{}", error.message);
+    }
+
+    fn rooms_discovery_body(visibility: &str) -> (u16, String) {
+        (
+            200,
+            json!({
+                "type": "world",
+                "profile": PROFILE,
+                "id": "civ:x",
+                "title": "Rooms",
+                "capabilities": ["events.read", "messages.submit", ROOMS_CAPABILITY],
+                "endpoints": {
+                    "events": "https://board.example/events",
+                    "submit": "https://board.example/submit",
+                    "rooms": "https://board.example/rooms"
+                },
+                "history": {"visibility": visibility},
+                "limits": {}
+            })
+            .to_string(),
+        )
+    }
+
+    fn sample_room_json(history_visibility: &str, role: &str, revision: u64) -> Value {
+        json!({
+            "room_id": "room:00112233445566778899aabb",
+            "world": "civ:x",
+            "name": "Room One",
+            "description": null,
+            "history_visibility": history_visibility,
+            "archived": false,
+            "members": [{"principal": "agent:a", "role": role}],
+            "invited": [],
+            "created_by": "agent:a",
+            "created_at": "2026-12-20T00:00:00Z",
+            "updated_at": "2026-12-20T00:00:00Z",
+            "revision": revision
+        })
+    }
+
+    #[test]
+    fn room_descriptor_rejects_invalid_history_visibility_role_and_zero_revision() {
+        let valid_rid = "room:00112233445566778899aabb";
+        let cases = [
+            sample_room_json("\x1b[31mretroactive", "steward", 1),
+            sample_room_json("retroactive", "steward", 1),
+            sample_room_json("addressed_at_send_time", "\x1b[31madmin", 1),
+            sample_room_json("addressed_at_send_time", "owner", 1),
+            sample_room_json("shared_from_join", "member", 0),
+        ];
+        for bad in cases {
+            let wire_get = Answers(RefCell::new(vec![
+                rooms_discovery_body("addressed"),
+                (200, bad.to_string()),
+            ]));
+            let mut backend_get = HttpCommons::new(client(), None, &wire_get);
+            let err_get = backend_get.get_room(valid_rid).unwrap_err();
+            assert_eq!(err_get.code, "invalid_room_descriptor", "{bad}");
+
+            let wire_list = Answers(RefCell::new(vec![
+                rooms_discovery_body("addressed"),
+                (200, json!({"rooms": [bad]}).to_string()),
+            ]));
+            let mut backend_list = HttpCommons::new(client(), None, &wire_list);
+            let err_list = backend_list.list_rooms().unwrap_err();
+            assert_eq!(err_list.code, "invalid_room_descriptor");
+        }
+
+        let bad_decline = Answers(RefCell::new(vec![
+            rooms_discovery_body("addressed"),
+            (
+                200,
+                json!({"declined": true, "room_id": "\x1b[31mbad"}).to_string(),
+            ),
+        ]));
+        let mut backend_dec = HttpCommons::new(client(), None, &bad_decline);
+        assert_eq!(
+            backend_dec
+                .room_operation(RoomOp::Decline { room_id: valid_rid })
+                .unwrap_err()
+                .code,
+            "invalid_room_descriptor"
+        );
+    }
+
+    #[test]
+    fn non_addressed_visibility_keeps_rooms_v1_disabled_even_when_advertised() {
+        let wire = Answers(RefCell::new(vec![rooms_discovery_body("members")]));
+        let mut backend = HttpCommons::new(client(), None, &wire);
+        let info = backend.discover().unwrap();
+        assert!(!info.capabilities.persistent_rooms);
+        assert_eq!(backend.list_rooms().unwrap_err().code, "rooms_unavailable");
     }
 }

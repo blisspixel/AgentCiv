@@ -2525,5 +2525,118 @@ class DisabledRoomsTests(BoardCase):
         self.assertEqual((c_err, json.loads(raw_err)["code"]), (board.EXIT_REFUSED, "rooms_unavailable"))
 
 
+class RoomValidationAndVisibilityParityTests(unittest.TestCase):
+    def _sample_room(self, history_visibility: str, role: str, revision: int) -> JsonObject:
+        return {
+            "room_id": "room:00112233445566778899aabb",
+            "world": WORLD,
+            "name": "Room One",
+            "description": None,
+            "history_visibility": history_visibility,
+            "archived": False,
+            "members": [{"principal": WRITER, "role": role}],
+            "invited": [],
+            "created_by": WRITER,
+            "created_at": "2026-12-20T00:00:00Z",
+            "updated_at": "2026-12-20T00:00:00Z",
+            "revision": revision,
+        }
+
+    def _session(self, root: Path, visibility: str, responses: dict[str, tuple[int, JsonObject]]) -> board.Session:
+        class MockRoomsTransport(board.Transport):
+            def request(
+                self, method: str, url: str, *, token: str | None = None, body: bytes | None = None,
+                headers: Mapping[str, str] | None = None,
+            ) -> tuple[int, bytes]:
+                parts = urllib.parse.urlsplit(url)
+                if parts.path == board.DISCOVERY_PATH:
+                    return 200, json.dumps({
+                        "protocol_version": board.PROTOCOL_VERSION,
+                        "type": "world",
+                        "profile": board.PROFILE,
+                        "id": WORLD,
+                        "title": "Rooms Parity",
+                        "capabilities": ["events.read", "messages.submit", board.ROOMS_CAPABILITY],
+                        "endpoints": {
+                            "events": "https://board.example/events",
+                            "submit": "https://board.example/submit",
+                            "rooms": "https://board.example/rooms",
+                        },
+                        "history": {"visibility": visibility, "retention_seconds": 3600},
+                        "limits": {"max_payload_bytes": 4096},
+                    }).encode("utf-8")
+                if parts.path.startswith("/events"):
+                    return 200, json.dumps({
+                        "protocol_version": board.PROTOCOL_VERSION,
+                        "type": "event_page",
+                        "world": WORLD,
+                        "events": [],
+                        "next_cursor": "c1",
+                        "has_more": False,
+                    }).encode("utf-8")
+                key = f"{method} {parts.path}"
+                if key in responses:
+                    status, payload = responses[key]
+                    return status, json.dumps(payload).encode("utf-8")
+                raise AssertionError(f"unexpected {key}")
+
+        root.mkdir(parents=True, exist_ok=True)
+        cfg = root / "client.json"
+        cfg.write_text(json.dumps({
+            "origin": "https://board.example",
+            "world": WORLD,
+            "principal": WRITER,
+            "token": "secret-tok",
+            "members": ROSTER,
+        }), encoding="utf-8")
+        return board.Session(board.load_client(cfg), root / "state", MockRoomsTransport(), board.Clock())
+
+    def test_invalid_room_descriptors_fail_closed(self) -> None:
+        valid_rid = "room:00112233445566778899aabb"
+        cases = [
+            self._sample_room("\x1b[31mretroactive", "steward", 1),
+            self._sample_room("retroactive", "steward", 1),
+            self._sample_room("addressed_at_send_time", "\x1b[31madmin", 1),
+            self._sample_room("addressed_at_send_time", "owner", 1),
+            self._sample_room("shared_from_join", "member", 0),
+        ]
+        for idx, bad in enumerate(cases):
+            with tempfile.TemporaryDirectory() as tmp:
+                s_get = self._session(Path(tmp) / f"g{idx}", "addressed", {f"GET /rooms/{valid_rid}": (200, bad)})
+                with self.assertRaises(board.BoardError) as ctx_get:
+                    board.get_room(s_get, valid_rid)
+                self.assertEqual(ctx_get.exception.code, "invalid_room_descriptor")
+
+                s_list = self._session(Path(tmp) / f"l{idx}", "addressed", {"GET /rooms": (200, {"rooms": [bad]})})
+                with self.assertRaises(board.BoardError) as ctx_list:
+                    board.list_rooms(s_list)
+                self.assertEqual(ctx_list.exception.code, "invalid_room_descriptor")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            s_dec = self._session(
+                Path(tmp),
+                "addressed",
+                {"POST /rooms": (200, {"declined": True, "room_id": "\x1b[31mbad"})},
+            )
+            with self.assertRaises(board.BoardError) as ctx_dec:
+                board.cmd_room_op(s_dec, {"type": "room.decline", "room_id": valid_rid})
+            self.assertEqual(ctx_dec.exception.code, "invalid_room_descriptor")
+
+    def test_members_visibility_host_advertising_rooms_keeps_rooms_v1_off(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # Mock transport fails via AssertionError if /rooms is ever requested.
+            session = self._session(Path(tmp), "members", {})
+            world = session.world()
+            self.assertIsNone(world.rooms_url)
+            welcome = board.cmd_welcome(session)
+            self.assertIs(welcome["rooms_v1"], False)
+            rooms = board.cmd_rooms(session)
+            self.assertIs(rooms["rooms_v1"], False)
+            self.assertEqual(rooms["hosted_rooms"], [])
+            with self.assertRaises(board.BoardError) as ctx:
+                board.cmd_room_by_id(session, "room:00112233445566778899aabb")
+            self.assertEqual(ctx.exception.code, "rooms_unavailable")
+
+
 if __name__ == "__main__":
     unittest.main()

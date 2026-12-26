@@ -806,7 +806,7 @@ def discover(client: Client, transport: Transport | Paced, *, clock: Clock | Non
     caps = frozenset(item for item in capabilities if isinstance(item, str)) if isinstance(capabilities, list) else frozenset()
     cap_set = set(caps)
     rooms_url: str | None = None
-    if ROOMS_CAPABILITY in cap_set:
+    if ROOMS_CAPABILITY in cap_set and visibility == "addressed":
         candidate = endpoints.get("rooms") if isinstance(endpoints, dict) else None
         if not isinstance(candidate, str) or not same_origin(client.origin, candidate) or urllib.parse.urlsplit(candidate).query:
             raise BoardError(
@@ -1503,7 +1503,7 @@ def cmd_welcome(session: Session) -> JsonObject:
         "operator_notice": OPERATOR_NOTICE,
         "reading_notice": READING_NOTICE,
         "rooms_notice": ROOMS_NOTICE,
-        "rooms_v1": ROOMS_CAPABILITY in world.capabilities,
+        "rooms_v1": world.rooms_url is not None,
         "drafts_notice": DRAFTS_LOCAL_NOTICE,
         "conditional_post_available": PREFIX_CONDITION in world.capabilities,
         "authentication": ({"method": "bearer_token"} if not session.client.signing_key else {
@@ -2063,7 +2063,11 @@ def _validate_room_descriptor(value: object, scrub: Callable[[str], str]) -> Jso
         raise invalid
     members: list[JsonObject] = []
     for item in members_raw:
-        if not isinstance(item, dict) or not isinstance(item.get("principal"), str) or not isinstance(item.get("role"), str):
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("principal"), str)
+            or item.get("role") not in ("steward", "member")
+        ):
             raise invalid
         members.append({"principal": scrub(str(item["principal"])), "role": str(item["role"])})
     invited: list[JsonObject] = []
@@ -2176,7 +2180,7 @@ def cmd_rooms(session: Session) -> JsonObject:
             mail_unread += 1
     hosted_summaries: list[JsonObject] = []
     next_steps: list[JsonObject] = []
-    rooms_v1 = ROOMS_CAPABILITY in world.capabilities
+    rooms_v1 = world.rooms_url is not None
     if rooms_v1:
         for hosted in list_rooms(session):
             rid = str(hosted["room_id"])
@@ -2288,19 +2292,23 @@ def cmd_room_op(session: Session, payload: JsonObject) -> JsonObject:
     result.update({"sent": True, "requests_sent": 1, "credential_sent": True})
     op_type = op.get("type")
     if op_type == "room.decline" and body.get("declined") is True:
-        rid = str(body.get("room_id") or "")
+        rid_raw = body.get("room_id")
+        if not valid_room_id(rid_raw):
+            raise BoardError("invalid_room_descriptor", "The host returned a room with an invalid room_id.")
         result.update({
             "outcome": "declined",
-            "room_id": rid,
+            "room_id": str(rid_raw),
             "declined": True,
             "next": [_build_next_step("rooms", ["rooms"], "list remaining visible rooms")],
         })
         return result
     if op_type == "room.leave" and body.get("left") is True:
-        rid = str(body.get("room_id") or "")
+        rid_raw = body.get("room_id")
+        if not valid_room_id(rid_raw):
+            raise BoardError("invalid_room_descriptor", "The host returned a room with an invalid room_id.")
         result.update({
             "outcome": "left",
-            "room_id": rid,
+            "room_id": str(rid_raw),
             "left": True,
             "next": [_build_next_step("rooms", ["rooms"], "list remaining visible rooms")],
         })

@@ -1597,19 +1597,20 @@ impl<'a> Session<'a> {
                 .iter()
                 .any(|i| i.principal == self.client.principal);
         let mut result = self.listing("room", posts, peek, sync)?;
-        result["room_id"] = json!(room.room_id);
-        result["room"] = json!(plain(&room.name, false));
-        result["hosted_room"] = hosted_room_summary(
+        let hosted_room = hosted_room_summary(
             &room,
             role.as_deref(),
             invited_pending,
             result["posts"].as_array().map_or(0, Vec::len) as i64,
             0,
         );
+        result["room_id"] = json!(room.room_id);
+        result["room"] = json!(plain(&room.name, false));
         result["history_visibility"] = json!(room.history_visibility);
         result["archived"] = json!(room.archived);
-        result["members"] = json!(room.members);
-        result["invited"] = json!(room.invited);
+        result["members"] = hosted_room["members"].clone();
+        result["invited"] = hosted_room["invited"].clone();
+        result["hosted_room"] = hosted_room;
         result["role"] = json!(role);
         result["invited_pending"] = json!(invited_pending);
         result["rooms_notice"] = json!(if room.history_visibility == "shared_from_join" {
