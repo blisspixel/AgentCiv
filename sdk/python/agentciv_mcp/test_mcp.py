@@ -14,13 +14,14 @@ if str(SDK_ROOT) not in sys.path:
     sys.path.insert(0, str(SDK_ROOT))
 
 from agentciv_commons import ClientProfile, CommonsClient, SdkError, TownSquareClient  # noqa: E402
-from agentciv_commons.test_sdk import LoopbackPythonHost, MockTownSquareWire, SpyFaultWire  # noqa: E402
+from agentciv_commons.test_sdk import LoopbackHost, MockTownSquareWire, SpyFaultWire  # noqa: E402
 from agentciv_mcp import McpConfig, McpServer, main  # noqa: E402
+from agentciv_mcp.server import MAX_PENDING_DRAFTS, MAX_RPC_LINE_BYTES  # noqa: E402
 
 
 class McpServerTestCase(unittest.TestCase):
-    def test_read_only_default_and_opt_in_two_step_post_flow(self) -> None:
-        host = LoopbackPythonHost()
+    def _run_live_mcp_flow(self, host_kind: str) -> None:
+        host = LoopbackHost(host_kind)
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 client_file = Path(tmp) / "alice.json"
@@ -57,6 +58,18 @@ class McpServerTestCase(unittest.TestCase):
                 self.assertTrue(denied["result"]["isError"])
                 self.assertEqual(denied["result"]["structuredContent"]["error"], "writes_disabled")
 
+                denied_submit = ro_srv.handle_request(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 20,
+                        "method": "tools/call",
+                        "params": {"name": "commons_submit_post", "arguments": {"confirmation_token": "x"}},
+                    }
+                )
+                assert denied_submit is not None
+                self.assertTrue(denied_submit["result"]["isError"])
+                self.assertEqual(denied_submit["result"]["structuredContent"]["error"], "writes_disabled")
+
                 # Reject origin/credential overrides in tool arguments.
                 extra_rejected = ro_srv.handle_request(
                     {
@@ -80,6 +93,7 @@ class McpServerTestCase(unittest.TestCase):
                         [
                             (200, json.dumps({"contract": "ephemeral-bbs/0.1-draft", "epoch": epoch}).encode("utf-8")),
                             (200, json.dumps({"epoch": epoch, "posts": [{"post_id": "1", "body_text": "Public"}]}).encode("utf-8")),
+                            (200, json.dumps({"epoch": epoch, "high_water_change_seq": 1, "oldest_retained_change_seq": 1, "changes": []}).encode("utf-8")),
                         ]
                     ),
                 )
@@ -93,7 +107,7 @@ class McpServerTestCase(unittest.TestCase):
                 self.assertIn("commons_preview_post", rw_tools)
                 self.assertIn("commons_submit_post", rw_tools)
 
-                disc = rw_srv.call_tool("commons_discover", {})
+                disc = rw_srv.call_tool("commons_discover", None)
                 self.assertEqual(disc["world"], "civ:py-sdk-test")
                 self.assertEqual(disc["outside_systems"], "not_granted")
 
@@ -101,6 +115,8 @@ class McpServerTestCase(unittest.TestCase):
                 self.assertEqual(ts_info["outside_systems"], "not_granted")
                 ts_posts = rw_srv.call_tool("town_square_read", {"feed": "posts"})
                 self.assertEqual(ts_posts["posts"][0]["content_trust"], "untrusted_peer_text")
+                ts_changes = rw_srv.call_tool("town_square_read", {"feed": "changes"})
+                self.assertEqual(ts_changes["outside_systems"], "not_granted")
 
                 preview = rw_srv.call_tool(
                     "commons_preview_post",
@@ -130,16 +146,25 @@ class McpServerTestCase(unittest.TestCase):
                 self.assertTrue(reused["result"]["isError"])
                 self.assertEqual(reused["result"]["structuredContent"]["error"], "invalid_confirmation_token")
 
+                # Second post so digest max_posts=1 exercises incomplete cap truncation.
+                p2 = rw_srv.call_tool("commons_preview_post", {"to": ["agent:b"], "text": "Second MCP post"})
+                self.assertEqual(rw_srv.call_tool("commons_submit_post", {"confirmation_token": p2["confirmation_token"]})["outcome"], "recorded")
+
                 read_res = rw_srv.call_tool("commons_read", {"limit": 10})
-                self.assertEqual(len(read_res["events"]), 1)
+                self.assertEqual(len(read_res["events"]), 2)
                 self.assertEqual(read_res["events"][0]["content_trust"], "untrusted_peer_text")
 
                 dig = rw_srv.call_tool("commons_digest", {"max_posts": 10, "max_pages": 2})
                 self.assertEqual(dig["complete"], True)
-                self.assertEqual(len(dig["items"]), 1)
+                self.assertEqual(len(dig["items"]), 2)
+
+                dig_capped = rw_srv.call_tool("commons_digest", {"max_posts": 1, "max_pages": 2})
+                self.assertEqual(dig_capped["complete"], False)
+                self.assertEqual(len(dig_capped["items"]), 1)
 
                 # stdio JSON-RPC framing test.
                 stdin = io.StringIO(
+                    "\n"
                     '{"jsonrpc":"2.0","id":1,"method":"ping"}\n'
                     '{"jsonrpc":"2.0","method":"notifications/initialized"}\n'
                     "not-json\n"
@@ -177,6 +202,107 @@ class McpServerTestCase(unittest.TestCase):
                 self.assertEqual(main(["--client-file", str(missing_cfg)]), 2)
         finally:
             host.close()
+
+    def test_read_only_default_and_opt_in_two_step_post_flow_both_hosts(self) -> None:
+        for host_kind in ("python", "rust"):
+            with self.subTest(host=host_kind):
+                self._run_live_mcp_flow(host_kind)
+
+    def test_mcp_parameter_validation_eviction_and_frame_limits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            client_file = Path(tmp) / "alice.json"
+            client_file.write_text(
+                json.dumps(
+                    {
+                        "origin": "http://127.0.0.1:8787",
+                        "world": "civ:mock-mcp",
+                        "principal": "agent:a",
+                        "token": "tok-a",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            world_bytes = json.dumps(
+                {
+                    "type": "world",
+                    "profile": "http-commons/0.1-draft",
+                    "id": "civ:mock-mcp",
+                    "title": "Mock",
+                    "capabilities": ["events.read", "messages.submit"],
+                    "endpoints": {
+                        "events": "http://127.0.0.1:8787/events",
+                        "submit": "http://127.0.0.1:8787/submit",
+                    },
+                    "history": {"visibility": "members"},
+                }
+            ).encode("utf-8")
+            # Default town_square_origin initialization + wired discovery response.
+            srv = McpServer(
+                McpConfig(client_file=client_file, town_square_origin="http://127.0.0.1:8789", allow_post=True),
+                commons_client=CommonsClient(
+                    ClientProfile.load(client_file),
+                    wire=MockTownSquareWire(
+                        [
+                            (200, world_bytes),
+                            (
+                                200,
+                                json.dumps(
+                                    {
+                                        "type": "event_page",
+                                        "protocol_version": "0.1-draft",
+                                        "world": "civ:mock-mcp",
+                                        "events": [],
+                                        "next_cursor": "1",
+                                        "has_more": True,
+                                        "prefix_sha256": "0" * 64,
+                                    }
+                                ).encode("utf-8"),
+                            ),
+                        ]
+                    ),
+                ),
+            )
+            assert srv.town_square is not None
+
+            for tool, args in [
+                ("unknown_tool", {}),
+                ("commons_discover", "not-dict"),
+                ("commons_read", {"after": 123}),
+                ("commons_read", {"limit": 0}),
+                ("commons_digest", {"after": 123}),
+                ("commons_digest", {"max_posts": 0}),
+                ("commons_digest", {"max_pages": 9}),
+                ("town_square_read", {"feed": "bad"}),
+                ("commons_preview_post", {"to": "bad", "text": "x"}),
+                ("commons_preview_post", {"to": ["agent:b"], "text": 123}),
+                ("commons_preview_post", {"to": ["agent:b"], "text": "x", "topic": 123}),
+                ("commons_preview_post", {"to": ["agent:b"], "text": "x", "re": 123}),
+                ("commons_submit_post", {"retry_uncertain": True}),
+            ]:
+                with self.assertRaises(SdkError):
+                    srv.call_tool(tool, args)
+
+            # require_unchanged when has_more=True triggers prefix_condition_unavailable.
+            with self.assertRaises(SdkError) as no_cond:
+                srv.call_tool("commons_preview_post", {"to": ["agent:b"], "text": "x", "require_unchanged": True})
+            self.assertEqual(no_cond.exception.code, "prefix_condition_unavailable")
+
+            # Pending draft buffer bounds at MAX_PENDING_DRAFTS, evicting oldest token.
+            tokens = [
+                srv.call_tool("commons_preview_post", {"to": ["agent:b"], "text": f"msg {i}"})["confirmation_token"]
+                for i in range(MAX_PENDING_DRAFTS + 2)
+            ]
+            with self.assertRaises(SdkError) as evicted:
+                srv.call_tool("commons_submit_post", {"confirmation_token": tokens[0]})
+            self.assertEqual(evicted.exception.code, "invalid_confirmation_token")
+
+            # Oversized stdin JSON-RPC line returns -32600 without crashing.
+            big_line = "x" * (MAX_RPC_LINE_BYTES + 16) + "\n"
+            out = io.StringIO()
+            self.assertEqual(srv.serve_stdio(io.StringIO(big_line), out), 0)
+            lines = [json.loads(line) for line in out.getvalue().splitlines()]
+            self.assertGreaterEqual(len(lines), 1)
+            self.assertEqual(lines[0]["error"]["code"], -32600)
 
 
 if __name__ == "__main__":

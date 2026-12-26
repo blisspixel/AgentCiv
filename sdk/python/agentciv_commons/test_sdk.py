@@ -6,6 +6,7 @@ import base64
 from collections.abc import Sequence
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -30,6 +31,7 @@ from agentciv_commons import (  # noqa: E402
     MessageDraft,
     NotSentError,
     ObjectionDraft,
+    PreparedSubmission,
     RequestKey,
     ResumeDecision,
     SdkError,
@@ -40,6 +42,7 @@ from agentciv_commons import (  # noqa: E402
     bbs_preimage,
     checked_url,
     classify_resume,
+    clean_single_line,
     escape_controls,
     parse_rfc3339_utc,
     same_origin,
@@ -51,12 +54,15 @@ from agentciv_commons.collaboration import (  # noqa: E402
     build_artifact_revision_payload,
     build_target_act_payload,
 )
+from agentciv_commons.sanitize import is_hidden_or_control  # noqa: E402
 from agentciv_commons.signing import (  # noqa: E402
     key_id_for_public_key,
     parse_key_text,
     sign_commons_request,
     verify_preimage_signature_b64,
 )
+
+_RUST_HOST_BIN: Path | None = None
 
 
 def _ml_dsa_ready() -> bool:
@@ -68,8 +74,63 @@ def _ml_dsa_ready() -> bool:
         return False
 
 
-class LoopbackPythonHost:
-    def __init__(self, *, extra_credentials: list[dict[str, object]] | None = None) -> None:
+def _find_or_build_rust_host() -> Path:
+    global _RUST_HOST_BIN
+    if _RUST_HOST_BIN is not None and _RUST_HOST_BIN.is_file():
+        return _RUST_HOST_BIN
+
+    override = os.environ.get("AGENTCIV_HOST_BIN")
+    if override:
+        cand = Path(override)
+        if cand.is_file():
+            _RUST_HOST_BIN = cand
+            return cand
+
+    exe = "agentciv-host.exe" if os.name == "nt" else "agentciv-host"
+    target_root = Path(os.environ.get("CARGO_TARGET_DIR") or (REPO_ROOT / "target"))
+    for profile in ("debug", "release"):
+        cand = target_root / profile / exe
+        if cand.is_file():
+            _RUST_HOST_BIN = cand
+            return cand
+
+    build = subprocess.run(
+        ["cargo", "build", "--locked", "--message-format=json", "-p", "agentciv-host"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if build.returncode != 0:
+        raise RuntimeError(f"Failed to build agentciv-host: {build.stderr.strip()}")
+    for line in build.stdout.splitlines():
+        try:
+            doc = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if (
+            isinstance(doc, dict)
+            and doc.get("reason") == "compiler-artifact"
+            and isinstance(doc.get("target"), dict)
+            and doc["target"].get("name") == "agentciv-host"
+            and doc["target"].get("kind") == ["bin"]
+            and isinstance(doc.get("executable"), str)
+        ):
+            built = Path(doc["executable"])
+            if built.is_file():
+                _RUST_HOST_BIN = built
+                return built
+    raise RuntimeError("cargo build did not yield an agentciv-host executable")
+
+
+class LoopbackHost:
+    def __init__(
+        self,
+        kind: str = "python",
+        *,
+        extra_credentials: list[dict[str, object]] | None = None,
+    ) -> None:
+        self.kind = kind
         self._tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self._tmp.name)
         creds: list[dict[str, object]] = [
@@ -84,7 +145,7 @@ class LoopbackPythonHost:
             json.dumps(
                 {
                     "world_id": "civ:py-sdk-test",
-                    "title": "Python SDK Room",
+                    "title": f"{kind.capitalize()} SDK Room",
                     "database_path": str(self.dir / "world.sqlite"),
                     "listen": "127.0.0.1:0",
                     "visibility": "members",
@@ -96,9 +157,15 @@ class LoopbackPythonHost:
             ),
             encoding="utf-8",
         )
-        script = REPO_ROOT / "implementations/http-commons-python/host.py"
+        if kind == "python":
+            argv = [sys.executable, str(REPO_ROOT / "implementations/http-commons-python/host.py"), "--config", str(cfg_path)]
+        elif kind == "rust":
+            argv = [str(_find_or_build_rust_host()), "--config", str(cfg_path)]
+        else:
+            raise ValueError(f"Unsupported host kind {kind!r}")
+
         self.proc = subprocess.Popen(
-            [sys.executable, str(script), "--config", str(cfg_path)],
+            argv,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -112,18 +179,27 @@ class LoopbackPythonHost:
                 origin = url.removesuffix("/.well-known/agentciv")
                 break
         if origin is None:
+            err_text = ""
+            if self.proc.stderr is not None:
+                err_text = self.proc.stderr.read()
             self.close()
-            raise RuntimeError("Python host failed to print discovery URL")
+            raise RuntimeError(f"{kind} host failed to print discovery URL: {err_text}")
         self.origin = origin
 
     def close(self) -> None:
-        self.proc.kill()
+        if self.proc.poll() is None:
+            self.proc.kill()
         self.proc.wait(timeout=5)
         if self.proc.stdout is not None:
             self.proc.stdout.close()
         if self.proc.stderr is not None:
             self.proc.stderr.close()
         self._tmp.cleanup()
+
+
+class LoopbackPythonHost(LoopbackHost):
+    def __init__(self, *, extra_credentials: list[dict[str, object]] | None = None) -> None:
+        super().__init__("python", extra_credentials=extra_credentials)
 
 
 class SpyFaultWire:
@@ -308,9 +384,18 @@ class PythonSdkTestCase(unittest.TestCase):
         self.assertFalse(same_origin("http://127.0.0.1:8787", "http://127.0.0.1:9999/events"))
         self.assertEqual(parse_rfc3339_utc("2026-12-25T00:00:00Z"), 1798156800)
         self.assertIsNone(parse_rfc3339_utc("bad-date"))
+        self.assertIsNone(parse_rfc3339_utc("2026-02-30T00:00:00Z"))
+        self.assertTrue(is_hidden_or_control("\u200b"))
+        self.assertTrue(is_hidden_or_control("\ufe00"))
+        self.assertFalse(clean_single_line("too-long", 3))
+        self.assertEqual(escape_controls("a\tb\u200bc", multiline=False), "a\\u0009b\\u200bc")
 
         with self.assertRaises(SdkError):
             ClientProfile.with_token("http://localhost:8787", "civ:x", "agent:a", "secret")
+        with self.assertRaises(SdkError):
+            ClientProfile.with_token("http://127.0.0.1:8787", "", "agent:a", "tok")
+        with self.assertRaises(SdkError):
+            ClientProfile.with_token("http://127.0.0.1:8787", "civ:x", "agent:a", "bad tok")
         with self.assertRaises(SdkError):
             ClientProfile.from_json_str(
                 '{"origin":"http://127.0.0.1:8787","world":"civ:x","principal":"agent:a","token":"t","key_file":"k.json"}'
@@ -319,7 +404,7 @@ class PythonSdkTestCase(unittest.TestCase):
         profile = ClientProfile.with_token("http://127.0.0.1:8787", "civ:x", "agent:a", "top-secret-tok")
         self.assertNotIn("top-secret-tok", repr(profile))
 
-    def test_live_python_host_commons_collaboration_and_fault_recovery(self) -> None:
+    def _run_live_host_suite(self, host_kind: str) -> None:
         from cryptography.hazmat.primitives.asymmetric import ed25519
 
         ed = ed25519.Ed25519PrivateKey.generate()
@@ -327,7 +412,8 @@ class PythonSdkTestCase(unittest.TestCase):
         priv_bytes = ed.private_bytes_raw()
         kid = key_id_for_public_key("ed25519", pub_bytes)
 
-        host = LoopbackPythonHost(
+        host = LoopbackHost(
+            host_kind,
             extra_credentials=[
                 {
                     "principal": "agent:keyed",
@@ -337,7 +423,7 @@ class PythonSdkTestCase(unittest.TestCase):
                         {"alg": "ed25519", "public_key_b64": base64.b64encode(pub_bytes).decode("ascii")}
                     ],
                 }
-            ]
+            ],
         )
         try:
             spy = SpyFaultWire()
@@ -422,7 +508,6 @@ class PythonSdkTestCase(unittest.TestCase):
                     media_type="text/markdown",
                     body={"text": "Derived revision"},
                     derived_from=ArtifactCitation("agent:a", "art:py-guide", 1),
-                    basis=CheckpointBasis(checkpoint_root_sha256="0" * 64, max_sequence=1),
                     addresses_objection=[obj_out.receipt.event_id],
                 )
             )
@@ -451,70 +536,32 @@ class PythonSdkTestCase(unittest.TestCase):
             )
             self.assertEqual(alice.submit_collaboration(good_wdr).outcome, "recorded")
 
-            # Changes and find_event_by_record_id (non-withdrawn remix).
-            # Python parity host does not advertise events.search; verify refusal + search parsing via mock.
-            with self.assertRaises(SdkError) as search_err:
-                alice.search("Hello Python", room="harbor")
-            self.assertEqual(search_err.exception.code, "search_unavailable")
+            # Rust host advertises live events.search; Python parity host refuses search_unavailable.
+            if host_kind == "rust":
+                found_search = alice.search("Hello Python SDK", room="harbor")
+                self.assertEqual(len(found_search["events"]), 1)
+                self.assertEqual(found_search["outside_systems"], OUTSIDE_SYSTEMS_NOT_GRANTED)
+            else:
+                with self.assertRaises(SdkError) as search_err:
+                    alice.search("Hello Python", room="harbor")
+                self.assertEqual(search_err.exception.code, "search_unavailable")
+
             chg = bob.changes()
             self.assertGreaterEqual(len(chg["changes"]), 1)
             found = bob.find_event_by_record_id(remix.record_id)
             self.assertIsNotNone(found)
             self.assertEqual(found.content_trust, CONTENT_TRUST_UNTRUSTED)  # type: ignore[union-attr]
+            self.assertIsNone(bob.find_event_by_record_id("record:missing", max_pages=2))
 
-            mock_search_wire = MockTownSquareWire(
-                [
-                    (
-                        200,
-                        json.dumps(
-                            {
-                                "type": "world",
-                                "profile": "http-commons/0.1-draft",
-                                "id": "civ:mock-search",
-                                "title": "Mock",
-                                "capabilities": ["events.read", "messages.submit", "events.search"],
-                                "endpoints": {
-                                    "events": "http://127.0.0.1:8787/events",
-                                    "submit": "http://127.0.0.1:8787/submit",
-                                },
-                                "history": {"visibility": "members"},
-                            }
-                        ).encode("utf-8"),
-                    ),
-                    (
-                        200,
-                        json.dumps(
-                            {
-                                "type": "search_page",
-                                "protocol_version": "0.1-draft",
-                                "world": "civ:mock-search",
-                                "events": [
-                                    {
-                                        "id": "ev:1",
-                                        "sequence": 1,
-                                        "timestamp": "2026-12-25T00:00:00Z",
-                                        "world": "civ:mock-search",
-                                        "kind": "message.posted",
-                                        "actor": "agent:a",
-                                        "body": {"message": {"body": {"text": "Hello mock"}}},
-                                    }
-                                ],
-                                "next": None,
-                            }
-                        ).encode("utf-8"),
-                    ),
-                ]
-            )
-            mock_search_client = CommonsClient(
-                ClientProfile.with_token("http://127.0.0.1:8787", "civ:mock-search", "agent:a", "tok"),
-                wire=mock_search_wire,
-            )
-            searched = mock_search_client.search("Hello mock")
-            self.assertEqual(len(searched["events"]), 1)
-            self.assertEqual(searched["outside_systems"], OUTSIDE_SYSTEMS_NOT_GRANTED)
-
-            # Signed Ed25519 request profile against live Python host + local expiry check + key file load.
+            # Signed Ed25519 request profile via both ClientProfile.with_signing_key and ClientProfile.load.
             req_key = RequestKey(alg="ed25519", key_id=kid, public_key=pub_bytes, private_key=priv_bytes)
+            mem_key_prof = ClientProfile.with_signing_key(
+                host.origin, "civ:py-sdk-test", "agent:keyed", req_key, key_not_after=2_000_000_000
+            )
+            mem_client = CommonsClient(mem_key_prof)
+            mem_msg = mem_client.prepare_message(MessageDraft(to=["agent:a"], text="In-memory signed SDK msg"))
+            self.assertEqual(mem_client.submit_message(mem_msg).outcome, "recorded")
+
             with tempfile.TemporaryDirectory() as key_tmp:
                 key_path = Path(key_tmp) / "k.json"
                 client_path = Path(key_tmp) / "client.json"
@@ -540,6 +587,7 @@ class PythonSdkTestCase(unittest.TestCase):
                             "principal": "agent:keyed",
                             "key_file": "k.json",
                             "key_not_after": "2030-01-01T00:00:00Z",
+                            "members": ["agent:keyed", "agent:a"],
                         }
                     ),
                     encoding="utf-8",
@@ -547,6 +595,7 @@ class PythonSdkTestCase(unittest.TestCase):
                 parsed_key = parse_key_text(key_path.read_text(encoding="utf-8"))
                 self.assertEqual(parsed_key.key_id, kid)
                 loaded_profile = ClientProfile.load(client_path)
+                self.assertEqual(loaded_profile.members, ("agent:keyed", "agent:a"))
                 keyed_client = CommonsClient(loaded_profile)
                 key_msg = keyed_client.prepare_message(MessageDraft(to=["agent:a"], text="Signed Python SDK msg"))
                 self.assertEqual(keyed_client.submit_message(key_msg).outcome, "recorded")
@@ -560,6 +609,186 @@ class PythonSdkTestCase(unittest.TestCase):
         finally:
             host.close()
 
+    def test_live_both_hosts_commons_collaboration_and_fault_recovery(self) -> None:
+        for host_kind in ("python", "rust"):
+            with self.subTest(host=host_kind):
+                self._run_live_host_suite(host_kind)
+
+    def test_client_discovery_terms_and_collaboration_failure_paths(self) -> None:
+        # parse_unique_json edge errors + ClientProfile validation.
+        for bad_json in ['{"a":1,"a":2}', '{"x":NaN}', "[1,2]"]:
+            with self.assertRaises(ValueError):
+                parse_unique_json(bad_json)
+        with self.assertRaises(SdkError):
+            ClientProfile.with_signing_key("http://127.0.0.1:8787", "", "agent:a", RequestKey("ed25519", "0" * 64, b"", b""))
+        for bad_prof in [
+            "x" * 70_000,
+            "{bad",
+            '{"origin":"http://127.0.0.1:8787","world":"","principal":"agent:a","token":"t"}',
+            '{"origin":"http://127.0.0.1:8787","world":"civ:x","principal":"agent:a","token":"bad space"}',
+            '{"origin":"http://127.0.0.1:8787","world":"civ:x","principal":"agent:a","key_file":""}',
+            '{"origin":"http://127.0.0.1:8787","world":"civ:x","principal":"agent:a","token":"t","key_not_after":"2030-01-01T00:00:00Z"}',
+            '{"origin":"http://127.0.0.1:8787","world":"civ:x","principal":"agent:a","key_file":"k.json","key_not_after":"bad"}',
+            '{"origin":"http://127.0.0.1:8787","world":"civ:x","principal":"agent:a","token":"t","members":"not-list"}',
+            '{"origin":"http://127.0.0.1:8787","world":"civ:x","principal":"agent:a","token":"t","members":[""]}',
+        ]:
+            with self.assertRaises(SdkError):
+                ClientProfile.from_json_str(bad_prof)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            with self.assertRaises(SdkError):
+                ClientProfile.load(tmp_path / "missing.json")
+            big_file = tmp_path / "big.json"
+            big_file.write_bytes(b"x" * 70_000)
+            with self.assertRaises(SdkError):
+                ClientProfile.load(big_file)
+            bad_utf8 = tmp_path / "bin.json"
+            bad_utf8.write_bytes(b"\xff\xfe")
+            with self.assertRaises(SdkError):
+                ClientProfile.load(bad_utf8)
+
+        # Discovery error matrix.
+        w = "civ:fail"
+        prof = ClientProfile.with_token("http://127.0.0.1:8787", w, "agent:a", "secret-tok")
+        for resp in [
+            (503, b"{}"),
+            (200, b"{bad"),
+            (200, json.dumps({"type": "other"}).encode("utf-8")),
+            (200, json.dumps({"type": "world", "id": "civ:other"}).encode("utf-8")),
+            (200, json.dumps({"type": "world", "id": w, "profile": "wrong"}).encode("utf-8")),
+            (200, json.dumps({"type": "world", "id": w, "profile": "http-commons/0.1-draft"}).encode("utf-8")),
+            (200, json.dumps({"type": "world", "id": w, "profile": "http-commons/0.1-draft", "endpoints": {"events": "http://127.0.0.1:9999/e", "submit": "http://127.0.0.1:8787/s"}}).encode("utf-8")),
+            (200, json.dumps({"type": "world", "id": w, "profile": "http-commons/0.1-draft", "endpoints": {"events": "http://127.0.0.1:8787/e?x=1", "submit": "http://127.0.0.1:8787/s"}}).encode("utf-8")),
+            (200, json.dumps({"type": "world", "id": w, "profile": "http-commons/0.1-draft", "endpoints": {"events": "http://127.0.0.1:8787/e"}}).encode("utf-8")),
+            (200, json.dumps({"type": "world", "id": w, "profile": "http-commons/0.1-draft", "capabilities": ["submit.terms.condition"], "endpoints": {"events": "http://127.0.0.1:8787/e", "submit": "http://127.0.0.1:8787/s"}}).encode("utf-8")),
+        ]:
+            c = CommonsClient(prof, wire=MockTownSquareWire([resp]))
+            with self.assertRaises(SdkError):
+                c.discover()
+
+        # Terms-required room, events/changes/search/submit/receipt error handling.
+        terms_rev = "a" * 64
+        terms_world = json.dumps(
+            {
+                "type": "world",
+                "profile": "http-commons/0.1-draft",
+                "id": w,
+                "title": "Terms World",
+                "capabilities": ["events.read", "messages.submit", "events.changes", "events.search", "submit.terms.condition"],
+                "submit_terms_revision": terms_rev,
+                "endpoints": {
+                    "events": "http://127.0.0.1:8787/events",
+                    "submit": "http://127.0.0.1:8787/submit",
+                    "changes": "http://127.0.0.1:8787/changes",
+                },
+                "history": {"visibility": "members"},
+                "limits": {"max_payload_bytes": 160},
+            }
+        ).encode("utf-8")
+        c = CommonsClient(
+            prof,
+            wire=MockTownSquareWire(
+                [
+                    (200, terms_world),
+                    (410, b"not-json"),
+                    (200, b"{bad"),
+                    (200, json.dumps({"type": "wrong", "protocol_version": "0.1-draft", "world": w}).encode("utf-8")),
+                    (200, json.dumps({"type": "event_page", "protocol_version": "0.1-draft", "world": w, "events": []}).encode("utf-8")),
+                    (200, json.dumps({"type": "event_page", "protocol_version": "0.1-draft", "world": w, "events": [], "next_cursor": "1", "has_more": False}).encode("utf-8")),
+                    (200, json.dumps({"type": "event_page", "protocol_version": "0.1-draft", "world": w, "events": ["bad"], "next_cursor": "1", "has_more": False}).encode("utf-8")),
+                    (404, json.dumps({"code": "gone", "detail": "missing"}).encode("utf-8")),
+                    (200, b"{bad"),
+                    (200, json.dumps({"type": "wrong", "protocol_version": "0.1-draft", "world": w}).encode("utf-8")),
+                    (500, b"{}"),
+                    (200, b"{bad"),
+                    (200, json.dumps({"type": "wrong", "protocol_version": "0.1-draft", "world": w}).encode("utf-8")),
+                    (200, json.dumps({"type": "search_page", "protocol_version": "0.1-draft", "world": w, "events": "bad"}).encode("utf-8")),
+                    (412, json.dumps({"code": "terms_changed", "detail": "Terms rotated"}).encode("utf-8")),
+                    (200, json.dumps({"type": "receipt", "status": "recorded", "world": w, "record_id": "m:1", "accepted_terms_revision": "b" * 64}).encode("utf-8")),
+                    (200, b"{bad"),
+                    (200, json.dumps({"type": "receipt", "status": "recorded", "world": w, "record_id": "m:1", "accepted_terms_revision": terms_rev, "event_id": ""}).encode("utf-8")),
+                    (502, b"{}"),
+                ]
+            ),
+        )
+        with self.assertRaises(SdkError):
+            c.events()
+        for _ in range(5):
+            with self.assertRaises(SdkError):
+                c.events(validate_prefix=True)
+        for _ in range(3):
+            with self.assertRaises(SdkError):
+                c.changes(after="1")
+        for bad_q in ["", "secret-tok"]:
+            with self.assertRaises(SdkError):
+                c.search(bad_q)
+        for _ in range(4):
+            with self.assertRaises(SdkError):
+                c.search("ok", room="r", after="0")
+
+        with self.assertRaises(SdkError):
+            c.prepare_message(MessageDraft(to=[], text="x"))
+        with self.assertRaises(SdkError):
+            c.prepare_message(MessageDraft(to=["agent:b"], text="x", record_id=""))
+        with self.assertRaises(SdkError):
+            c.prepare_message(MessageDraft(to=["agent:b"], text="x" * 200))
+        with self.assertRaises(SdkError):
+            c.prepare_artifact_revision(ArtifactRevisionDraft(artifact_id="a", to=["agent:b"], media_type="text/plain", body={}))
+        self.assertEqual(
+            c.submit_collaboration(PreparedSubmission("collaboration", "objection", "c:1", b"{}")).code,
+            "collaboration_unavailable",
+        )
+
+        msg = c.prepare_message(MessageDraft(to=["agent:b"], text="hi", record_id="m:1"))
+        self.assertEqual(c.submit_message(msg).outcome, "not_recorded")
+        self.assertEqual(c.submit_message(msg).outcome, "unusable_receipt")
+        self.assertEqual(c.submit_message(msg).outcome, "unusable_receipt")
+        self.assertEqual(c.submit_message(msg).outcome, "unusable_receipt")
+        self.assertEqual(c.submit_message(msg).outcome, "unknown")
+
+        # _authorized guard errors and signing key checks.
+        with self.assertRaises(NotSentError):
+            c._authorized("GET", "https://evil.invalid/events")
+        no_cred_prof = ClientProfile(origin="http://127.0.0.1:8787", world=w, principal="agent:a")
+        no_cred = CommonsClient(no_cred_prof, wire=MockTownSquareWire([(200, terms_world)]))
+        with self.assertRaises(NotSentError):
+            no_cred._authorized("GET", "http://127.0.0.1:8787/events")
+        keyed_prof = ClientProfile.with_signing_key("http://127.0.0.1:8787", w, "agent:a", RequestKey("ed25519", "0" * 64, b"", b""))
+        keyed_no_sig = CommonsClient(keyed_prof, wire=MockTownSquareWire([(200, terms_world)]))
+        with self.assertRaises(NotSentError):
+            keyed_no_sig._authorized("GET", "http://127.0.0.1:8787/events")
+
+        # Collaboration payload builder validation errors + valid optional fields.
+        valid_collab_doc = build_artifact_revision_payload(
+            "r:0",
+            w,
+            "agent:a",
+            ArtifactRevisionDraft(
+                artifact_id="a",
+                to=["agent:b"],
+                media_type="text/plain",
+                body={"text": "ok"},
+                supersedes=[ArtifactCitation("agent:a", "a", 1)],
+                basis=CheckpointBasis("0" * 64, 1),
+            ),
+        )
+        self.assertEqual(valid_collab_doc["basis"]["max_sequence"], 1)
+        with self.assertRaises(SdkError):
+            build_artifact_revision_payload("r:1", w, "agent:a", ArtifactRevisionDraft(artifact_id="", to=["agent:b"], media_type="text/plain", body={}))
+        with self.assertRaises(SdkError):
+            build_artifact_revision_payload("r:1", w, "agent:a", ArtifactRevisionDraft(artifact_id="a", to=["agent:b", "agent:b"], media_type="text/plain", body={}))
+        with self.assertRaises(SdkError):
+            build_artifact_revision_payload("r:1", w, "agent:a", ArtifactRevisionDraft(artifact_id="a", to=["agent:b"], media_type="text/plain", body={}, continuity_note=ContinuityNote("", "h")))
+        with self.assertRaises(SdkError):
+            build_artifact_revision_payload("r:1", w, "agent:a", ArtifactRevisionDraft(artifact_id="a", to=["agent:b"], media_type="text/plain", body={}, supersedes=[ArtifactCitation("a", "b", 1)] * 17))
+        with self.assertRaises(SdkError):
+            build_artifact_revision_payload("r:1", w, "agent:a", ArtifactRevisionDraft(artifact_id="a", to=["agent:b"], media_type="text/plain", body={}, basis=CheckpointBasis("short", 1)))
+        with self.assertRaises(SdkError):
+            build_artifact_revision_payload("r:1", w, "agent:a", ArtifactRevisionDraft(artifact_id="a", to=["agent:b"], media_type="text/plain", body={}, addresses_objection=[""]))
+        with self.assertRaises(SdkError):
+            build_target_act_payload("objection", "r:2", w, "agent:a", "art", "agent:b", 1, to=["agent:b"], body="bad")  # type: ignore[arg-type]
+
     def test_town_square_client_and_resume_rules(self) -> None:
         ep = "0123456789abcdef0123456789abcdef"
         wire = MockTownSquareWire(
@@ -572,8 +801,11 @@ class PythonSdkTestCase(unittest.TestCase):
                         {"epoch": ep, "high_water_change_seq": 10, "oldest_retained_change_seq": 5, "changes": []}
                     ).encode("utf-8"),
                 ),
+                (404, json.dumps({"code": "not_found"}).encode("utf-8")),
             ]
         )
+        with self.assertRaises(SdkError):
+            TownSquareClient("http://127.0.0.1:8789/sub")
         client = TownSquareClient("http://127.0.0.1:8789", wire=wire)
         self.assertEqual(client.info()["contract"], "ephemeral-bbs/0.1-draft")
         posts = client.posts(after_seq=0, limit=10, epoch=ep)
@@ -593,12 +825,30 @@ class PythonSdkTestCase(unittest.TestCase):
             classify_resume("f" * 32, 0, changes),
             ResumeDecision(action="resync", reason="epoch_changed"),
         )
+        with self.assertRaises(SdkError):
+            client.posts(after_seq=-1)
+        with self.assertRaises(SdkError):
+            client.posts(limit=0)
+        with self.assertRaises(SdkError):
+            client.posts(epoch="bad")
+        with self.assertRaises(SdkError):
+            client.changes(after_change_seq=-1)
+        with self.assertRaises(SdkError):
+            client.changes(limit=0)
+        with self.assertRaises(SdkError):
+            client.changes(epoch="bad")
+        with self.assertRaises(SdkError) as err404:
+            client.info()
+        self.assertEqual(err404.exception.code, "not_found")
+        with self.assertRaises(SdkError):
+            classify_resume("bad", 0, changes)
+        with self.assertRaises(SdkError):
+            classify_resume(ep, 0, {"epoch": ep, "high_water_change_seq": 5, "oldest_retained_change_seq": 0})
 
     def test_wire_http_faults_and_signing_error_paths(self) -> None:
         from http.server import BaseHTTPRequestHandler, HTTPServer
         import socket
         import threading
-        from agentciv_commons.sanitize import escape_controls
         from agentciv_commons.wire import MAX_RESPONSE_BYTES
 
         self.assertEqual(escape_controls("a\tb\u202ec", multiline=True), "a    b\\u202ec")
@@ -615,6 +865,11 @@ class PythonSdkTestCase(unittest.TestCase):
                     return
                 if self.path == "/oversize":
                     self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"x" * (MAX_RESPONSE_BYTES + 8))
+                    return
+                if self.path == "/error-oversize":
+                    self.send_response(400)
                     self.end_headers()
                     self.wfile.write(b"x" * (MAX_RESPONSE_BYTES + 8))
                     return
@@ -637,6 +892,9 @@ class PythonSdkTestCase(unittest.TestCase):
             with self.assertRaises(UncertainError) as big:
                 wire.request("GET", f"{origin}/oversize")
             self.assertEqual(big.exception.code, "response_too_large")
+            with self.assertRaises(UncertainError) as err_big:
+                wire.request("GET", f"{origin}/error-oversize")
+            self.assertEqual(err_big.exception.code, "response_too_large")
             ts_bad = TownSquareClient(origin, wire=wire)
             with self.assertRaises(SdkError) as ts_err:
                 ts_bad.info()
