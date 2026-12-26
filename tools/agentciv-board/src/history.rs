@@ -245,12 +245,21 @@ impl Session<'_> {
                 "load a newer page from this saved history bookmark",
             )?);
         }
+        let mut combined = self.state.posts.clone();
+        for post in &page.posts {
+            combined.insert(post.event_id.clone(), post.clone());
+        }
         let mut result = self.base("history");
         result["notice"] = json!(page.notice);
         result["earlier"] = json!(page.earlier.is_some());
         result["later"] = json!(page.later.is_some());
         result["marked_read"] = json!(false);
-        result["posts"] = json!(page.posts.iter().map(|p| self.entry(p)).collect::<Vec<_>>());
+        result["posts"] = json!(
+            page.posts
+                .iter()
+                .map(|p| self.entry_in(p, &combined))
+                .collect::<Vec<_>>()
+        );
         result["next"] = json!(next_steps);
         Ok(result)
     }

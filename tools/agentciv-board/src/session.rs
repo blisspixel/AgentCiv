@@ -160,6 +160,8 @@ pub struct Session<'a> {
     pub backend: Box<dyn Backend + 'a>,
     /// The time, in Unix seconds, that decides which posts have expired.
     pub now: i64,
+    /// Handles the visitor asked to watch on every board (`keys watch`), read once on open.
+    pub watched: Vec<String>,
 }
 
 /// The longest handle shown before it is cut; the board's own limit is 24 characters.
@@ -253,6 +255,7 @@ impl<'a> Session<'a> {
             state_directory: state_directory.to_owned(),
             backend,
             now,
+            watched: crate::trust::watched(state_directory).unwrap_or_default(),
         })
     }
 
@@ -270,6 +273,7 @@ impl<'a> Session<'a> {
             state_directory: PathBuf::new(),
             backend,
             now,
+            watched: Vec::new(),
         }
     }
 
@@ -492,6 +496,11 @@ impl<'a> Session<'a> {
 
     /// The facts about one post, already made safe to print.
     pub fn entry(&self, post: &Post) -> Value {
+        self.entry_in(post, &self.state.posts)
+    }
+
+    /// Same as [`Self::entry`], comparing repeated text across `posts` (e.g. a history page).
+    pub fn entry_in(&self, post: &Post, posts: &std::collections::BTreeMap<String, Post>) -> Value {
         let Listing { kind, label, .. } = self.conversation(post);
         let mut raw_fields = vec![&post.event_id, &post.author, &post.timestamp];
         raw_fields.extend(post.to.iter());
@@ -559,7 +568,42 @@ impl<'a> Session<'a> {
         if let Some(key_id) = &post.author_key_id {
             entry["author_key"] = self.author_key(key_id, post.handle.as_deref());
         }
+        let notices = self.trust_notices_in(post, posts);
+        if !notices.is_empty() {
+            entry["trust_notices"] = Value::Array(notices);
+        }
         entry
+    }
+
+    /// Neutral facts about keys and bytes for one post (#523): a handle seen under another
+    /// key, and the same text posted by several authors close in time. Never a verdict.
+    pub fn trust_notices(&self, post: &Post) -> Vec<Value> {
+        self.trust_notices_in(post, &self.state.posts)
+    }
+
+    pub fn trust_notices_in(
+        &self,
+        post: &Post,
+        posts: &std::collections::BTreeMap<String, Post>,
+    ) -> Vec<Value> {
+        let mut notices = Vec::new();
+        if let (Some(key_id), Some(tag)) = (&post.author_key_id, &post.handle) {
+            let (handle, _) = split_tag(tag);
+            let own = self
+                .client
+                .signing_key
+                .as_ref()
+                .map(|key| key.key_id().to_owned());
+            notices.extend(crate::trust::handle_key(
+                &self.state.keys,
+                key_id,
+                handle,
+                own.as_deref(),
+                &self.watched,
+            ));
+        }
+        notices.extend(crate::trust::repeated_text(posts, post));
+        notices
     }
 
     /// Who wrote a post on a board with signed authorship: the key first, then the
@@ -629,6 +673,12 @@ impl<'a> Session<'a> {
              what stays the same. Compare a fingerprint with someone through another channel \
              before trusting a handle."
         );
+        result["watched_handles"] = json!(
+            self.watched
+                .iter()
+                .map(|handle| plain(handle, false))
+                .collect::<Vec<_>>()
+        );
         result
     }
 
@@ -689,8 +739,12 @@ impl<'a> Session<'a> {
     ) -> Result<Value> {
         self.info()?;
         let (posts, next) = self.backend.search(text, room, after)?;
+        let mut combined = self.state.posts.clone();
+        for post in &posts {
+            combined.insert(post.event_id.clone(), post.clone());
+        }
         let mut result = self.base("search");
-        result["posts"] = Value::Array(posts.iter().map(|p| self.entry(p)).collect());
+        result["posts"] = Value::Array(posts.iter().map(|p| self.entry_in(p, &combined)).collect());
         result["notice"] = json!(if next.is_some() {
             "Partial results. More history remains, even if this page has no matches."
         } else {
@@ -859,6 +913,8 @@ impl<'a> Session<'a> {
         out: &Path,
         format: &str,
         seal_key: Option<&Path>,
+        omit_marked: bool,
+        confirm: Option<&str>,
     ) -> Result<Value> {
         if !matches!(format, "plain" | "bundle") {
             return Err(refuse(
@@ -882,9 +938,33 @@ impl<'a> Session<'a> {
             )
         };
         ensure_absent(out).map_err(map_write_err)?;
+        // Posts marked not for outside on this device leave only on a deliberate choice,
+        // checked before any request. Fail closed if the local notes file is unusable.
+        let marked_all = if self.state.in_memory {
+            BTreeSet::new()
+        } else {
+            crate::notes::marked_events(&self.state_directory, &self.client)?
+        };
+        let marked_own: BTreeSet<String> = marked_all
+            .iter()
+            .filter(|id| {
+                self.state
+                    .posts
+                    .get(*id)
+                    .is_some_and(|post| post.author == self.client.principal)
+            })
+            .cloned()
+            .collect();
+        if !marked_own.is_empty() && !omit_marked {
+            let code = crate::notes::export_code(out, &marked_own);
+            if confirm != Some(code.as_str()) {
+                return self.export_marked_refusal(out, format, seal_key, &marked_own, &code);
+            }
+        }
+        let leave_out = |id: &str| omit_marked && marked_all.contains(id);
 
         if format == "plain" {
-            let own_posts: Vec<Post> = self
+            let all_own: Vec<Post> = self
                 .ordered()
                 .into_iter()
                 .filter(|post| {
@@ -892,6 +972,11 @@ impl<'a> Session<'a> {
                         && post.author == self.client.principal
                         && post.withheld.is_none()
                 })
+                .collect();
+            let left_out = all_own.iter().filter(|p| leave_out(&p.event_id)).count();
+            let own_posts: Vec<Post> = all_own
+                .into_iter()
+                .filter(|p| !leave_out(&p.event_id))
                 .collect();
             let board_label = self
                 .board_name
@@ -954,6 +1039,7 @@ impl<'a> Session<'a> {
             result["requests_sent"] = json!(0);
             result["credential_sent"] = json!(false);
             result["written"] = json!(true);
+            result["left_out"] = json!(left_out);
             result["export_notice"] = json!(EXPORT_NOTICE);
             result["message"] = json!(format!(
                 "Wrote {} own post(s) as plain text to {}.",
@@ -996,6 +1082,25 @@ impl<'a> Session<'a> {
         let own_raw = self
             .backend
             .fetch_own_raw_events(agentciv_archive::MAX_ENTRIES)?;
+        let fetched = own_raw.len();
+        let own_raw: Vec<(String, String)> = own_raw
+            .into_iter()
+            .filter(|(id, _)| !leave_out(id))
+            .collect();
+        let left_out = fetched - own_raw.len();
+        if !omit_marked {
+            let late: BTreeSet<String> = own_raw
+                .iter()
+                .filter(|(id, _)| marked_all.contains(id))
+                .map(|(id, _)| id.clone())
+                .collect();
+            if !late.is_empty() {
+                let code = crate::notes::export_code(out, &late);
+                if confirm != Some(code.as_str()) {
+                    return self.export_marked_refusal(out, format, seal_key, &late, &code);
+                }
+            }
+        }
         if own_raw.is_empty() {
             return Err(refuse(
                 "empty_export",
@@ -1073,6 +1178,7 @@ impl<'a> Session<'a> {
         result["archive_version"] = json!(bundle.archive_version);
         result["credential_sent"] = json!(true);
         result["written"] = json!(true);
+        result["left_out"] = json!(left_out);
         result["export_notice"] = json!(EXPORT_NOTICE);
         if let Some((seal_path, issued)) = issued_seal {
             write_new(&seal_path, issued.file.as_bytes(), true).map_err(map_write_err)?;
@@ -1091,6 +1197,50 @@ impl<'a> Session<'a> {
                 out.display()
             ));
         }
+        Ok(result)
+    }
+
+    /// The refusal for an export that would carry posts marked not for outside: nothing is
+    /// written, and both deliberate choices are offered as next commands.
+    fn export_marked_refusal(
+        &self,
+        out: &Path,
+        format: &str,
+        seal_key: Option<&Path>,
+        marked: &BTreeSet<String>,
+        code: &str,
+    ) -> Result<Value> {
+        let mut base = vec![
+            "export".to_owned(),
+            "--out".to_owned(),
+            out.display().to_string(),
+            "--format".to_owned(),
+            format.to_owned(),
+        ];
+        if let Some(key) = seal_key {
+            base.extend(["--seal-key".to_owned(), key.display().to_string()]);
+        }
+        let mut omit = base.clone();
+        omit.push("--omit-marked".to_owned());
+        let mut include = base;
+        include.extend(["--confirm".to_owned(), code.to_owned()]);
+        let mut result = self.base("export");
+        result["outcome"] = json!("refused");
+        result["code"] = json!("not_for_outside");
+        result["message"] = json!(crate::notes::EXPORT_MARKED_MESSAGE);
+        result["marked_event_ids"] =
+            json!(marked.iter().map(|id| plain(id, false)).collect::<Vec<_>>());
+        result["confirm"] = json!(code);
+        result["written"] = json!(false);
+        result["sent"] = json!(false);
+        result["next"] = json!([
+            crate::commands::build_next("export", omit, "leave the marked posts out")?,
+            crate::commands::build_next(
+                "export",
+                include,
+                "include the marked posts deliberately"
+            )?,
+        ]);
         Ok(result)
     }
 

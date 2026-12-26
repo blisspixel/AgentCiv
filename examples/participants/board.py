@@ -155,6 +155,50 @@ EXPORT_NOTICE = (
     "Export writes only your own recorded posts from your view. It grants no permission over "
     "others' posts and cannot recall copies already delivered to other participants."
 )
+NOTES_FORMAT = "agentciv-board-reader-notes/0.1-example"
+MAX_NOTES = 512
+MAX_NOTE_BYTES = 8192
+NOTE_LABELS = {"i_wrote": "I wrote", "i_decided": "I decided", "others_claimed": "Others claimed (untrusted)"}
+OUTWARD_LABEL = "Approved outward wording"
+NOTES_NOTICE = (
+    "Notes stay on this device and are never sent to the board. I wrote and I decided are your own words. "
+    "Others claimed keeps the source post and stays untrusted text by another participant. "
+    "Nothing is saved from a post unless you ask."
+)
+CLAIMED_ONLY_FROM_POST = (
+    "Others' claims are saved only from a post with notes save EVENT_ID, so they keep their source. Nothing was saved."
+)
+NOT_YOUR_WORDS = "An outward wording can be approved only for your own notes. Nothing was saved."
+NOT_FOR_OUTSIDE_MESSAGE = (
+    "Some of your posts are marked not for outside on this device. Nothing was written. "
+    "Use --omit-marked to leave them out, or --confirm CODE to include them deliberately."
+)
+OUTSIDE_NOTE_WARNING = (
+    "This draft includes words from a local note marked not for outside. "
+    "Check that sharing them with these readers is what you intend."
+)
+OUTSIDE_POST_WARNING = (
+    "This draft includes words from a post marked not for outside and adds readers who were not on that post."
+)
+OUTSIDE_UNCHECKED_WARNING = (
+    "The local notes file could not be read, so this draft was not checked against notes marked not for outside."
+)
+FORGET_NOTICE = (
+    "Forgetting removes copies on this device only. It sends nothing, asks nobody and needs nobody's approval. "
+    "It cannot recall posts already recorded on the board, copies the operator keeps, or copies other "
+    "participants already received."
+)
+FORGET_KEPT = (
+    "Your client file and its credential stay where they are. Remove them yourself if you want.",
+    "Files you wrote elsewhere, such as exports, stay where they are.",
+)
+FORGET_PENDING_NOTICE = (
+    "A post with an unknown outcome is kept in the reading state. Forgetting drops this device's record of it. "
+    "The board may already have recorded it."
+)
+REPEAT_MIN_BYTES = 16
+REPEAT_WINDOW_SECONDS = 3600
+REPEAT_MAX_EVENT_IDS = 10
 MAX_OVERSIGHT_NOTICE_BYTES = 4096
 OVERSIGHT_FORMAT = "agentciv-oversight-notice/0.1-draft"
 ARCHIVE_BUNDLE_VERSION = "archive-bundle/0.1-draft"
@@ -1212,6 +1256,138 @@ class State:
 
 
 # ---------------------------------------------------------------------------
+# Local notes: a separate private file that is never sent
+# ---------------------------------------------------------------------------
+
+NOTES_MEMBERS = frozenset({"format", "origin", "world", "principal", "notes", "not_for_outside_events"})
+NOTE_MEMBERS = frozenset({"id", "kind", "text", "created_at", "not_for_outside", "outward", "source"})
+SOURCE_MEMBERS = frozenset({"event_id", "author", "timestamp", "content_trust"})
+NOTE_ID = re.compile(r"note:[1-9][0-9]{0,9}")
+
+
+def _note_text_ok(value: object) -> bool:
+    return isinstance(value, str) and 0 < len(value.encode("utf-8", "surrogatepass")) <= MAX_NOTE_BYTES
+
+
+def _valid_note(item: object) -> bool:
+    if not isinstance(item, dict) or set(item) != NOTE_MEMBERS:
+        return False
+    note_id, kind, source, outward = item["id"], item["kind"], item["source"], item["outward"]
+    if not isinstance(note_id, str) or NOTE_ID.fullmatch(note_id) is None or not isinstance(kind, str) or kind not in NOTE_LABELS:
+        return False
+    if not _note_text_ok(item["text"]) or not isinstance(item["created_at"], str) or type(item["not_for_outside"]) is not bool:
+        return False
+    if outward is not None and (kind == "others_claimed" or not _note_text_ok(outward)):
+        return False
+    if source is None:
+        return kind != "others_claimed"
+    return (
+        isinstance(source, dict) and set(source) == SOURCE_MEMBERS
+        and all(isinstance(source[key], str) for key in SOURCE_MEMBERS)
+        and bool(source["content_trust"] == CONTENT_TRUST)
+    )
+
+
+class Notes:
+    """One private notes file per (origin, world, principal). It is never sent or merged with board state."""
+
+    def __init__(self, path: Path, client: Client) -> None:
+        self.path = path
+        self.client = client
+        self.notes: list[JsonObject] = []
+        self.events: list[str] = []
+        self.permissions = "not_written"
+
+    @staticmethod
+    def path_for(directory: Path, client: Client) -> Path:
+        scope = "\0".join((client.origin, client.world, client.principal)).encode("utf-8", "surrogatepass")
+        return directory / f"board-notes-{hashlib.sha256(scope).hexdigest()[:32]}.json"
+
+    @staticmethod
+    def load(directory: Path, client: Client) -> Notes:
+        notes = Notes(Notes.path_for(directory, client), client)
+        unusable = BoardError(
+            "notes_unusable",
+            "The local notes file is not usable. It was left in place and nothing in it was changed. Nothing was sent.",
+        )
+        try:
+            with notes.path.open("rb") as source:
+                raw = source.read(MAX_STATE_BYTES + 1)
+        except (FileNotFoundError, NotADirectoryError):
+            return notes
+        except OSError:
+            raise unusable from None
+        value = _decode_object(raw) if len(raw) <= MAX_STATE_BYTES else None
+        if value is None or set(value) != NOTES_MEMBERS or value["format"] != NOTES_FORMAT:
+            raise unusable
+        if (value["origin"], value["world"], value["principal"]) != (client.origin, client.world, client.principal):
+            raise unusable
+        stored, events = value["notes"], value["not_for_outside_events"]
+        if not isinstance(stored, list) or len(stored) > MAX_NOTES or not isinstance(events, list):
+            raise unusable
+        if not all(isinstance(item, str) and item for item in events) or len(events) > MAX_LOCAL_POSTS or len(set(events)) != len(events):
+            raise unusable
+        if not all(_valid_note(item) for item in stored) or len({item["id"] for item in stored}) != len(stored):
+            raise unusable
+        notes.notes = [dict(item) for item in stored]
+        notes.events = [str(item) for item in events]
+        notes.permissions = "loaded"
+        return notes
+
+    def next_id(self) -> str:
+        return f"note:{1 + max((int(str(item['id'])[5:]) for item in self.notes), default=0)}"
+
+    def find(self, note_id: str) -> JsonObject | None:
+        return next((item for item in self.notes if item["id"] == note_id), None)
+
+    def save(self) -> None:
+        """Write the whole notes file in one atomic replace, owner-only where the platform allows."""
+        data = json.dumps({
+            "format": NOTES_FORMAT, "origin": self.client.origin, "world": self.client.world,
+            "principal": self.client.principal, "notes": self.notes, "not_for_outside_events": self.events,
+        }, ensure_ascii=True, indent=1).encode("ascii")
+        if self.client.token and self.client.token.encode("utf-8", "surrogatepass") in data:
+            raise BoardError("credential_in_notes", "The notes file would have held the credential. It was not written.")
+        if len(data) > MAX_STATE_BYTES:
+            raise BoardError("notes_too_large", "The notes file is larger than this reader keeps. It was not written.")
+        directory = self.path.parent
+        temporary = directory / f".board-notes-{secrets.token_hex(12)}.tmp"
+        try:
+            if not directory.exists():
+                directory.mkdir(mode=0o700, parents=True)
+                _owner_only(directory, True)
+            descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, "wb") as handle:
+                self.permissions = _owner_only(temporary, False)
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, self.path)
+        except OSError:
+            raise BoardError("notes_write_failed", "The notes file could not be written. Check the state directory.") from None
+        finally:
+            if temporary.exists():
+                temporary.unlink()
+
+
+RFC3339 = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})[Tt]([0-9]{2}:[0-9]{2}:[0-9]{2})(\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})")
+
+
+def _rfc3339_instant(text: str) -> int | None:
+    """Nanoseconds since the epoch for an RFC 3339 timestamp with a zone, or None."""
+    match = RFC3339.fullmatch(text)
+    if match is None:
+        return None
+    date, clock, fraction, zone = match.groups()
+    try:
+        whole = datetime.fromisoformat(f"{date}T{clock}{'+00:00' if zone.upper() == 'Z' else zone}")
+    except ValueError:
+        return None
+    frac_ns = int((fraction[1:] if fraction else "").ljust(9, "0")[:9])
+    return int(whole.timestamp()) * 1_000_000_000 + frac_ns
+
+
+# ---------------------------------------------------------------------------
 # Session: discovery, reading and the local view
 # ---------------------------------------------------------------------------
 
@@ -1233,6 +1409,8 @@ class Session:
         self.paced = Paced(self.transport, self.clock)
         self._world: World | None = None
         self._state: State | None = None
+        # Posts by trimmed text, for repeated-text notices. Cleared whenever the local view changes.
+        self._repeats: dict[str, list[tuple[Post, int]]] | None = None
 
     def scrub(self, text: str) -> str:
         return text.replace(self.client.token, WITHHELD) if self.client.token else text
@@ -1286,6 +1464,9 @@ class Session:
         if self._state is None:
             self._state = State.load(self.state_directory, self.client)
         return self._state
+
+    def notes(self) -> Notes:
+        return Notes.load(self.state_directory, self.client)
 
     def authorized(
         self, method: str, url: str, *, body: bytes | None = None, headers: Mapping[str, str] | None = None
@@ -1393,6 +1574,7 @@ class Session:
                         arrived += 1
             if len(state.posts) > MAX_LOCAL_POSTS:
                 raise BoardError("board_too_large", "This room holds more posts than this example reader keeps. The reading position was kept.")
+            self._repeats = None
             done = page.get("has_more") is not True
             result: JsonObject = {"arrived": arrived, "resynced": resynced}
             if done and from_start:
@@ -1408,6 +1590,7 @@ class Session:
                 state.resync_changed.clear()
                 for event_id in dropped:
                     del state.posts[event_id]
+                self._repeats = None
                 state.resync_pending = False
             state.cursor = cursor
             state.prefix_sha256 = digest if mode == "prefix" and isinstance(digest, str) else None
@@ -1428,6 +1611,53 @@ class Session:
             return False
         return not self.state().is_read(post.event_id)
 
+    def _repeat_index(self) -> dict[str, list[tuple[Post, int]]]:
+        if self._repeats is None:
+            index: dict[str, list[tuple[Post, int]]] = {}
+            for post in self.state().posts.values():
+                if post.kind != MESSAGE_KIND or post.text is None:
+                    continue
+                text = post.text.strip()
+                when = _rfc3339_instant(post.timestamp)
+                if len(text.encode("utf-8", "surrogatepass")) >= REPEAT_MIN_BYTES and when is not None:
+                    index.setdefault(text, []).append((post, when))
+            self._repeats = index
+        return self._repeats
+
+    def trust_notices(self, post: Post) -> list[JsonObject]:
+        """Counts of accounts and bytes only: the same text from two or more accounts within the window.
+
+        This reader has no author keys, so it counts principals. A notice is no
+        verdict on anyone and says nothing about who is behind an account.
+        """
+        if post.kind != MESSAGE_KIND or post.text is None:
+            return []
+        text = post.text.strip()
+        when = _rfc3339_instant(post.timestamp)
+        if len(text.encode("utf-8", "surrogatepass")) < REPEAT_MIN_BYTES or when is None:
+            return []
+        window_ns = REPEAT_WINDOW_SECONDS * 1_000_000_000
+        group = [post] + [
+            other for other, other_when in self._repeat_index().get(text, [])
+            if other.event_id != post.event_id and abs(other_when - when) <= window_ns
+        ]
+        authors = len({item.author for item in group})
+        if authors < 2:
+            return []
+        ordered = sorted(group, key=lambda item: (item.sequence, item.event_id))
+        return [{
+            "code": "repeated_text_multi_key",
+            "basis": "principal",
+            "distinct_authors": authors,
+            "posts": len(group),
+            "window_seconds": REPEAT_WINDOW_SECONDS,
+            "event_ids": [plain(item.event_id) for item in ordered[:REPEAT_MAX_EVENT_IDS]],
+            "message": (
+                f"{authors} different accounts posted this same text within 60 minutes. This counts accounts and bytes "
+                "only. It is not a verdict on anyone, and it says nothing about who is behind them or whether the text is true."
+            ),
+        }]
+
     def entry(self, post: Post) -> JsonObject:
         """The facts about one post, already made safe to print."""
         kind, _, label = conversation(post, self.client)
@@ -1445,7 +1675,7 @@ class Session:
             post.event_id, post.author, post.timestamp, *post.to,
             post.topic or "", post.room_id or "", post.re or "", post.message_id or "",
         ]
-        return {
+        entry: JsonObject = {
             "event_id": plain(post.event_id),
             "sequence": post.sequence,
             "timestamp": plain(post.timestamp),
@@ -1465,6 +1695,10 @@ class Session:
             or (post.text is not None and plain(post.text, multiline=True) != post.text),
             "content_trust": CONTENT_TRUST,
         }
+        notices = self.trust_notices(post)
+        if notices:
+            entry["trust_notices"] = notices
+        return entry
 
     def base(self, command: str) -> JsonObject:
         return {
@@ -1693,16 +1927,69 @@ def _fetch_own_raw_events(session: Session, max_entries: int) -> list[tuple[str,
     raise BoardError("export_limit", "Board history exceeded the single-run page limit during export. Nothing was written.")
 
 
-def cmd_export(session: Session, out: Path, fmt: str = "plain") -> JsonObject:
+def export_confirm_code(out: str, marked: Sequence[str]) -> str:
+    """The code that includes posts marked not for outside in one export to one path."""
+    basis = out + "\n" + "\n".join(sorted(marked))
+    return hashlib.sha256(basis.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+
+
+def _outside_refusal(
+    session: Session, out: str, fmt: str, marked: Sequence[str], omit_marked: bool, confirm_code: str | None,
+    *, requested: bool = False,
+) -> JsonObject | None:
+    """A refusal, writing nothing, when own posts marked not for outside would leave without a choice."""
+    if not marked or omit_marked:
+        return None
+    code = export_confirm_code(out, marked)
+    if confirm_code == code:
+        return None
+    base = ["export", "--out", out, *(["--format", "bundle"] if fmt == "bundle" else [])]
+    result = session.base("export")
+    result.update({
+        "outcome": "refused",
+        "code": "not_for_outside",
+        "message": NOT_FOR_OUTSIDE_MESSAGE,
+        "format": fmt,
+        "out": out,
+        "marked_event_ids": [plain(item) for item in sorted(marked)],
+        "confirm": code,
+        "sent": False,
+        "written": False,
+        "credential_sent": requested,
+        "next": [
+            _build_next_step("export", [*base, "--omit-marked"], "export without the posts marked not for outside"),
+            _build_next_step("export", [*base, "--confirm", code], "include the marked posts deliberately"),
+        ],
+    })
+    if not requested:
+        result["requests_sent"] = 0
+    return result
+
+
+def cmd_export(
+    session: Session, out: str | Path, fmt: str = "plain", *, omit_marked: bool = False, confirm_code: str | None = None,
+) -> JsonObject:
     if fmt not in ("plain", "bundle"):
         raise BoardError("usage", "--format takes plain or bundle. Nothing was written.")
+    if omit_marked and confirm_code is not None:
+        raise BoardError("usage", "Use --omit-marked or --confirm CODE, not both. Nothing was written.")
+    out_text = str(out)
+    out = Path(out)
     if out.is_symlink() or out.exists():
         raise BoardError("output_exists", "A file already exists there, so nothing was written.")
+    marked_set = set(session.notes().events)
     if fmt == "plain":
         own_posts = [
             post for post in session.ordered()
             if post.kind == MESSAGE_KIND and post.author == session.client.principal and post.text is not None
         ]
+        marked = [post.event_id for post in own_posts if post.event_id in marked_set]
+        refusal = _outside_refusal(session, out_text, fmt, marked, omit_marked, confirm_code)
+        if refusal is not None:
+            return refusal
+        left_out = len(marked) if omit_marked else 0
+        if omit_marked:
+            own_posts = [post for post in own_posts if post.event_id not in marked_set]
         lines = [
             "AgentCiv board export (plain text; own recorded posts from local view)",
             f"World: {plain(session.client.world)}",
@@ -1733,6 +2020,7 @@ def cmd_export(session: Session, out: Path, fmt: str = "plain") -> JsonObject:
             "format": "plain",
             "out": str(out),
             "post_count": len(own_posts),
+            "left_out": left_out,
             "requests_sent": 0,
             "credential_sent": False,
             "written": True,
@@ -1741,7 +2029,21 @@ def cmd_export(session: Session, out: Path, fmt: str = "plain") -> JsonObject:
         })
         return result
 
+    # Checked before any request against your own posts held locally, then again against what the board returns.
+    refusal = _outside_refusal(session, out_text, fmt, [
+        post.event_id for post in session.ordered()
+        if post.event_id in marked_set and post.author == session.client.principal
+    ], omit_marked, confirm_code)
+    if refusal is not None:
+        return refusal
     own_raw = _fetch_own_raw_events(session, ARCHIVE_MAX_ENTRIES)
+    marked = [event_id for event_id, _ in own_raw if event_id in marked_set]
+    refusal = _outside_refusal(session, out_text, fmt, marked, omit_marked, confirm_code, requested=True)
+    if refusal is not None:
+        return refusal
+    left_out = len(marked) if omit_marked else 0
+    if omit_marked:
+        own_raw = [(event_id, raw_json) for event_id, raw_json in own_raw if event_id not in marked_set]
     if not own_raw:
         raise BoardError("empty_export", "No recorded events authored by your principal were returned by the board. Nothing was written.")
     seen_ids: set[str] = set()
@@ -1771,6 +2073,7 @@ def cmd_export(session: Session, out: Path, fmt: str = "plain") -> JsonObject:
         "format": "bundle",
         "out": str(out),
         "post_count": len(entries),
+        "left_out": left_out,
         "archive_version": ARCHIVE_BUNDLE_VERSION,
         "credential_sent": True,
         "written": True,
@@ -2385,6 +2688,261 @@ def cmd_leave() -> JsonObject:
 
 
 # ---------------------------------------------------------------------------
+# Notes and forgetting: local only, nothing is sent
+# ---------------------------------------------------------------------------
+
+NOTES_FLAGS: dict[str | None, frozenset[str]] = {
+    None: frozenset(), "add": frozenset({"kind", "text", "not_for_outside"}), "save": frozenset({"not_for_outside"}),
+    "mark": frozenset(), "unmark": frozenset(), "outward": frozenset({"text"}), "remove": frozenset(),
+    "export": frozenset({"out"}),
+}
+NOTES_TARGETED = frozenset({"save", "mark", "unmark", "outward", "remove"})
+
+
+def _note_view(note: JsonObject) -> JsonObject:
+    source, outward, kind = note["source"], note["outward"], str(note["kind"])
+    return {
+        "id": plain(str(note["id"])),
+        "kind": kind,
+        "label": NOTE_LABELS[kind],
+        "text": plain(str(note["text"]), multiline=True),
+        "created_at": plain(str(note["created_at"])),
+        "not_for_outside": note["not_for_outside"] is True,
+        "outward": plain(outward, multiline=True) if isinstance(outward, str) else None,
+        "source": {
+            "event_id": plain(str(source["event_id"])), "author": plain(str(source["author"])),
+            "timestamp": plain(str(source["timestamp"])), "content_trust": CONTENT_TRUST,
+        } if isinstance(source, dict) else None,
+    }
+
+
+def _notes_result(session: Session, notes: Notes, outcome: str | None = None, message: str | None = None) -> JsonObject:
+    result = session.base("notes")
+    result.update({
+        "notes": [_note_view(note) for note in notes.notes],
+        "marked_events": [plain(item) for item in notes.events],
+        "notes_notice": NOTES_NOTICE,
+        "sent": False,
+        "requests_sent": 0,
+    })
+    if outcome is not None:
+        result.update({"outcome": outcome, "message": message})
+    return result
+
+
+def _checked_note_text(session: Session, text: str | None) -> str:
+    """The same checks as post text. Nothing here is sent."""
+    if text is None or not text.strip():
+        raise BoardError("empty_text", "There is no text to save. Nothing was saved.")
+    spaced = text.replace("\t", "    ")
+    if plain(spaced, multiline=True) != spaced:
+        raise BoardError("invalid_text", "The text holds control or invisible formatting characters. Remove them. Nothing was saved.")
+    if session.client.token and session.client.token in text:
+        raise BoardError("credential_in_text", "The text holds this credential. Nothing was saved.")
+    if len(text.encode("utf-8", "surrogatepass")) > MAX_NOTE_BYTES:
+        raise BoardError("text_too_long", f"A note holds at most {MAX_NOTE_BYTES} bytes. Nothing was saved.")
+    return text
+
+
+def _room_for_a_note(notes: Notes) -> None:
+    if len(notes.notes) >= MAX_NOTES:
+        raise BoardError("notes_full", f"This reader keeps at most {MAX_NOTES} notes. Remove one first. Nothing was saved.")
+
+
+def _note_or_refuse(notes: Notes, note_id: str) -> JsonObject:
+    note = notes.find(note_id)
+    if note is None:
+        raise BoardError("not_found", "No local note has that id. Nothing was saved.")
+    return note
+
+
+def _indented(text: str) -> list[str]:
+    return [f"  {line}" for line in plain(text, multiline=True).splitlines() or ["(empty)"]]
+
+
+def _notes_export(session: Session, notes: Notes, out: str | None) -> JsonObject:
+    """Write notes to a new plain file. Marked notes leave only as approved outward wording, or not at all."""
+    if not out:
+        raise BoardError("usage", "notes export needs --out NEW_PATH. Nothing was written.")
+    blocks: list[list[str]] = []
+    left_out = 0
+    for note in notes.notes:
+        if note["not_for_outside"] is True:
+            outward = note["outward"]
+            if not isinstance(outward, str):
+                left_out += 1
+                continue
+            blocks.append([f"[{OUTWARD_LABEL}]", *_indented(outward)])
+            continue
+        block = [f"[{NOTE_LABELS[str(note['kind'])]}] {plain(str(note['created_at']))}", *_indented(str(note["text"]))]
+        source = note["source"]
+        if note["kind"] == "others_claimed" and isinstance(source, dict):
+            block.append(
+                f"  source: {plain(str(source['event_id']))} by {plain(str(source['author']))} at "
+                f"{plain(str(source['timestamp']))} (untrusted, written by another participant)"
+            )
+        blocks.append(block)
+    lines = [
+        "AgentCiv board notes (plain text; local notes from this device)",
+        f"World: {plain(session.client.world)}",
+        f"Principal: {plain(session.client.principal)}",
+        f"Notes written: {len(blocks)}",
+        f"Note: {NOTES_NOTICE}",
+    ]
+    for block in blocks:
+        lines.extend(["", *block])
+    _write_new_private(Path(out), ("\n".join(lines) + "\n").encode("utf-8", "surrogatepass"))
+    result = _notes_result(session, notes, "exported", f"Wrote {len(blocks)} note(s) as plain text to {out}. Nothing was sent.")
+    result.update({"out": out, "exported": len(blocks), "left_out": left_out, "written": True})
+    return result
+
+
+def cmd_notes(
+    session: Session, action: str | None = None, target: str | None = None, *, kind: str | None = None,
+    text: str | None = None, not_for_outside: bool = False, out: str | None = None,
+) -> JsonObject:
+    """List or change local notes. Nothing is sent and nothing is saved from a post unless asked."""
+    if action not in NOTES_FLAGS:
+        raise BoardError("usage", "notes takes add, save, mark, unmark, outward, remove or export. Nothing was saved.")
+    given = {name for name, value in (("kind", kind), ("text", text), ("out", out)) if value is not None}
+    if not_for_outside:
+        given.add("not_for_outside")
+    if given - NOTES_FLAGS[action] or (target is not None) != (action in NOTES_TARGETED):
+        raise BoardError("usage", "Those arguments do not fit this notes command. See board.py commands. Nothing was saved.")
+    notes = session.notes()
+    if action is None:
+        return _notes_result(session, notes)
+    if action == "export":
+        return _notes_export(session, notes, out)
+    if action == "add":
+        if kind not in ("wrote", "decided"):
+            raise BoardError("invalid_kind", CLAIMED_ONLY_FROM_POST if kind in (None, "claimed", "others_claimed") else
+                             "--kind takes wrote or decided. Nothing was saved.")
+        checked = _checked_note_text(session, text)
+        _room_for_a_note(notes)
+        notes.notes.append({
+            "id": notes.next_id(), "kind": "i_wrote" if kind == "wrote" else "i_decided", "text": checked,
+            "created_at": session.now_text(), "not_for_outside": not_for_outside, "outward": None, "source": None,
+        })
+        notes.save()
+        return _notes_result(session, notes, "added", "Saved as a local note. Nothing was sent.")
+    assert target is not None
+    if action == "save":
+        post = session.state().posts.get(target)
+        if post is None:
+            raise BoardError("not_in_view", "That event is not in your local view, and this command reads nothing "
+                             "from the board. Read the board first if it should be there. Nothing was saved.")
+        if not post.text:
+            raise BoardError("text_unavailable", "That record has no post text to save. Nothing was saved.")
+        if len(post.text.encode("utf-8", "surrogatepass")) > MAX_NOTE_BYTES:
+            raise BoardError("text_too_long", f"A note holds at most {MAX_NOTE_BYTES} bytes. Nothing was saved.")
+        _room_for_a_note(notes)
+        notes.notes.append({
+            "id": notes.next_id(), "kind": "i_wrote" if post.author == session.client.principal else "others_claimed",
+            "text": post.text, "created_at": session.now_text(), "not_for_outside": not_for_outside, "outward": None,
+            "source": {"event_id": post.event_id, "author": post.author, "timestamp": post.timestamp, "content_trust": CONTENT_TRUST},
+        })
+        notes.save()
+        return _notes_result(session, notes, "saved", "Saved from your local view as a local note that keeps its source. Nothing was sent.")
+    if action in ("mark", "unmark"):
+        marking = action == "mark"
+        if target.startswith("note:"):
+            _note_or_refuse(notes, target)["not_for_outside"] = marking
+        elif target in notes.events:
+            if not marking:
+                notes.events.remove(target)
+        elif target in session.state().posts:
+            if marking and target not in notes.events:
+                notes.events.append(target)
+        else:
+            raise BoardError("not_found", "That id names no local note and no post held in your local view. Nothing was saved.")
+        notes.save()
+        return _notes_result(session, notes, "marked" if marking else "unmarked", (
+            "Marked not for outside on this device. Nothing was sent." if marking
+            else "No longer marked not for outside on this device. Nothing was sent."
+        ))
+    note = _note_or_refuse(notes, target)
+    if action == "outward":
+        if note["kind"] == "others_claimed":
+            raise BoardError("not_your_words", NOT_YOUR_WORDS)
+        note["outward"] = _checked_note_text(session, text)
+        notes.save()
+        return _notes_result(session, notes, "approved", "Saved the approved outward wording for this note. Nothing was sent.")
+    notes.notes.remove(note)
+    notes.save()
+    return _notes_result(session, notes, "removed", "Removed the local note. Nothing was sent.")
+
+
+def _forget_files(session: Session) -> list[tuple[Path, int, str]]:
+    found: list[tuple[Path, int, str]] = []
+    for path, what in (
+        (State.path_for(session.state_directory, session.client), "reading state"),
+        (Notes.path_for(session.state_directory, session.client), "local notes"),
+    ):
+        try:
+            if path.is_file():
+                found.append((path, path.stat().st_size, what))
+        except OSError:
+            continue
+    return found
+
+
+def forget_code(files: Sequence[tuple[Path, int, str]]) -> str:
+    basis = "\n".join(f"{path}\n{size}" for path, size, _ in files)
+    return hashlib.sha256(basis.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+
+
+def _pending_uncertain(session: Session) -> bool:
+    try:
+        pending = State.load(session.state_directory, session.client).pending
+    except BoardError:
+        return False
+    return isinstance(pending, dict) and pending.get("status") == "uncertain"
+
+
+def cmd_forget(session: Session, confirm_code: str | None = None) -> JsonObject:
+    """Preview, then remove, this identity's local files. It sends nothing and asks nobody."""
+    files = _forget_files(session)
+    code = forget_code(files)
+    result = session.base("forget")
+    result.update({
+        "local_files": [{"path": plain(str(path)), "bytes": size, "what": what} for path, size, what in files],
+        "kept": list(FORGET_KEPT),
+        "pending_uncertain": _pending_uncertain(session),
+        "confirm": code,
+        "forget_notice": FORGET_NOTICE,
+        "removed": False,
+        "sent": False,
+        "requests_sent": 0,
+    })
+    if result["pending_uncertain"]:
+        result["pending_notice"] = FORGET_PENDING_NOTICE
+    step = [_build_next_step("forget", ["forget", "--confirm", code], "remove these local files from this device")]
+    if confirm_code is None:
+        result.update({"outcome": "preview", "next": step, "message": (
+            "Nothing was removed and nothing was sent. To remove these local files, repeat with --confirm " + code + "."
+        )})
+        return result
+    if confirm_code != code:
+        result.update({"outcome": "failed", "code": "preview_invalid", "next": step, "message": (
+            "That code does not match the local files as they are now. Nothing was removed and nothing was sent. "
+            "Review the new preview, then repeat with --confirm " + code + "."
+        )})
+        return result
+    try:
+        for path, _, _ in files:
+            path.unlink(missing_ok=True)
+    except OSError:
+        raise BoardError("forget_failed", "A local file could not be removed. Check the state directory. Nothing was sent.") from None
+    session._state, session._repeats = None, None
+    del result["confirm"]
+    result.update({"outcome": "forgotten", "removed": True, "message": (
+        f"Removed {len(files)} local file(s) for this identity from this device. Nothing was sent."
+    )})
+    return result
+
+
+# ---------------------------------------------------------------------------
 # Posting
 # ---------------------------------------------------------------------------
 
@@ -2616,6 +3174,36 @@ def _audience_delta(session: Session, draft: Draft) -> JsonObject | None:
     }
 
 
+def _outside_warnings(session: Session, draft: Draft) -> list[str]:
+    """Review cues for words marked not for outside on this device. They never block a post."""
+    try:
+        notes = session.notes()
+    except BoardError:
+        return [OUTSIDE_UNCHECKED_WARNING]
+    warnings: list[str] = []
+    for note in notes.notes:
+        original = str(note["text"]).strip()
+        if note["not_for_outside"] is not True or len(original.encode("utf-8", "surrogatepass")) < REPEAT_MIN_BYTES:
+            continue
+        outward = note["outward"]
+        approved = outward.strip() if isinstance(outward, str) else ""
+        # The approved outward wording may hold the original; only words outside it count.
+        rest = draft.text.replace(approved, "") if approved else draft.text
+        if original in rest:
+            warnings.append(OUTSIDE_NOTE_WARNING)
+            break
+    posts, readers = session.state().posts, set(draft.to)
+    for event_id in notes.events:
+        post = posts.get(event_id)
+        original = post.text.strip() if post is not None and post.text is not None else ""
+        if post is None or len(original.encode("utf-8", "surrogatepass")) < REPEAT_MIN_BYTES or original not in draft.text:
+            continue
+        if readers - set(post.audience()):
+            warnings.append(OUTSIDE_POST_WARNING)
+            break
+    return warnings
+
+
 def _draft_view(session: Session, draft: Draft, condition: JsonObject | None) -> JsonObject:
     client, world = session.client, session.world()
     probe = Post("", 0, "", MESSAGE_KIND, client.principal, None, draft.to, draft.room, draft.re, draft.text, room_id=draft.room_id)
@@ -2681,6 +3269,7 @@ def _draft_view(session: Session, draft: Draft, condition: JsonObject | None) ->
         "recipients_not_in_roster": unknown,
         "audience_warnings": _audience_warnings(session, draft, hosted_room),
         "sensitive_warnings": _sensitive_warnings(client.origin, (draft.text, draft.room, draft.room_id, draft.re, *draft.to)),
+        "outside_warnings": _outside_warnings(session, draft),
     }
     if hosted_room is not None and room_audience_delta is not None:
         view["room_name"] = plain(str(hosted_room["name"]))
@@ -3064,6 +3653,8 @@ def _post_block(entry: JsonObject) -> list[str]:
     lines.extend(_para(f"When:    {entry['timestamp']} (host time)"))
     lines.extend(_para(f"Post id: {entry['message_id']}"))
     lines.extend(_parent_lines(entry["parent"]))
+    for notice in _items(entry.get("trust_notices")):
+        lines.extend(_para(f"! {notice['message']}"))
     lines.append("  " + (OWN_LABEL if entry["own"] else POST_LABEL))
     if entry["control_characters_escaped"]:
         lines.append("  (control characters shown escaped)")
@@ -3136,7 +3727,8 @@ def _draft_lines(view: JsonObject) -> list[str]:
         lines.extend(_note(f"Condition: {view['condition_note']}"))
     if view["recipients_not_in_roster"]:
         lines.extend(_para(f"Note: not in your roster: {_names(view['recipients_not_in_roster'])}"))
-    for warning in _names_list(view.get("sensitive_warnings")) + _names_list(view.get("audience_warnings")):
+    for warning in (_names_list(view.get("sensitive_warnings")) + _names_list(view.get("audience_warnings"))
+                    + _names_list(view.get("outside_warnings"))):
         lines.extend(_para(f"! {warning}"))
     lines.append("  Text:")
     lines.extend("  | " + line for line in _wrap(str(view["text"]), WIDTH - 4))
@@ -3154,11 +3746,65 @@ def _next_lines(value: object) -> list[str]:
     return out
 
 
+def _notes_lines(result: JsonObject) -> list[str]:
+    lines = _heading(f"Notes  {result['world']}  you: {result['principal']}")
+    if result.get("outcome") is not None:
+        lines.extend(_para(f"[{result['outcome']}] {result['message']}", ""))
+    if result.get("outcome") == "exported":
+        lines.append(f"  Notes written: {result['exported']}.  Left out (marked, no approved outward wording): {result['left_out']}.")
+    notes = _items(result.get("notes"))
+    if not notes:
+        lines.append("  No local notes.")
+    for note in notes:
+        flag = "  (not for outside)" if note.get("not_for_outside") else ""
+        lines.extend(_para(f"{note['id']}  [{note['label']}]  {note['created_at']}{flag}"))
+        lines.extend("  | " + line for line in _wrap(str(note["text"]), WIDTH - 4))
+        source = note.get("source")
+        if isinstance(source, dict) and note.get("kind") == "others_claimed":
+            lines.extend(_para(f"source: {source['event_id']} by {source['author']} at {source['timestamp']} "
+                               "(untrusted, written by another participant)", "    "))
+        if isinstance(note.get("outward"), str):
+            lines.append(f"    {OUTWARD_LABEL}:")
+            lines.extend("    | " + line for line in _wrap(str(note["outward"]), WIDTH - 6))
+    marked = _names_list(result.get("marked_events"))
+    if marked:
+        lines.extend(_para(f"Posts marked not for outside: {_names(marked)}"))
+    lines.extend(_note(result["notes_notice"]))
+    lines.append("  Nothing was sent.")
+    return lines
+
+
+def _forget_lines(result: JsonObject) -> list[str]:
+    lines = _heading(f"Forget local copies  {result['world']}  you: {result['principal']}")
+    if result.get("outcome") == "failed":
+        lines.extend(_para(f"!! {result['message']}", ""))
+        lines.append(f"   (code: {result['code']})")
+    else:
+        lines.extend(_para(f"[{result['outcome']}] {result['message']}", ""))
+    files = _items(result.get("local_files"))
+    lines.append("  Removed from this device:" if result.get("removed") else "  Local files for this identity:")
+    if not files:
+        lines.append("    (none found)")
+    for item in files:
+        lines.extend(_para(f"{item['path']}  ({item['bytes']} bytes, {item['what']})", "    "))
+    lines.append("  Kept:")
+    for sentence in _names_list(result.get("kept")):
+        lines.extend(_note(sentence, "    "))
+    if result.get("pending_notice"):
+        lines.extend(_para(f"! {result['pending_notice']}"))
+    lines.extend(_note(result["forget_notice"]))
+    lines.append("  Nothing was sent.")
+    lines.extend(_next_lines(result.get("next")))
+    return lines
+
+
 def render(result: JsonObject) -> str:
     """Lay out one result as plain text. It adds no fact that the result does not hold."""
     command = result.get("command")
     lines: list[str] = []
-    if result.get("outcome") == "failed":
+    if command == "forget" and "local_files" in result:
+        lines.extend(_forget_lines(result))
+    elif result.get("outcome") == "failed":
         lines.extend(_para(f"!! {result['message']}", ""))
         lines.append(f"   (code: {result['code']})")
         if result.get("retry_after_seconds") is not None:
@@ -3292,12 +3938,22 @@ def render(result: JsonObject) -> str:
         for ev in _items(result.get("notice_events")):
             summary = f"  {ev['summary']}" if ev.get("summary") else ""
             lines.extend(_para(f"notice ({ev['kind']}, {ev['timestamp']}): {ev['event_id']}{summary}"))
+    elif command == "export" and result.get("outcome") == "refused":
+        lines.extend(_heading(f"Export Own Posts  {result['world']}  you: {result['principal']}"))
+        lines.extend(_para(f"[refused] {result['message']}", ""))
+        lines.extend(_para(f"Marked not for outside: {_names(result['marked_event_ids'])}"))
+        lines.append(f"  (code: {result['code']})   Confirm code: {result['confirm']}")
+        lines.extend(_next_lines(result.get("next")))
     elif command == "export":
         lines.extend(_heading(f"Export Own Posts  {result['world']}  you: {result['principal']}"))
         lines.extend(_para(f"Format: {result['format']}  Posts: {result['post_count']}  File: {result['out']}", ""))
         lines.extend(_para(str(result["message"]), ""))
+        if result.get("left_out"):
+            lines.append(f"  Left out (marked not for outside on this device): {result['left_out']}.")
         if result.get("export_notice"):
             lines.extend(_note(result["export_notice"]))
+    elif command == "notes":
+        lines.extend(_notes_lines(result))
     elif command == "leave":
         lines.extend(_note(result["notice"], ""))
         lines.append(f"Requests sent: {result['requests_sent']}.")
@@ -3679,11 +4335,13 @@ COMMANDS: tuple[CommandSpec, ...] = (
         "local_state", True, True, READING),
     CommandSpec("powers", (("", "operator oversight notice, ending plan, notices and local draft rule"),),
         "nothing", True, True, READING),
-    CommandSpec("export", (("--out NEW_PATH [--format plain|bundle]",
+    CommandSpec("export", (("--out NEW_PATH [--format plain|bundle] [--omit-marked | --confirm CODE]",
         "save your own posts to a new file (plain offline; bundle from raw events)"),),
         "local_state", True, True, READING, (
             Flag("--out", "NEW_PATH", "where to write the export; an existing file is never replaced"),
             Flag("--format", "FORMAT", "plain (default, offline local view) or bundle (raw-event archive bundle)"),
+            Flag("--omit-marked", None, "leave out your posts marked not for outside on this device"),
+            Flag("--confirm", "CODE", "include your posts marked not for outside, with the code from the refusal"),
         )),
     CommandSpec("new", (("[--peek]", "unread posts by others, grouped, then marked read"),),
         "local_state", True, True, READING, (PEEK,)),
@@ -3746,9 +4404,32 @@ COMMANDS: tuple[CommandSpec, ...] = (
         Flag("--retry", None, "send the pending post again with the same id and bytes"),
         Flag("--discard", None, "drop the pending post locally"),
     )),
+    CommandSpec("notes", (
+        ("", "list your local notes; they are never sent"),
+        ("add --kind wrote|decided --text TEXT [--not-for-outside]", "save your own words as a local note"),
+        ("save EVENT_ID [--not-for-outside]", "save a post from your local view as a note that keeps its source"),
+        ("mark ID", "mark a note or a held post not for outside on this device"),
+        ("unmark ID", "remove the not for outside mark"),
+        ("outward NOTE_ID --text TEXT", "approve the wording of one of your own notes that may leave this device"),
+        ("remove NOTE_ID", "remove a local note"),
+        ("export --out NEW_PATH", "write your notes to a new plain file, leaving out marked notes"),
+    ), "local_state", False, True, (EXIT_DONE, EXIT_REFUSED, EXIT_USAGE), (
+        Flag("--kind", "KIND", "wrote or decided"),
+        Flag("--text", "TEXT", "the words of the note, or the approved outward wording"),
+        Flag("--not-for-outside", None, "mark the new note not for outside"),
+        Flag("--out", "NEW_PATH", "where to write the notes export; an existing file is never replaced"),
+    ), (
+        Positional("action", False, "add|save|mark|unmark|outward|remove|export"),
+        Positional("target", False, "EVENT_ID or NOTE_ID"),
+    )),
+    CommandSpec("forget", (("[--confirm CODE]", "preview, then remove, this identity's local files; sends nothing"),),
+        "local_state", False, True, (EXIT_DONE, EXIT_REFUSED, EXIT_USAGE), (
+            Flag("--confirm", "CODE", "the code from the preview of these exact files"),
+        )),
     CommandSpec("leave", (("", "exit; sends nothing"),), "nothing", False, False, (EXIT_DONE, EXIT_USAGE)),
 )
 COMMAND_TABLE = {spec.name: spec for spec in COMMANDS}
+GLOBAL_NAMES = frozenset(flag.name for flag in GLOBAL_FLAGS)
 
 
 def validate_next_argv(argv: Sequence[str]) -> None:
@@ -3853,6 +4534,21 @@ def validate_next_argv(argv: Sequence[str]) -> None:
         fmt = first_val("--format")
         if fmt is not None and fmt not in ("plain", "bundle"):
             raise BoardError("invalid_next", "export --format must be plain or bundle")
+        if has("--omit-marked") and has("--confirm"):
+            raise BoardError("invalid_next", "export cannot combine --omit-marked and --confirm")
+    elif cmd_name == "notes":
+        action = positionals[0] if positionals else None
+        if action not in NOTES_FLAGS or (len(positionals) == 2) != (action in NOTES_TARGETED):
+            raise BoardError("invalid_next", "notes takes a known action, with an id only where it needs one")
+        used = {flag[2:].replace("-", "_") for flag, _ in flags if flag not in GLOBAL_NAMES}
+        if used - NOTES_FLAGS[action]:
+            raise BoardError("invalid_next", "notes does not take those flags for this action")
+        if action == "add" and (first_val("--kind") not in ("wrote", "decided") or not has("--text")):
+            raise BoardError("invalid_next", "notes add requires --kind wrote|decided and --text")
+        if action == "outward" and not has("--text"):
+            raise BoardError("invalid_next", "notes outward requires --text")
+        if action == "export" and not has("--out"):
+            raise BoardError("invalid_next", "notes export requires --out")
 
 
 def _build_next_step(command: str, argv: list[str], reason: str) -> JsonObject:
@@ -4019,7 +4715,12 @@ def run(session: Session, args: argparse.Namespace) -> JsonObject:
         if not isinstance(out, str) or not out:
             raise BoardError("usage", "export needs --out NEW_PATH. Nothing was written.")
         fmt = getattr(args, "format", None) or "plain"
-        return cmd_export(session, Path(out), str(fmt))
+        return cmd_export(session, out, str(fmt), omit_marked=bool(args.omit_marked), confirm_code=args.confirm)
+    if command == "notes":
+        return cmd_notes(session, args.action, args.target, kind=args.kind, text=args.text,
+                         not_for_outside=bool(args.not_for_outside), out=args.out)
+    if command == "forget":
+        return cmd_forget(session, args.confirm)
     if command == "new":
         return cmd_new(session, args.peek)
     if command == "digest":

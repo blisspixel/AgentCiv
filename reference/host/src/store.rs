@@ -17,6 +17,7 @@ const MAX_CURSOR_OWNER_BYTES: usize = 1024;
 mod charter;
 pub use charter::{MAX_AUTONOMY_CASE_BYTES, MAX_CHARTER_BYTES, MAX_OVERSIGHT_BYTES};
 mod commitment;
+mod cursors;
 #[cfg(test)]
 pub(crate) use commitment::binding as succession_binding;
 pub(crate) use commitment::commitment_party;
@@ -240,6 +241,8 @@ impl Store {
             ("cursors", "horizon", "INTEGER"),
             ("cursors", "prefix_state", "BLOB"),
             ("cursors", "prefix_mut_id", "INTEGER"),
+            // Recency of a retirable row (`#588`). NULL marks a legacy row that is never retired.
+            ("cursors", "used", "INTEGER"),
         ] {
             let mut statement = conn
                 .prepare(&format!("PRAGMA table_info({table})"))
@@ -254,6 +257,10 @@ impl Store {
                     .map_err(|_| StoreError::Storage)?;
             }
         }
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS cursor_recency ON cursors(principal, used) WHERE used IS NOT NULL",
+        )
+        .map_err(|_| StoreError::Storage)?;
         backfill_changes(&conn)?;
         let mode: String = conn
             .query_row("PRAGMA journal_mode", [], |row| row.get(0))
@@ -1732,7 +1739,7 @@ fn read_page_tx(
                     .map_err(|_| ReadError::Storage)?;
                 let Some((owner, last, revision, digest, issued, saved_state, saved_mut_id)) = row
                 else {
-                    return Err(ReadError::InvalidCursor);
+                    return Err(cursors::missing(conn, principal, None, token)?);
                 };
                 if owner != principal {
                     return Err(ReadError::ForeignCursor);
@@ -1743,6 +1750,7 @@ fn read_page_tx(
                 if let Some(through) = expiry::history_gap(conn, None, last, issued, prefix)? {
                     return Err(ReadError::HistoryExpired(through));
                 }
+                cursors::touch(conn, principal, token)?;
                 let saved = digest.map(|saved_digest| prefix::SavedCursorPrefix {
                     token: token.to_owned(),
                     last_sequence: last,
@@ -1945,7 +1953,7 @@ fn read_changes_tx(
                     .optional()
                     .map_err(|_| ReadError::Storage)?;
                 let Some((owner, last, revision, issued)) = row else {
-                    return Err(ReadError::InvalidCursor);
+                    return Err(cursors::missing(conn, principal, Some("changes"), token)?);
                 };
                 if owner != principal {
                     return Err(ReadError::ForeignCursor);
@@ -1958,6 +1966,7 @@ fn read_changes_tx(
                 {
                     return Err(ReadError::HistoryExpired(through));
                 }
+                cursors::touch(conn, principal, token)?;
                 last
             }
         };
@@ -2380,7 +2389,7 @@ fn cursor_at_prefix_state(
 }
 
 /// `feed` is `None` for event cursors and `Some("changes")` for change-stream cursors, so a
-/// token from one feed never resumes the other. Both share the principal's cursor quota.
+/// token from one feed never resumes the other. All feeds share the principal's window.
 fn cursor_at_feed(
     conn: &Connection,
     principal: &str,
@@ -2434,24 +2443,17 @@ fn cursor_at_feed_with_prefix(
             )
             .map_err(|_| ReadError::Storage)?;
         }
+        cursors::touch(conn, principal, &saved)?;
         return Ok(saved);
     }
     admit_cursor_owner(conn, principal)?;
+    // A bounded window, not a lifetime quota: the least recently used rows retire.
     let limit = admission_limit(conn, "max_cursors_per_principal")?;
-    let count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM (SELECT 1 FROM cursors WHERE principal = ?1 LIMIT ?2)",
-            params![principal, limit],
-            |row| row.get(0),
-        )
-        .map_err(|_| ReadError::Storage)?;
-    if count >= limit {
-        return Err(ReadError::Capacity);
-    }
-    let token = new_token(conn)?;
+    let used = cursors::admit(conn, principal, limit)?;
+    let token = cursors::mint(conn, principal, feed)?;
     conn.execute(
-        "INSERT INTO cursors (token, principal, last_sequence, revision, prefix_sha256, feed, horizon, prefix_state, prefix_mut_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO cursors (token, principal, last_sequence, revision, prefix_sha256, feed, horizon, prefix_state, prefix_mut_id, used)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             token,
             principal,
@@ -2461,7 +2463,8 @@ fn cursor_at_feed_with_prefix(
             feed,
             issued,
             prefix_state,
-            prefix_mut_id
+            prefix_mut_id,
+            used
         ],
     )
     .map_err(|_| ReadError::Storage)?;
@@ -2569,11 +2572,6 @@ fn put_meta(conn: &Connection, key: &str, value: &str) -> Result<(), StoreError>
     )
     .map(|_| ())
     .map_err(|_| StoreError::Storage)
-}
-
-fn new_token(conn: &Connection) -> Result<String, ReadError> {
-    conn.query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))
-        .map_err(|_| ReadError::Storage)
 }
 
 pub(crate) fn unix_to_rfc3339(unix: i64) -> Option<String> {

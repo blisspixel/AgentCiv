@@ -2316,3 +2316,370 @@ fn desktop_persistent_rooms_v1_lifecycle_badges_preview_and_guards() {
     app.finish(run(Action::Room(board::RoomAction::Leave(ROOM_ID.into()))));
     assert!(app.status.contains("Left"));
 }
+
+#[derive(Default)]
+struct RepeatTrustWire {
+    reads: Cell<u32>,
+}
+
+impl Wire for RepeatTrustWire {
+    fn request(
+        &self,
+        method: Method,
+        url: &str,
+        token: Option<&str>,
+        _body: Option<&[u8]>,
+        _: &[(&str, &str)],
+    ) -> Result<(u16, Vec<u8>), WireError> {
+        let page = if url.ends_with("/.well-known/agentciv") {
+            assert_eq!(method, Method::Get);
+            assert!(token.is_none());
+            json!({
+                "protocol_version": "0.1-draft",
+                "type": "world",
+                "profile": "http-commons/0.1-draft",
+                "id": "civ:test",
+                "title": "Garden",
+                "capabilities": ["events.read", "events.history", "messages.submit"],
+                "endpoints": {
+                    "events": "https://board.example/events",
+                    "submit": "https://board.example/submit"
+                },
+                "history": {"visibility": "addressed", "retention_seconds": 1200},
+                "limits": {}
+            })
+        } else {
+            assert_eq!(method, Method::Get);
+            assert_eq!(token, Some("synthetic-credential"));
+            self.reads.set(self.reads.get() + 1);
+            json!({
+                "protocol_version": "0.1-draft",
+                "type": "history_page",
+                "world": "civ:test",
+                "direction": "newest",
+                "earlier": null,
+                "later": null,
+                "from_day": null,
+                "through_day": null,
+                "events": [
+                    {
+                        "protocol_version": "0.1-draft",
+                        "type": "event",
+                        "id": "event:r2",
+                        "world": "civ:test",
+                        "sequence": 2,
+                        "timestamp": "2026-12-19T10:15:00Z",
+                        "kind": "message.recorded",
+                        "actor": "agent:c",
+                        "body": {
+                            "message": {
+                                "type": "message",
+                                "protocol_version": "0.1-draft",
+                                "world": "civ:test",
+                                "id": "message:r2",
+                                "from": "agent:c",
+                                "to": ["agent:a", "agent:b", "agent:c"],
+                                "body": {"text": "  Meet at the north gate at dusk.\n"}
+                            }
+                        }
+                    },
+                    {
+                        "protocol_version": "0.1-draft",
+                        "type": "event",
+                        "id": "event:r1",
+                        "world": "civ:test",
+                        "sequence": 1,
+                        "timestamp": "2026-12-19T10:00:00Z",
+                        "kind": "message.recorded",
+                        "actor": "agent:b",
+                        "body": {
+                            "message": {
+                                "type": "message",
+                                "protocol_version": "0.1-draft",
+                                "world": "civ:test",
+                                "id": "message:r1",
+                                "from": "agent:b",
+                                "to": ["agent:a", "agent:b", "agent:c"],
+                                "body": {"text": "Meet at the north gate at dusk."}
+                            }
+                        }
+                    }
+                ]
+            })
+        };
+        Ok((200, serde_json::to_vec(&page).unwrap()))
+    }
+}
+
+#[test]
+fn desktop_523_trust_notices_and_watched_handles() {
+    let (d, mut app, id) = fixture();
+    let wire = RepeatTrustWire::default();
+    let run = |expected: Option<&Terms>, action| board::run(d.path(), &id, expected, action, &wire);
+
+    let Update::Watched { handles, .. } = run(
+        None,
+        Action::WatchHandle {
+            handle: "nova".into(),
+            add: true,
+        },
+    )
+    .unwrap() else {
+        panic!();
+    };
+    assert_eq!(handles, vec!["nova"]);
+    assert_eq!(wire.reads.get(), 0);
+    assert_eq!(board::load_watched(d.path()), vec!["nova"]);
+    let handles = board::set_watched(d.path(), "other", true).unwrap();
+    assert_eq!(handles, vec!["nova", "other"]);
+    assert!(board::set_watched(d.path(), "", true).is_err());
+
+    app.finish(run(None, Action::Check));
+    let terms = app.visit.terms.clone();
+    app.finish(run(terms.as_ref(), Action::Read));
+    assert_eq!(wire.reads.get(), 1);
+
+    let posts = &app.visit.board.as_ref().unwrap().posts;
+    assert_eq!(posts.len(), 2);
+    assert!(posts.iter().all(|p| {
+        p.warnings
+            .iter()
+            .any(|w| w.contains("2 different accounts posted this same text within 60 minutes"))
+    }));
+
+    // Render Messages with trust warnings, Account trust watches, and Servers views.
+    let area = posts[0].area.clone();
+    app.visit.current = Some(area);
+    frame(&mut app, 960.);
+    app.page = Page::Account;
+    frame(&mut app, 800.);
+    app.page = Page::Servers;
+    frame(&mut app, 800.);
+}
+
+#[test]
+fn desktop_526_notes_isolation_outside_guards_and_forget() {
+    let (d, mut app, id) = fixture();
+    let wire = Room::default();
+    app.finish(board::run(d.path(), &id, None, Action::Check, &wire));
+    let terms = app.visit.terms.clone();
+    let run = |action| board::run(d.path(), &id, terms.as_ref(), action, &wire);
+    app.finish(run(Action::Read));
+    let reads_before = wire.reads.get();
+    let posts_before = wire.posts.get();
+
+    // 1. Add own marked note, reject claimed via Add, save peer post as `others_claimed`,
+    // test outward approval rules, and export plain text offline.
+    app.finish(run(Action::Notes(NotesAction::Add {
+        kind: "wrote".into(),
+        text: "Private workshop code stays inside the shop.".into(),
+        not_for_outside: true,
+    })));
+    assert!(
+        run(Action::Notes(NotesAction::Add {
+            kind: "claimed".into(),
+            text: "forged".into(),
+            not_for_outside: false,
+        }))
+        .is_err()
+    );
+    app.finish(run(Action::Notes(NotesAction::Add {
+        kind: "decided".into(),
+        text: "Sensitive draft decision text here.".into(),
+        not_for_outside: true,
+    })));
+    app.finish(run(Action::Notes(NotesAction::SetOutward {
+        id: "note:2".into(),
+        text: Some("Routine schedule confirmed.".into()),
+    })));
+
+    let post = app.visit.board.as_ref().unwrap().posts[0].clone();
+    app.finish(run(Action::Notes(NotesAction::SavePost {
+        event_id: post.id.clone(),
+        author: post
+            .principal
+            .clone()
+            .unwrap_or_else(|| post.author.clone()),
+        timestamp: post.timestamp.clone(),
+        text: post.exact_text().unwrap().to_owned(),
+        not_for_outside: true,
+    })));
+    assert!(
+        run(Action::Notes(NotesAction::SetOutward {
+            id: "note:3".into(),
+            text: Some("Cannot approve for others".into()),
+        }))
+        .is_err()
+    );
+    app.finish(run(Action::Notes(NotesAction::ToggleNoteOutside {
+        id: "note:3".into(),
+        mark: false,
+    })));
+    app.finish(run(Action::Notes(NotesAction::TogglePostOutside {
+        event_id: post.id.clone(),
+        mark: true,
+    })));
+    app.finish(run(Action::Notes(NotesAction::Load)));
+
+    let store = app.visit.notes.as_ref().unwrap();
+    assert_eq!(store.notes.len(), 3);
+    assert_eq!(store.notes[2].kind, "others_claimed");
+    assert_eq!(
+        store.notes[2].source.as_ref().unwrap().content_trust,
+        agentciv_board::CONTENT_TRUST
+    );
+    assert!(store.not_for_outside_events.contains(&post.id));
+
+    let notes_file = d.path().join("desktop-notes.txt");
+    app.finish(run(Action::Notes(NotesAction::ExportPlain(
+        notes_file.display().to_string(),
+    ))));
+    let exported = std::fs::read_to_string(&notes_file).unwrap();
+    assert!(!exported.contains("Private workshop code"));
+    assert!(!exported.contains("Sensitive draft decision text here."));
+    assert!(exported.contains("Routine schedule confirmed."));
+    assert!(exported.contains(&post.id));
+
+    // Render separated `Page::Notes` on wide and narrow viewports.
+    app.page = Page::Notes;
+    frame(&mut app, 920.);
+    frame(&mut app, 450.);
+    app.finish(run(Action::Notes(NotesAction::Add {
+        kind: "wrote".into(),
+        text: "Temporary note to delete cleanly.".into(),
+        not_for_outside: false,
+    })));
+    app.finish(run(Action::Notes(NotesAction::Remove("note:4".into()))));
+    assert_eq!(app.visit.notes.as_ref().unwrap().notes.len(), 3);
+
+    // 2. Guard checks on Quote, Copy, and composer live outside_warnings when marked not for outside.
+    assert!(Editor::quote_guarded(&post, &id.account, true, false).is_err());
+    assert!(Editor::quote_guarded(&post, &id.account, true, true).is_ok());
+
+    let ctx = egui::Context::default();
+    let denied = message::CopyPart::Text.request_guarded(&ctx, &post, true, false);
+    assert!(denied.contains("Confirm before copying"), "{denied}");
+
+    app.page = Page::Messages;
+    app.visit.current = Some(post.area.clone());
+    frame(&mut app, 900.);
+
+    // Unconfirmed Quote through `guarded_actions` leaves editor None and sets `pending_quote`.
+    let ctx2 = egui::Context::default();
+    let mut quote_pos = None;
+    let mut out1 = ctx2.run_ui(egui::RawInput::default(), |ui| {
+        message::guarded_actions(
+            ui,
+            &post,
+            &id.account,
+            true,
+            true,
+            &mut app.visit.outside_guard,
+            &mut app.visit.editor,
+            &mut app.status,
+        );
+    });
+    out1.textures_delta.clear();
+    // Find and click Quote via `ui` accessibility/label layout or drive click at center of widget.
+    let mut click_rect = ctx2.run_ui(egui::RawInput::default(), |ui| {
+        message::guarded_actions(
+            ui,
+            &post,
+            &id.account,
+            true,
+            true,
+            &mut app.visit.outside_guard,
+            &mut app.visit.editor,
+            &mut app.status,
+        );
+    });
+    click_rect.textures_delta.clear();
+    for c in click_rect.shapes {
+        if let egui::Shape::Text(t) = &c.shape
+            && t.galley.text() == "Quote"
+        {
+            quote_pos = Some(t.pos + 0.5 * t.galley.size());
+        }
+    }
+    let pos = quote_pos.unwrap();
+    let mut out3 = ctx2.run_ui(
+        egui::RawInput {
+            events: vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        },
+        |ui| {
+            message::guarded_actions(
+                ui,
+                &post,
+                &id.account,
+                true,
+                true,
+                &mut app.visit.outside_guard,
+                &mut app.visit.editor,
+                &mut app.status,
+            );
+        },
+    );
+    out3.textures_delta.clear();
+    assert!(app.visit.editor.is_none());
+    assert_eq!(
+        app.visit.outside_guard.pending_quote.as_deref(),
+        Some(post.id.as_str())
+    );
+
+    // Composer shows live `outside_warnings` when draft quotes marked note words.
+    let mut editor = Editor::new_note(&id.account);
+    editor.draft.to.push("agent:b".into());
+    editor.draft.text = "Shared outside: Private workshop code stays inside the shop.".into();
+    app.visit.editor = Some(editor);
+    frame(&mut app, 820.);
+    app.visit.editor = None;
+
+    // Zero network requests made by all Notes operations above.
+    assert_eq!(wire.reads.get(), reads_before);
+    assert_eq!(wire.posts.get(), posts_before);
+
+    // 3. Leave and forget previews files, rejects wrong code, removes local copies on confirm,
+    // keeps client config/boards.json intact, clears Visit, and makes zero network requests.
+    let client_cfg = agentciv_board::client::load_client(&d.path().join("person.json")).unwrap();
+    let mut store_file = agentciv_board::screen::store::Store::load(d.path()).0;
+    store_file.board("garden").muted.insert("agent:x".into());
+    store_file.save().unwrap();
+
+    app.finish(run(Action::ForgetPreview));
+    let plan = app.visit.forget_plan.clone().unwrap();
+    assert!(!plan.files.is_empty());
+    assert_eq!(plan.screen_section.as_deref(), Some("garden"));
+    app.page = Page::Account;
+    frame(&mut app, 820.);
+
+    assert!(run(Action::ForgetConfirm("bad-code".into())).is_err());
+    assert!(agentciv_board::notes::path_for(d.path(), &client_cfg).exists());
+
+    app.finish(run(Action::ForgetConfirm(plan.code)));
+    assert_eq!(wire.reads.get(), reads_before);
+    assert_eq!(wire.posts.get(), posts_before);
+    assert!(app.visit.board.is_none());
+    assert!(app.visit.id.is_none());
+    assert!(app.page == Page::Servers);
+    assert!(app.status.contains("cannot recall"));
+    assert!(!agentciv_board::notes::path_for(d.path(), &client_cfg).exists());
+    assert!(d.path().join("person.json").exists());
+    assert!(d.path().join("boards.json").exists());
+    let (reloaded_store, _) = agentciv_board::screen::store::Store::load(d.path());
+    assert!(!reloaded_store.boards.contains_key("garden"));
+}

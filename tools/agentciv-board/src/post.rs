@@ -544,6 +544,15 @@ fn draft_view(
         } else {
             Vec::new()
         },
+        "outside_warnings": crate::notes::outside_warnings(
+            (!session.state.in_memory)
+                .then(|| crate::notes::Notes::load(&session.state_directory, client).ok())
+                .flatten()
+                .as_ref(),
+            &session.state.posts,
+            &draft.text,
+            &draft.to,
+        ),
     });
     if let Some(room) = hosted_room {
         view["room_name"] = json!(plain(&room.name, false));

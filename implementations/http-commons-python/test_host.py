@@ -541,23 +541,49 @@ class StoreTests(unittest.TestCase):
         with self.assertRaises(host.CursorExpired):
             restored.read_page(principal, str(first["next_cursor"]), True, True)
 
-    def test_cursor_admission_bounds_ten_thousand_distinct_boundaries_and_generations(self) -> None:
+    def _retirable(self, connection: sqlite3.Connection, principal: str) -> int:
+        return int(connection.execute(
+            "SELECT COUNT(*) FROM cursors WHERE principal = ? AND used IS NOT NULL", (principal,)
+        ).fetchone()[0])
+
+    @staticmethod
+    def _has_row(connection: sqlite3.Connection, token: str) -> bool:
+        return connection.execute("SELECT 1 FROM cursors WHERE token = ?", (token,)).fetchone() is not None
+
+    def test_cursor_tags_match_the_rust_host_vector(self) -> None:
+        issued, owner = host.cursor_tags(bytes(range(32)), "changes", "agent:reader", bytes(16))
+        self.assertEqual(
+            (bytes(16) + issued + owner).hex(),
+            "000000000000000000000000000000009e3d05d248371c0dafd44131a98dfc8ee624447879f8942e",
+        )
+        self.assertEqual(host.CURSOR_TOKEN_HEX, 80)
+
+    def test_ten_thousand_distinct_boundaries_and_generations_never_lock_out(self) -> None:
         for changing_policy in (False, True):
             principal = "agent:policy" if changing_policy else "agent:boundaries"
             connection = self.store._connect()
             try:
                 connection.execute("BEGIN IMMEDIATE")
+                issued = []
                 for index in range(10_000):
                     revision, boundary = (index + 1, 0) if changing_policy else (1, index)
-                    if index < host.MAX_CURSORS_PER_OWNER:
-                        self.store._cursor_at(connection, principal, revision, boundary)
-                    else:
-                        with self.assertRaises(host.CursorCapacity):
-                            self.store._cursor_at(connection, principal, revision, boundary)
+                    issued.append(self.store._cursor_at(connection, principal, revision, boundary))
                 connection.execute("COMMIT")
+                self.assertEqual(len(set(issued)), 10_000)
                 count = connection.execute("SELECT COUNT(*) FROM cursors WHERE principal = ?", (principal,)).fetchone()[0]
                 self.assertEqual(count, host.MAX_CURSORS_PER_OWNER)
-                self.store._cursor_at(connection, principal, 1, 0)
+                self.assertTrue(all(self._has_row(connection, token) for token in issued[-host.MAX_CURSORS_PER_OWNER:]))
+                first = issued[0]
+                self.assertFalse(self._has_row(connection, first))
+                self.assertEqual(len(first), host.CURSOR_TOKEN_HEX)
+                self.assertIsInstance(self.store._missing_cursor(connection, principal, None, first), host.CursorExpired)
+                self.assertIsInstance(self.store._missing_cursor(connection, "agent:another", None, first), host.ReadForbidden)
+                self.assertIsInstance(self.store._missing_cursor(connection, principal, "changes", first), host.InvalidCursor)
+                tampered = ("1" if first[0] == "0" else "0") + first[1:]
+                self.assertIsInstance(self.store._missing_cursor(connection, principal, None, tampered), host.InvalidCursor)
+                self.assertIsInstance(self.store._missing_cursor(connection, principal, None, first.upper()), host.InvalidCursor)
+                last = (10_000, 0) if changing_policy else (1, 9_999)
+                self.assertEqual(self.store._cursor_at(connection, principal, *last), issued[-1])
                 self.store._cursor_at(connection, "agent:another", 1, 0)
                 connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
                 self.assertLess(self.config.database_path.stat().st_size, 4 * 1024 * 1024)
@@ -577,7 +603,7 @@ class StoreTests(unittest.TestCase):
             host.Store(changed)
         host.Store(self.config)
 
-    def test_legacy_over_quota_cursors_are_not_pruned(self) -> None:
+    def test_legacy_over_quota_cursors_are_preserved_and_new_positions_admitted(self) -> None:
         connection = self.store._connect()
         try:
             connection.execute("WITH RECURSIVE n(x) AS (SELECT 0 UNION ALL SELECT x+1 FROM n WHERE x < ?) "
@@ -587,20 +613,24 @@ class StoreTests(unittest.TestCase):
         replacement = host.Store(self.config)
         connection = replacement._connect()
         try:
+            connection.execute("BEGIN IMMEDIATE")
             self.assertEqual(replacement._cursor_at(connection, "agent:legacy", 1, 0), "legacy-0")
-            with self.assertRaises(host.CursorCapacity):
-                replacement._cursor_at(connection, "agent:legacy", 2, 0)
-            count = connection.execute("SELECT COUNT(*) FROM cursors").fetchone()[0]
-            self.assertEqual(count, host.MAX_CURSORS_PER_OWNER + 1)
+            for boundary in range(2 * host.MAX_CURSORS_PER_OWNER):
+                replacement._cursor_at(connection, "agent:legacy", 2, boundary)
+            connection.execute("COMMIT")
+            legacy = connection.execute("SELECT COUNT(*) FROM cursors WHERE used IS NULL").fetchone()[0]
+            self.assertEqual(legacy, host.MAX_CURSORS_PER_OWNER + 1)
+            self.assertEqual(self._retirable(connection, "agent:legacy"), host.MAX_CURSORS_PER_OWNER)
+            self.assertIsInstance(replacement._missing_cursor(connection, "agent:legacy", None, "legacy-unknown"), host.InvalidCursor)
         finally:
             connection.close()
 
-    def test_concurrent_cursor_admission_cannot_overbook_last_slot(self) -> None:
+    def test_concurrent_cursor_admission_cannot_overbook_the_window(self) -> None:
         connection = self.store._connect()
         try:
             connection.execute("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x < ?) "
-                "INSERT INTO cursors(token, principal, last_sequence, revision) SELECT 'existing-' || x,'agent:abc123',x,1 FROM n",
-                (host.MAX_CURSORS_PER_OWNER - 1,))
+                "INSERT INTO cursors(token, principal, last_sequence, revision, used) SELECT 'existing-' || x,'agent:abc123',x,1,x - ? - 1 FROM n",
+                (host.MAX_CURSORS_PER_OWNER - 1, host.MAX_CURSORS_PER_OWNER - 1))
         finally:
             connection.close()
         outcomes: list[bool] = []
@@ -610,16 +640,10 @@ class StoreTests(unittest.TestCase):
             connection = self.store._connect()
             try:
                 connection.execute("BEGIN IMMEDIATE")
-                try:
-                    self.store._cursor_at(connection, "agent:abc123", 1, 10000 + index)
-                except host.CursorCapacity:
-                    connection.execute("ROLLBACK")
-                    success = False
-                else:
-                    connection.execute("COMMIT")
-                    success = True
+                self.store._cursor_at(connection, "agent:abc123", 1, 10000 + index)
+                connection.execute("COMMIT")
                 with result_lock:
-                    outcomes.append(success)
+                    outcomes.append(True)
             finally:
                 connection.close()
 
@@ -629,7 +653,92 @@ class StoreTests(unittest.TestCase):
         for worker in workers:
             worker.join(timeout=REQUEST_TIMEOUT_SECONDS)
             self.assertFalse(worker.is_alive())
-        self.assertEqual(sorted(outcomes), [False, False, False, True])
+        self.assertEqual(outcomes, [True] * 4)
+        connection = self.store._connect()
+        try:
+            self.assertEqual(self._retirable(connection, "agent:abc123"), host.MAX_CURSORS_PER_OWNER)
+            for oldest in ("existing-1", "existing-2", "existing-3"):
+                self.assertFalse(self._has_row(connection, oldest))
+            self.assertTrue(self._has_row(connection, "existing-4"))
+        finally:
+            connection.close()
+
+    def test_reused_or_resumed_position_is_not_the_next_one_retired(self) -> None:
+        connection = self.store._connect()
+        try:
+            with mock.patch.object(host, "MAX_CURSORS_PER_OWNER", 3):
+                a, b, c = (self.store._cursor_at(connection, "agent:one", 1, n) for n in (1, 2, 3))
+                self.assertEqual(self.store._cursor_at(connection, "agent:one", 1, 1), a)
+                d = self.store._cursor_at(connection, "agent:one", 1, 4)
+                self.assertTrue(self._has_row(connection, a) and not self._has_row(connection, b))
+                self.assertTrue(self._has_row(connection, c) and self._has_row(connection, d))
+                before = connection.execute("SELECT used FROM cursors WHERE token = ?", (d,)).fetchone()[0]
+                self.store._touch_cursor(connection, "agent:one", d)
+                after = connection.execute("SELECT used FROM cursors WHERE token = ?", (d,)).fetchone()[0]
+                self.assertEqual(before, after)
+                self.store._touch_cursor(connection, "agent:one", c)
+                self.store._cursor_at(connection, "agent:one", 1, 5)
+                self.assertTrue(not self._has_row(connection, a) and self._has_row(connection, c))
+                self.assertEqual(self._retirable(connection, "agent:one"), 3)
+            self.store._put_meta(connection, host.CURSOR_KEY_META, "short")
+            with self.assertRaises(host.StorageFailure):
+                self.store._missing_cursor(connection, "agent:one", None, "0" * host.CURSOR_TOKEN_HEX)
+        finally:
+            connection.close()
+
+    def test_a_reader_crosses_ten_thousand_sequential_boundaries_without_lockout(self) -> None:
+        window, boundaries, reader = 16, 10_001, "agent:reader"
+
+        def insert(connection: sqlite3.Connection, sequence: int) -> None:
+            record = {"protocol_version": "0.1-draft", "type": "message", "world": "civ:local",
+                      "id": f"message:item-{sequence}", "from": "agent:abc123", "to": [reader],
+                      "body": {"text": f"item {sequence}"}}
+            event = {"protocol_version": "0.1-draft", "type": "event", "world": "civ:local",
+                     "id": f"event:item-{sequence}", "sequence": sequence, "timestamp": "2026-01-01T00:00:00Z",
+                     "actor": "agent:abc123", "kind": "message.recorded", "body": {"message": record}}
+            connection.execute(
+                "INSERT INTO events(sequence, event_id, actor, event_json, message_json, created_unix) VALUES (?, ?, ?, ?, ?, ?)",
+                (sequence, event["id"], "agent:abc123", json.dumps(event), json.dumps(record), 1_000),
+            )
+
+        with mock.patch.object(host, "MAX_CURSORS_PER_OWNER", window):
+            connection = self.store._connect()
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                cursor = expect_str(self.store._read_page(connection, reader, None, True)["next_cursor"])
+                first = cursor
+                for sequence in range(1, boundaries + 1):
+                    insert(connection, sequence)
+                    page = self.store._read_page(connection, reader, cursor, True)
+                    self.assertEqual(len(expect_list(page["events"])), 1)
+                    following = expect_str(page["next_cursor"])
+                    self.assertNotEqual(following, cursor)
+                    cursor = following
+                connection.execute("COMMIT")
+                self.assertEqual(self._retirable(connection, reader), window)
+                self.assertEqual(connection.execute("SELECT COUNT(*) FROM cursors").fetchone()[0], window)
+            finally:
+                connection.close()
+            self.assertEqual(self.store.read_page(reader, cursor, True, True)["next_cursor"], cursor)
+            with self.assertRaises(host.CursorExpired):
+                self.store.read_page(reader, first, True, True)
+            with self.assertRaises(host.ReadForbidden):
+                self.store.read_page("agent:two", first, True, True)
+            with self.assertRaises(host.InvalidCursor):
+                self.store.read_changes(reader, first, True)
+            connection = self.store._connect()
+            try:
+                connection.execute(
+                    "UPDATE events SET event_json=json_set(event_json, '$.kind', 'event.redacted', '$.body', json('{}')) WHERE sequence = 1"
+                )
+            finally:
+                connection.close()
+            with self.assertRaises(host.PrefixChanged):
+                self.store.read_page(reader, cursor, True, True)
+            self.assertIsInstance(self.store.read_page(reader, cursor, True), dict)
+            restarted = host.Store(self.config)
+            with self.assertRaises(host.CursorExpired):
+                restarted.read_page(reader, first, True)
 
     def test_unchanged_polls_reuse_cursor_and_preserve_legacy_tokens(self) -> None:
         first = self.store.read_page("agent:abc123", None, True)
@@ -899,9 +1008,21 @@ class HttpTests(unittest.TestCase):
                         self.assertEqual(status, expected)
                         self.assertEqual(json_body(payload)["code"], code)
 
-    def test_cursor_capacity_keeps_hidden_activity_and_error_precedence_distinct(self) -> None:
+    def test_full_cursor_window_retires_the_oldest_and_keeps_error_precedence(self) -> None:
         server = self.start(visibility="sender_only")
         url = server.origin + "/events"
+
+        def after(token: str) -> str:
+            return url + "?after=" + urllib.parse.quote(token, safe="")
+
+        def writer_rows() -> int:
+            connection = server.store._connect()
+            try:
+                return int(connection.execute(
+                    "SELECT COUNT(*) FROM cursors WHERE principal = 'agent:abc123'").fetchone()[0])
+            finally:
+                connection.close()
+
         status, _, raw = request("GET", url, "writer-token-value")
         self.assertEqual(status, 200)
         original = json_body(raw)
@@ -909,27 +1030,49 @@ class HttpTests(unittest.TestCase):
         connection = server.store._connect()
         try:
             connection.execute("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x < ?) "
-                "INSERT INTO cursors(token, principal, last_sequence, revision) SELECT 'padding-' || x,'agent:abc123',x + 100000,1 FROM n",
+                "INSERT INTO cursors(token, principal, last_sequence, revision, used) SELECT 'padding-' || x,'agent:abc123',x + 100000,1,x + 1 FROM n",
                 (host.MAX_CURSORS_PER_OWNER - 1,))
         finally:
             connection.close()
         server.store.submit("agent:two", message("message:hidden", "agent:two"))
-        after = url + "?after=" + urllib.parse.quote(cursor, safe="")
-        status, _, raw = request("GET", after, "writer-token-value")
+        status, _, raw = request("GET", after(cursor), "writer-token-value")
         self.assertEqual(status, 200)
         self.assertEqual(json_body(raw)["next_cursor"], original["next_cursor"])
         self.assertEqual(json_body(raw)["events"], [])
+        self.assertEqual(writer_rows(), host.MAX_CURSORS_PER_OWNER)
+        # A full window admits the new boundary by retiring the least recently used position.
         server.store.submit("agent:abc123", message("message:visible", "agent:abc123"))
-        status, headers, raw = request("GET", after, "writer-token-value")
-        self.assertEqual((status, json_body(raw)["code"]), (429, "cursor_capacity"))
-        self.assertEqual(headers["cache-control"], "no-store")
-        for token, boundary, expected in (("writer-token-value", "unknown", (400, "invalid_cursor")),
+        status, _, raw = request("GET", after(cursor), "writer-token-value")
+        self.assertEqual(status, 200)
+        newer = expect_str(json_body(raw)["next_cursor"])
+        self.assertNotEqual(newer, cursor)
+        self.assertEqual(writer_rows(), host.MAX_CURSORS_PER_OWNER)
+        for token, boundary, expected in (("writer-token-value", "padding-1", (400, "invalid_cursor")),
+                ("writer-token-value", "unknown", (400, "invalid_cursor")),
                 ("reader-token-value", cursor, (403, "forbidden")),
                 ("unknown", cursor, (401, "authentication_required")),
                 ("writer-only-token", "unknown", (403, "forbidden"))):
-            status, _, raw = request("GET", url + "?after=" + urllib.parse.quote(boundary, safe=""), token)
+            status, _, raw = request("GET", after(boundary), token)
             self.assertEqual((status, json_body(raw)["code"]), expected)
+        self.assertEqual(request("GET", after("padding-2"), "writer-token-value")[0], 200)
         self.assertEqual(request("GET", url, "reader-token-value")[0], 200)
+        # A one-position window retires every older position at the next new boundary.
+        with mock.patch.object(host, "MAX_CURSORS_PER_OWNER", 1):
+            server.store.submit("agent:abc123", message("message:later", "agent:abc123"))
+            status, _, raw = request("GET", after(newer), "writer-token-value")
+            self.assertEqual(status, 200)
+            latest = expect_str(json_body(raw)["next_cursor"])
+            self.assertEqual(writer_rows(), 1)
+            status, headers, raw = request("GET", after(cursor), "writer-token-value")
+            self.assertEqual((status, json_body(raw)["code"]), (410, "cursor_expired"))
+            self.assertEqual(headers["cache-control"], "no-store")
+            for token, boundary, expected in (("writer-token-value", newer, (410, "cursor_expired")),
+                    ("reader-token-value", cursor, (403, "forbidden")),
+                    ("unknown", cursor, (401, "authentication_required")),
+                    ("writer-only-token", cursor, (403, "forbidden"))):
+                status, _, raw = request("GET", after(boundary), token)
+                self.assertEqual((status, json_body(raw)["code"]), expected)
+            self.assertEqual(request("GET", after(latest), "writer-token-value")[0], 200)
 
     def test_startup_does_not_reverse_resolve_the_listen_address(self) -> None:
         with mock.patch("socket.getfqdn", side_effect=AssertionError("dns")):

@@ -26,11 +26,13 @@ pub mod commands;
 pub mod confusables;
 pub mod demo;
 pub mod drafts;
+pub mod forget;
 pub mod history;
 pub mod http;
 pub mod http_commons;
 pub mod keys;
 pub mod marks;
+pub mod notes;
 pub mod pace;
 pub mod post;
 pub mod profiles;
@@ -44,6 +46,7 @@ pub mod text;
 pub mod time;
 pub mod tls;
 pub mod town_square;
+pub mod trust;
 pub mod visit;
 
 /// Optional source label supplied by the builder. Never query the checkout or

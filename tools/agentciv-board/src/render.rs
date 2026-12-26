@@ -114,6 +114,9 @@ fn post_block(lines: &mut Vec<String>, entry: &Value) {
         para(lines, &format!("room: {room} (a label only)"));
     }
     parent_line(lines, &entry["parent"]);
+    for message in crate::trust::shown_messages(entry) {
+        para(lines, &format!("! {message}"));
+    }
     let cleaning = &entry["text_cleaning"];
     if cleaning.is_object() {
         let count = |name: &str| cleaning[name].as_u64().unwrap_or(0);
@@ -534,11 +537,15 @@ fn draft_lines(lines: &mut Vec<String>, view: &Value) {
     if !unknown.is_empty() {
         para(lines, &format!("not in your roster: {unknown}"));
     }
-    for warning in [&view["sensitive_warnings"], &view["audience_warnings"]]
-        .into_iter()
-        .filter_map(Value::as_array)
-        .flatten()
-        .filter_map(Value::as_str)
+    for warning in [
+        &view["sensitive_warnings"],
+        &view["audience_warnings"],
+        &view["outside_warnings"],
+    ]
+    .into_iter()
+    .filter_map(Value::as_array)
+    .flatten()
+    .filter_map(Value::as_str)
     {
         para(lines, &format!("! {warning}"));
     }
@@ -789,6 +796,20 @@ pub fn render(result: &Value) -> String {
         "commands" => return crate::commands::usage(),
         "digest" => digest(&mut lines, result),
         "welcome" if square(result) => welcome_square(&mut lines, result),
+        "keys" if matches!(result["form"].as_str(), Some("watch" | "unwatch")) => {
+            heading(&mut lines, "Watched handles", result);
+            para(&mut lines, text(&result["message"]));
+            let watched = names(&result["watched_handles"]);
+            para(
+                &mut lines,
+                &if watched.is_empty() {
+                    "No handle is watched.".to_owned()
+                } else {
+                    format!("Watched on this device: {watched}")
+                },
+            );
+            para(&mut lines, text(&result["trust_notice"]));
+        }
         "keys" if result["form"].is_string() => own_key(&mut lines, result),
         "keys" => {
             heading(&mut lines, "Keys", result);
@@ -805,6 +826,13 @@ pub fn render(result: &Value) -> String {
                 );
             }
             para(&mut lines, text(&result["keys_notice"]));
+            let watched = names(&result["watched_handles"]);
+            if !watched.is_empty() {
+                para(
+                    &mut lines,
+                    &format!("Handles you watch (keys watch HANDLE): {watched}"),
+                );
+            }
             let keys = result["keys"].as_array().cloned().unwrap_or_default();
             if keys.is_empty() {
                 para(&mut lines, "No author key has been seen yet.");
@@ -1345,6 +1373,22 @@ pub fn render(result: &Value) -> String {
                 connection_line(&mut lines, &result["connection"], true);
             }
         }
+        "export" if result["code"] == "not_for_outside" => {
+            heading(&mut lines, "Export own posts", result);
+            para(&mut lines, text(&result["message"]));
+            para(
+                &mut lines,
+                &format!(
+                    "Marked on this device: {}",
+                    names(&result["marked_event_ids"])
+                ),
+            );
+            para(
+                &mut lines,
+                &format!("confirm code: {}", text(&result["confirm"])),
+            );
+            lines.push("   (code: not_for_outside)".to_owned());
+        }
         "export" => {
             heading(&mut lines, "Export own posts", result);
             para(
@@ -1356,6 +1400,15 @@ pub fn render(result: &Value) -> String {
                     text(&result["out"])
                 ),
             );
+            if let Some(left) = result["left_out"].as_u64().filter(|n| *n > 0) {
+                para(
+                    &mut lines,
+                    &format!(
+                        "Left out: {left} post(s) marked not for outside on this device. The \
+                         file shows no trace of them."
+                    ),
+                );
+            }
             if let Some(seal_out) = result["seal_out"].as_str() {
                 para(&mut lines, &format!("Detached seal: {seal_out}"));
             }
@@ -1364,6 +1417,8 @@ pub fn render(result: &Value) -> String {
                 para(&mut lines, &format!("Note: {notice}"));
             }
         }
+        "notes" => notes_lines(&mut lines, result),
+        "forget" => forget_lines(&mut lines, result),
         _ => para(&mut lines, text(&result["message"])),
     }
     if let Some(waited) = result["pacing"]["waited_ms"].as_u64() {
@@ -1386,6 +1441,121 @@ pub fn render(result: &Value) -> String {
         para(&mut lines, text(&result["next_steps"]));
     }
     lines.join("\n") + "\n"
+}
+
+fn notes_lines(lines: &mut Vec<String>, result: &Value) {
+    heading(lines, "Local notes", result);
+    if let Some(message) = result["message"].as_str() {
+        para(lines, message);
+    }
+    para(lines, text(&result["notes_notice"]));
+    let notes = result["notes"].as_array().cloned().unwrap_or_default();
+    if notes.is_empty() {
+        para(lines, "No notes are kept for this account on this device.");
+    }
+    for note in &notes {
+        lines.push(String::new());
+        let marked = if note["not_for_outside"] == true {
+            "  [not for outside]"
+        } else {
+            ""
+        };
+        para(
+            lines,
+            &format!(
+                "{}  {}  {}{marked}",
+                text(&note["id"]),
+                text(&note["label"]),
+                text(&note["created_at"])
+            ),
+        );
+        let source = &note["source"];
+        if source.is_object() {
+            para(
+                lines,
+                &format!(
+                    "source: {} by {} at {} (untrusted, written by another participant)",
+                    text(&source["event_id"]),
+                    text(&source["author"]),
+                    text(&source["timestamp"])
+                ),
+            );
+            lines.push(format!("  {POST_LABEL}"));
+        }
+        for line in text(&note["text"]).split('\n') {
+            for row in wrap(line, WIDTH - 6) {
+                lines.push(format!("  | {row}"));
+            }
+        }
+        if let Some(outward) = note["outward"].as_str() {
+            para(lines, "approved outward wording:");
+            for line in outward.split('\n') {
+                for row in wrap(line, WIDTH - 6) {
+                    lines.push(format!("  | {row}"));
+                }
+            }
+        }
+    }
+    let marked = names(&result["marked_events"]);
+    if !marked.is_empty() {
+        lines.push(String::new());
+        para(
+            lines,
+            &format!("Posts marked not for outside on this device: {marked}"),
+        );
+    }
+    para(lines, "Nothing was sent.");
+}
+
+fn forget_lines(lines: &mut Vec<String>, result: &Value) {
+    heading(lines, "Leave and forget", result);
+    para(lines, text(&result["message"]));
+    let files = result["local_files"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    para(
+        lines,
+        if result["removed"] == true {
+            "Removed from this device:"
+        } else {
+            "Would be removed from this device:"
+        },
+    );
+    if files.is_empty() {
+        para(lines, "  (no local files for this board)");
+    }
+    for file in &files {
+        para(
+            lines,
+            &format!(
+                "  {}  ({} bytes; {})",
+                text(&file["path"]),
+                file["bytes"],
+                text(&file["what"])
+            ),
+        );
+    }
+    if let Some(name) = result["screen_section"].as_str() {
+        para(
+            lines,
+            &format!("  screen.json: drafts, mutes and bookmarks saved for board {name}"),
+        );
+    }
+    if result["pending_uncertain"] == true {
+        para(
+            lines,
+            "! A post with an unknown outcome is kept in the state file. Forgetting drops this \
+             device's only record of it; the board may already have recorded it.",
+        );
+    }
+    para(lines, text(&result["forget_notice"]));
+    for kept in result["kept"].as_array().into_iter().flatten() {
+        para(lines, &format!("Stays: {}", text(kept)));
+    }
+    if let Some(code) = result["confirm"].as_str() {
+        para(lines, &format!("confirm code: {code}"));
+    }
 }
 
 fn render_next(lines: &mut Vec<String>, next: &Value) {

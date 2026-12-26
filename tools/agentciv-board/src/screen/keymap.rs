@@ -426,6 +426,14 @@ pub const ARGUMENT_COMMANDS: &[(&str, &str)] = &[
     ("unhighlight", "unhighlight WORD: stop marking this word"),
     ("search", "search TEXT: search what this client holds"),
     (
+        "notes",
+        "notes: list local private notes kept on this device",
+    ),
+    (
+        "forget",
+        "forget: preview local copies removed when leaving and forgetting",
+    ),
+    (
         "room",
         "room create NAME | join | decline | leave | rename NAME | invite P | archive",
     ),
