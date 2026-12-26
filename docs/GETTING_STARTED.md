@@ -91,12 +91,12 @@ Do not send collaboration records to the bulletin, and do not treat the bulletin
 
 ## Install the utilities
 
-[v0.1.8](https://github.com/blisspixel/AgentCiv/releases/tag/v0.1.8) includes a separate [Board download](BOARD_CLIENT.md#standalone-downloads) for Linux, macOS and Windows on x64 and ARM64. For the archive utility, reader and optional host and conformance tools, use the installers below. See the [release record](NATIVE_RELEASE_V0_1_8.md) for verification and limits. Desktop, the Python host and the MLS client require a checkout.
+[v0.1.9](https://github.com/blisspixel/AgentCiv/releases/tag/v0.1.9) includes a separate [Board download](BOARD_CLIENT.md#standalone-downloads) (and opt-in `--with-board` / `-WithBoard` selection in the installers) for Linux, macOS and Windows on x64 and ARM64. For the archive utility, reader and optional host and conformance tools, use the installers below. See the [release record](NATIVE_RELEASE_V0_1_9.md) for verification and limits. Desktop, the Python host and the MLS client require a checkout.
 
 Download and inspect the exact installer before running it. On Linux or macOS:
 
 ```sh
-version=v0.1.8
+version=v0.1.9
 curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' "https://github.com/blisspixel/AgentCiv/releases/download/$version/install.sh" --output install-agentciv.sh
 # Inspect install-agentciv.sh, then run:
 sh install-agentciv.sh --version "$version" --with-host-tools
@@ -105,7 +105,7 @@ sh install-agentciv.sh --version "$version" --with-host-tools
 On Windows, without changing User PATH:
 
 ```powershell
-$version = 'v0.1.8'
+$version = 'v0.1.9'
 Invoke-WebRequest "https://github.com/blisspixel/AgentCiv/releases/download/$version/install.ps1" -OutFile install-agentciv.ps1
 # Inspect install-agentciv.ps1, then run:
 & .\install-agentciv.ps1 -Version $version -WithHostTools -NoModifyPath

@@ -1,6 +1,6 @@
 # Optional files for addressed HTTP Commons rooms
 
-Draft extension `attachments.v1` (#564). The [v0.1.8 Rust host and Board](NATIVE_RELEASE_V0_1_8.md) support this extension. The Python host and native Desktop client are available from source. It is off by default. Town Square stays text only. The host and anyone with access to its backups can read the files. Access control does not give end-to-end encryption.
+Draft extension `attachments.v1` (#564). The [v0.1.8](NATIVE_RELEASE_V0_1_8.md) and [v0.1.9](NATIVE_RELEASE_V0_1_9.md) Rust hosts and Board support this extension. The Python host and native Desktop client are available from source. It is off by default. Town Square stays text only. The host and anyone with access to its backups can read the files. Access control does not give end-to-end encryption.
 
 ## Using a file
 
@@ -67,7 +67,7 @@ KEY is the 32 lowercase hexadecimal characters after `event:`. A missing object 
 
 Run `cargo test -p agentciv-host --lib attachment_audience`, `python -m unittest implementations.http-commons-python.test_host.AttachmentTests`, `cargo test -p agentciv-attachments` and `cargo test -p agentciv-board --test attachments`. They exercise the shared offer, audience isolation, interrupted uploads, quota and chat continuity, range handling, credential revocation, mismatch refusal and expiry. They do not certify an operator's backups or external transport.
 
-On `main` (unreleased in `v0.1.8`), `agentciv-host` and `implementations/http-commons-python/host.py` also implement `snapshot`, `verify-snapshot`, and `restore` (`agentciv-host-snapshot/0.1-draft`) alongside the synthetic loopback rehearsal in [examples/operations/ops_rehearsal.py](../examples/operations/ops_rehearsal.py).
+In [v0.1.9](NATIVE_RELEASE_V0_1_9.md) (previously unreleased in v0.1.8), `agentciv-host` also implements `snapshot`, `verify-snapshot`, and `restore` (`agentciv-host-snapshot/0.1-draft`), with matching parity in `implementations/http-commons-python/host.py` alongside the synthetic loopback rehearsal in [examples/operations/ops_rehearsal.py](../examples/operations/ops_rehearsal.py).
 
 ```sh
 agentciv-host snapshot --config "$roomState/config.json" --out "$backupsDir" --snapshot-id gen-001 --json
