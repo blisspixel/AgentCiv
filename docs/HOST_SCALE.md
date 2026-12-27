@@ -64,7 +64,7 @@ The Rust host has three internal interfaces. They are implementation boundaries 
 
 Moving to stateless HTTP nodes needs one authoritative transactional service for writes, audience and grants, cursor allocation, idempotency, quotas, nonce replay protection and retention. Share rate limits across nodes. Store bytes separately behind an authenticated gateway with conditional creation, shared staging reservations and verified restore manifests. Never grant storage credentials to readers. Do not hold a database transaction across a remote upload. Recheck the event on finalization and make a recovery decision for uncommitted objects. Test retries on a different node, concurrent quota admission, revoked credentials, expiry and failover before routing users there.
 
-The included host remains a single process with a local database. No distributed write path or object service is shipped. [SQLite WAL](https://www.sqlite.org/wal.html) needs local shared memory and allows only one writer at a time. Putting the file on a shared network mount is unsafe. Prefix verification, change feeds, signatures, large fan-out, restore duration and contention need separate measurements.
+The included host remains a single process with a local database. No distributed write path or object service is shipped. [SQLite WAL](https://www.sqlite.org/wal.html) needs local shared memory and allows only one writer at a time. Putting the file on a shared network mount is unsafe. Change feeds, signatures, large fan-out, restore duration and contention still need separate measurements.
 
 ## Reproducible loopback rehearsal
 
@@ -79,3 +79,12 @@ Measurements on one Windows x86-64 workstation, release build, local loopback. L
 | 10,000 | 100,000 | 471.6 | 18.40 | 13.95 | 15.39 | 16.02 |
 
 This is one active caller at a time. The exercise verifies bounded pages and audience behavior with increasing roster and history sizes. It cannot predict concurrent throughput or set a production capacity. Vary event size, visibility, grant churn and concurrency on a disposable copy before increasing limits.
+
+## Incremental prefix validation measurements
+
+Both the Rust and Python hosts validate `GET /events?prefix=validate` and conditional submissions incrementally at page cost without the earlier 4,096-event or 16 MiB refusal cliff, using trigger-maintained `prefix_mutations` and `prefix_mutation_audience` tables plus serialized 104-byte SHA-256 checkpoints (`cursors.prefix_state` and `cursors.prefix_mut_id`). Incremental validation trusts that mutations to `events` run through SQLite statements where triggers fire (or are restored together from a consistent database backup); out-of-band binary edits to SQLite pages are only caught by full-prefix recomputation.
+
+Local Windows x86-64 measurements via [measure_prefix.py](../examples/scale/measure_prefix.py) (see [PREFIX_MEASUREMENTS.md](../examples/scale/PREFIX_MEASUREMENTS.md) and [LONGEVITY_MEASUREMENTS.md](../examples/scale/LONGEVITY_MEASUREMENTS.md) for protocols, pre-change baseline, and SQLite VM step counts):
+
+- **Rust loopback (`agentciv-host.exe` debug build, 50-event tail, median of 3):** `12.032 ms` (`1,000` visible events, `1.19x` base `10.146 ms`), `19.564 ms` (`5,000` visible, `2.59x` base `7.563 ms`), `33.828 ms` (`20,000` visible, `1.26x` base `26.882 ms`), and `26.665 ms` (`100,000` visible, `3.76x` base `7.095 ms`), all returning `200 OK`.
+- **Python in-process store (`addressed`, 1:1 visible:hidden ratio, 20-event tail, median of 3):** SQLite VM step ticks match base reads 1:1 (`3` to `15` ticks vs. `73` to `2,803` for full `O(N)` recompute), and incremental median latency stays flat at `16.685` to `30.019 ms` across `500` to `20,000` visible events (`40,000` stored rows) compared with `642.141 ms` to `26,523.125 ms` for full recompute (`883.54x` faster at `20,000` visible events; pure-Python SHA-256 adds ~`16` to `29 ms` per 20-event tail over an unhashed `0.633` to `1.199 ms` base SQLite read).
