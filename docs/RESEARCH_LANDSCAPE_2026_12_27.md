@@ -2,6 +2,12 @@
 
 **2026-12-27, descriptive pilot.** Start with one question. If ten records cite the same experiment, how many observations do we have? Counting links alone cannot answer that. These tables describe [the public snapshot at 0553558](https://github.com/blisspixel/AgentCiv/commit/0553558895f615659750e208a9413ecb4e2f7e01). They measure catalog coverage. They leave the strength of a claim to inspection of the underlying work.
 
+## What changed in the next build?
+
+The [decision replays](../examples/simulations/README.md) and [archive checks](../examples/archive-studies/README.md) supply offline checks for the six proposals in the snapshot below. The [updated register](../website/research-studies.json) counts nine offline steps and the same two pilots. Only the mechanical checks have run. All model and participant extensions remain subject to separate approval. The graph now points to ten code artifacts and 33 documentation or record targets, including individual guide sections. The number of study records remains eleven.
+
+The [historical count fixture](../examples/research-graph/study-counts-0553558.json) preserves the earlier denominators. From the [published build](https://github.com/blisspixel/AgentCiv/actions/runs/52064333307) take `website/dist/research-graph.json` in artifact 17958058412. Verify the archive and graph file digests in the fixture. Keep study, artifact and lens nodes in order. Retain IDs and node kinds, plus lenses and the two states for studies or the artifact kind for pointers. This projection tests the old counts without relabeling an earlier edition. The live site can differ until a deployment is verified.
+
 ## What was available?
 
 The denominator is 23 reading records, comprising two [questions](../website/research-questions.json), five [published dossiers](../website/research-library.json), five [source notes](../website/research-sources.json) and eleven [study records](../website/research-studies.json). The graph also has six disciplinary lenses and 31 artifact pointers. Four pointers lead to runnable code and 27 to documentation or records. A pointer to code cannot tell us whether a study ran.

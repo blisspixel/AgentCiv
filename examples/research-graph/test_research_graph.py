@@ -52,10 +52,19 @@ class ResearchGraphParityTests(unittest.TestCase):
         self.assertEqual(groups["node_kind"]["source"]["count"], 5)
         self.assertEqual(groups["source_review"]["cited"]["count"], 4)
         self.assertEqual(groups["source_review"]["checked"]["count"], 1)
-        self.assertEqual(groups["execution_state"]["proposed"]["count"], 6)
+        self.assertEqual(groups["execution_state"]["offline_step_built"]["count"], 9)
         self.assertEqual(groups["execution_state"]["observed_local_pilot"]["count"], 2)
-        self.assertEqual(groups["authorization_state"]["unauthorized_proposal"]["count"], 6)
-        self.assertEqual(groups["artifact_kind"]["runnable_code"]["count"], 4)
+        self.assertEqual(groups["authorization_state"]["offline_no_participants"]["count"], 10)
+        self.assertEqual(groups["authorization_state"]["owner_authorized_completed"]["count"], 1)
+        self.assertEqual(groups["artifact_kind"]["runnable_code"]["count"], 10)
+        self.assertEqual(groups["artifact_kind"]["documentation_or_record"]["count"], 33)
+        studies = rg.load_graph(path.with_name("research-studies.json"))["studies"]
+        for axis in ("execution_state", "authorization_state"):
+            expected = {s[axis] for s in studies}
+            self.assertEqual(set(groups[axis]), expected)
+            for label in expected:
+                members = sorted(s["id"] for s in studies if s[axis] == label)
+                self.assertEqual(groups[axis][label]["ids"], members)
         self.assertEqual(len(landscape["arxiv_families"]), 4)
         self.assertIn("unspecified", landscape["arxiv_families"]["2411.00986"])
         self.assertIn("NIST AI 100-1", groups["unresolved_work_identifiers"])
@@ -77,6 +86,23 @@ class ResearchGraphParityTests(unittest.TestCase):
         self.assertEqual(len(family["v1"]), 1)
         self.assertEqual(len(result["arxiv_families"]), 2)
         self.assertEqual(result["groups"]["node_kind"]["source"]["count"], 5)
+
+    def test_historical_study_and_artifact_counts_remain_reproducible(self) -> None:
+        # Only study and artifact dimensions from the published 0553558 graph.
+        # There are no source notes in this projection.
+        old = rg.load_graph(Path(__file__).with_name("study-counts-0553558.json"))
+        groups = rg.collect_landscape(old, {"schema_version": 1, "sources": []})["groups"]
+        self.assertEqual(groups["execution_state"]["proposed"]["count"], 6)
+        self.assertEqual(groups["execution_state"]["offline_step_built"]["count"], 3)
+        self.assertEqual(groups["execution_state"]["observed_local_pilot"]["count"], 2)
+        self.assertEqual(groups["authorization_state"]["unauthorized_proposal"]["count"], 6)
+        self.assertEqual(groups["artifact_kind"]["runnable_code"]["count"], 4)
+        self.assertEqual(groups["artifact_kind"]["documentation_or_record"]["count"], 27)
+        current = rg.load_graph(self.graph_path)
+        nodes = {node["id"]: node for node in current["nodes"]}
+        for key in groups["execution_state"]["proposed"]["ids"]:
+            self.assertEqual(nodes[key]["execution_state"], "offline_step_built")
+            self.assertEqual(nodes[key]["authorization_state"], "offline_no_participants")
 
     def test_landscape_refuses_mixed_sources_and_unknown_dimensions(self) -> None:
         graph = rg.load_graph(self.graph_path)
