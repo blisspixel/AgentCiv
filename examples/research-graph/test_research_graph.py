@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import research_graph as rg  # noqa: E402
+import research_graph as rg
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -71,6 +73,105 @@ class ResearchGraphParityTests(unittest.TestCase):
         self.assertEqual(rg.main(["citation", "aciv:q:continuity", "--graph", str(self.graph_path)]), 0)
         nist_cite = rg.collect_citation(graph, "aciv:src:nist-ai-rmf-1-0-core")
         self.assertGreaterEqual(nist_cite["backlink_count"], 1)
+
+    def test_reject_unreviewed_dossiers_before_any_query(self) -> None:
+        graph = rg.load_graph(self.graph_path)
+        dossier = next(n for n in graph["nodes"] if n["node_kind"] == "dossier")
+        with tempfile.TemporaryDirectory() as tmp:
+            library = Path(tmp) / "library.json"
+            library.write_text('{"schema_version":1,"entries":[]}', encoding="utf-8")
+            for command in (
+                ["verify"],
+                ["node", dossier["id"]],
+                ["citation", dossier["id"]],
+                ["lenses"],
+                ["gaps"],
+            ):
+                with self.subTest(command=command), redirect_stdout(StringIO()) as out:
+                    status = rg.main(
+                        [
+                            *command,
+                            "--graph",
+                            str(self.graph_path),
+                            "--allowlist",
+                            str(library),
+                            "--json",
+                        ]
+                    )
+                    self.assertEqual(status, 1)
+                    self.assertEqual(
+                        json.loads(out.getvalue()),
+                        {"error": "dossier not present on allowlist"},
+                    )
+
+    def test_dossier_projection_matches_reviewed_fields(self) -> None:
+        graph = rg.load_graph(self.graph_path)
+        dossier = next(n for n in graph["nodes"] if n["node_kind"] == "dossier")
+        with redirect_stdout(StringIO()) as out:
+            self.assertEqual(
+                rg.main(
+                    ["node", dossier["id"], "--graph", str(self.graph_path), "--json"]
+                ),
+                0,
+            )
+            self.assertEqual(json.loads(out.getvalue())["node"], dossier)
+        original = dossier.copy()
+        for key, value in (
+            ("node_kind", "question"),
+            ("url", "/draft/fictional"),
+            ("publication_scope", "private"),
+            ("editorial_status", "withdrawn"),
+            ("title", "Unreviewed title"),
+            ("summary", "Unreviewed summary"),
+            ("evidence_state", "Unreviewed evidence"),
+            ("private_notes", "synthetic"),
+            ("lenses", ["missing"]),
+            ("lenses", [dossier["id"]]),
+        ):
+            with (
+                self.subTest(key=key, value=value),
+                self.assertRaises(rg.GraphVerificationError),
+            ):
+                dossier.clear()
+                dossier.update(original)
+                dossier[key] = value
+                rg.verify_graph(graph)
+
+    def test_malformed_review_catalogs_fail_closed(self) -> None:
+        library = rg.load_graph(rg.DEFAULT_ALLOWLIST)
+        entry = library["entries"][0]
+        invalid = [
+            '{"schema_version":1,"entries":[],"entries":[]}',
+            '{"schema_version":true,"entries":[]}',
+            '{"schema_version":1,"entries":null}',
+            "[]",
+        ]
+        for entries in (
+            [None],
+            [entry, entry],
+            [{**entry, "slug": "/unknown"}],
+            [{**entry, "summary": ""}],
+        ):
+            invalid.append(json.dumps({"schema_version": 1, "entries": entries}))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "invalid.json"
+            for case, content in enumerate(invalid):
+                with self.subTest(case=case), redirect_stdout(StringIO()) as out:
+                    path.write_text(content, encoding="utf-8")
+                    self.assertEqual(
+                        rg.main(
+                            [
+                                "verify",
+                                "--graph",
+                                str(self.graph_path),
+                                "--allowlist",
+                                str(path),
+                                "--json",
+                            ]
+                        ),
+                        1,
+                    )
+                    self.assertIn("error", json.loads(out.getvalue()))
 
     def test_fault_injection_rejects_draft_agent_and_asymmetric_backlinks(self) -> None:
         graph = rg.load_graph(self.graph_path)

@@ -1,0 +1,15 @@
+[package]
+name = "accesskit_unix"
+version = "0.24.2"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "AgentCiv compatibility bridge for the Linux AccessKit adapter"
+
+[features]
+default = ["async-io"]
+async-io = ["nexaccess-unix/async-io"]
+tokio = ["nexaccess-unix/tokio"]
+
+[dependencies]
+nexaccess-unix = { version = "0.3.11", default-features = false }
