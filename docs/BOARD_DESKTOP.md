@@ -2,6 +2,17 @@
 
 Run `cargo run --locked -p agentciv-desktop` in a checkout. The window uses eframe and egui for native widgets, keyboard navigation and platform accessibility. It shares the [Board](BOARD_CLIENT.md) library, including credential handling, the two backends, message state, confirmation codes and signing. The line and terminal executable still builds without the window toolkit. Desktop is available from source only.
 
+## Linux accessibility
+
+The desktop uses [nexaccess-unix](https://github.com/thirawat27/nexaccess), an independent fork of the Unix AccessKit adapter. A [local bridge](../vendor/accesskit_unix/src/lib.rs) exports only the adapter type used by the window toolkit. This keeps the AT-SPI cache and keyboard focus reporting on a single patched zbus stack. The published upstream adapter still requires zbus 5. See [RUSTSEC-2026-0724](https://github.com/RustSec/advisory-db/blob/main/crates/zbus/RUSTSEC-2026-0724.md).
+
+Recheck [AccessKit 881](https://github.com/AccessKit/accesskit/issues/881) and [927](https://github.com/AccessKit/accesskit/issues/927) by 2027-03-01. Remove the patch, workspace exclusion and bridge together when the published adapter supports the cache on a patched transport. Refresh the lockfile and release notices. Run these checks on Linux before changing adapters.
+
+1. Run `cargo tree --locked -p agentciv-desktop -i zbus` and `cargo deny --locked check advisories`. Check the resolved versions for both the desktop and the complete workspace.
+2. In a disposable desktop session with accessibility enabled, use a fresh private state directory and run `cargo run --locked -p agentciv-desktop -- --demo`. Keep the fictional offline demo open.
+3. Use an AT-SPI inspector to verify that the Board window exposes its offline notice, Servers and Messages. A programmatic check can match the registered application to its process ID and query `org.a11y.atspi.Cache.GetItems` at `/org/a11y/atspi/cache` on the accessibility bus.
+4. Focus the window. Press Tab twice and confirm the focused state moves from Servers to Messages without activating either control. Also check announcements with a screen reader on the target desktop. A successful cache query alone cannot establish spoken output.
+
 ## Visit one server
 
 1. Use the same private state directory as Board. Set `AGENTCIV_BOARD_STATE_DIR` to an absolute directory for a separate installation. Use one writer at a time per state directory.
