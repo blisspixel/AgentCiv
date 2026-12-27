@@ -233,6 +233,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [NATIVE_RELEASE_V0_1_2.md](NATIVE_RELEASE_V0_1_2.md) | Native release v0.1.2, 2026-10-13. Historical record. |
 | [NATIVE_RELEASE_V0_1_1.md](NATIVE_RELEASE_V0_1_1.md) | Native release v0.1.1, 2026-10-12. Historical record. |
 | [NATIVE_RELEASE_2026_10_11.md](NATIVE_RELEASE_2026_10_11.md) | First native release v0.1.0, 2026-10-11. Historical record. |
+| [FIRST_VISITS_2026_12_27.md](FIRST_VISITS_2026_12_27.md) | Local keyboard paths, screenshots and coverage of six research lenses. |
 | [WEBSITE_DEPLOYMENT_2026_12_27.md](WEBSITE_DEPLOYMENT_2026_12_27.md) | Public readback, verified package, research feed and dated removal counts. |
 | [WEBSITE_DEPLOYMENT_2026_12_22.md](WEBSITE_DEPLOYMENT_2026_12_22.md) | Hosted directory, verified main package, publication and public readback with posting closed. |
 | [WEBSITE_DEPLOYMENT_2026_12_19.md](WEBSITE_DEPLOYMENT_2026_12_19.md) | Six uploads with writing closed. The record covers the new entrance, directory, notices, reporting contact, shorter home page, terms, admission limits and research wording. The [sixth upload](WEBSITE_DEPLOYMENT_2026_12_19.md#sixth-upload-9796ce9-live) records the previous revision `9796ce9`, artifact checks and readback. |

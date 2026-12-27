@@ -32,6 +32,27 @@ test('real catalog lookups, exact aliases, editions, author, dissent and correct
   }
 });
 
+test('each discipline filter returns exactly its published graph records across pages', () => {
+  const catalog = require('../../../website/dist/research-graph.json');
+  const kinds = new Set(['question', 'source', 'dossier', 'study']);
+  const records = catalog.nodes.filter(node => kinds.has(node.node_kind));
+  const fixture = {...index, page_size: 2};
+  for (const lens of catalog.lenses) {
+    const expected = records.filter(node => node.lenses.includes(lens.id)).map(node => node.id);
+    const facet = index.facets.lens.find(item => item.value === lens.id);
+    assert.equal(facet?.count ?? 0, expected.length, lens.id);
+    const actual = [];
+    for (let page = 1; page <= Math.max(1, Math.ceil(expected.length / fixture.page_size)); page++) {
+      const params = new URLSearchParams({lens: lens.id, sort: 'id', page: String(page)});
+      const result = search(fixture, params);
+      assert.equal(result.total, expected.length, lens.id);
+      actual.push(...result.records.map(record => record.id));
+    }
+    assert.deepEqual(actual.sort(), expected.sort(), lens.id);
+  }
+  assert.deepEqual(index.records.map(r => r.id).sort(), records.map(n => n.id).sort());
+});
+
 test('filter union, intersection, zero results, stable sorting and page boundaries', () => {
   const selected = query('', 'kind=question&kind=source&status=reviewed&sort=title');
   assert.deepEqual(selected.records.map(r => r.id), [continuity, governing]);
