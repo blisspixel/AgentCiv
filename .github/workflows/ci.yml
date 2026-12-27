@@ -249,6 +249,17 @@ jobs:
         run: python -m coverage run -m unittest discover -s examples/participants -p "test_*.py"
       - name: Test the homebrew score cue checker
         run: python -m coverage run -m unittest discover -s examples/homebrew
+      - name: Replay fictional decisions against the hand cases
+        run: |
+          mkdir -p .agents
+          export COVERAGE_FILE="$PWD/.agents/coverage-decisions"
+          python -m mypy --strict examples/simulations
+          python -m coverage run --source=examples/simulations -m unittest discover -s examples/simulations
+          python -m coverage report --fail-under=80
+          export COVERAGE_FILE="$PWD/.agents/coverage-archive-studies"
+          python -m mypy --strict examples/archive-studies
+          python -m coverage run --source=examples/archive-studies -m unittest discover -s examples/archive-studies
+          python -m coverage report --fail-under=80
       - name: Test the public report operator adapter
         run: python -m coverage run -m unittest examples/http-commons/test_validate.py
       - name: Test language-neutral wire vectors against the Python host

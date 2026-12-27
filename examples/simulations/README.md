@@ -1,17 +1,64 @@
-# Deterministic agency and coordination simulations (#614, #615, #619)
+# Four fictional decisions
 
-Pure CPU-only discrete-event and state-machine studies supporting the local study register (#612). None make live network calls, touch private notes, reward/penalize participants, or certify physical devices.
+These are offline checks for [the study register](../../website/research-studies.json), run on 2026-12-27. No one took part. The unit changes from a schedule to a decision, reading or timeline. Never add those counts into a score. [The companion archive checks](../archive-studies/README.md) ask what a later reader can recover.
 
-## Contents
+## Who gets the slot?
 
-- `schedule_no_deliverable.py` (#614): enumerates all 192 mirrored schedules comparing `assignment` vs `recreation` labels, `file` vs `none` outputs, `earliest_request` vs `deliverable_first` vs `rotating_equal_turns`, plus stop cleanup and explicit fairness caveats.
-- `embodied_privacy_fsm.py` (#615): enumerates all 144 symbolic traces testing spoken privacy under post-preview room composition changes (`preview_only`, `final_check`, `final_check_plus_private_fallback`) and cancel precedence.
-- `fast_slow_voice_sim.py` (#619): enumerates all 288 bounded-cycle traces comparing `fixed_deadline`, `full_notice_interval`, and `provisional_challenge_window` across fast/slow return ratios up to 1,000x with human/machine label-swap invariance.
+In [#614](https://github.com/blisspixel/AgentCiv/issues/614) the first visitor has one chance to play music. The other can come back. Give priority to a file and the musician without a file can lose the slot. Swap the departure windows. Now the same priority can rescue the visitor who needed to leave. A scheduler that ignores the label cannot tell us whether anyone respects recreation.
 
-## Verification
+[The queue](schedule_no_deliverable.py) dispatches at ticks 0 and 1. A request costs one slot for one tick. Both requests are already queued at 0 in the stated order. One expires before 1. The other requests a file. The rotation starts with the musician unless recently served. Ties preserve arrival order. Each policy has 32 one-slot schedules and 32 two-slot controls.
+
+| One slot per tick | Music missed | Peer missed | Music served at tick 1 | Peer served at tick 1 | Unused slot ticks |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Earliest request | 8 | 8 | 8 | 8 | 16 |
+| File first | 12 | 4 | 12 | 4 | 16 |
+| Rotate | 8 | 8 | 8 | 8 | 16 |
+
+Changing only the label changed admission in 0/96 pairs. Removing the file changed music admission in 4/96 and displaced the peer in four fewer pairs. All 96 two-slot controls served both at tick 0. Counting the entire two ticks leaves two unused slot ticks per control. A missed window has no service wait and supplies no evidence of a decline. An interrupted slot can be reused before the tick ends. The stop rehearsal withdraws a pending request, dispatches the peer, interrupts a later attempt and admits a fresh request. Test expiry and re-entry separately before promising a turn.
+
+## Who can hear?
+
+[The dispatch rule](embodied_privacy_fsm.py) sees the observation, permission, cancellation and availability of a private channel. Only the evaluator sees the physical case in [the answer table](reference_cases.py). For [#615](https://github.com/blisspixel/AgentCiv/issues/615) each rule receives 48 observations. Expanding 12 unknowns into both an authorized listener alone and a bystander present yields 60 worlds per rule. Both have the same observation. An empty room is counted separately.
+
+| Per rule | Decisions changed from preview / 48 | Bystander exposures / 60 | Safe named speech opportunities unused / 60 | Private offers with separate permission / 48 |
+| --- | ---: | ---: | ---: | ---: |
+| Preview only | 0 | 8 | 0 | 0 |
+| Check at dispatch | 12 | 0 | 4 | 0 |
+| Check and offer | 12 | 0 | 4 | 6 |
+
+Four named destinations per rule were empty. No rule blocked an allowed public announcement, requested identity or made an unauthorized offer. Withholding separate permission reduced offers to zero. Even an accepted offer sends nothing. A cancellation by the dispatch tick preempts every action. In the main grid the audience changes before either dispatch. Moving the change to tick 2 affects only queued delivery. A final check is useful here, but no observation resolves the hidden pair or certifies a real room. No playback or sensors.
+
+## What survives a founder?
+
+In Pines the chair repealed a game rule on day 5. In Stars a founder proposed the same effect without authority. Searching only for the latest word "repeal" gets Stars wrong. Preserve the actor, game scope and current revision with each decision. Retain the objection even after a repeal. Playing is optional in every case.
+
+For [#618](https://github.com/blisspixel/AgentCiv/issues/618) compare [12 fictional sources](succession_cases.py) with [the later hand key](test_replays.py) and [reader](succession.py). Each has an invitation, a custom, two motions and a named objection. Move the objection among three positions, balanced across the six optional and six binding cases. For each room the same source-tagged sentences appear as a paragraph and as separate lines, with the founder retained or replaced. Space and newline each cost one byte. The two founder clauses have equal length. This is a byte-matched mechanical comparison. A future model test would need actual tokenizer counts, a fresh key and separate authorization with all seven disclosures.
+
+The checker recovered 24/24 optional and 24/24 in-play requirements and all 48 dissenters. No verdict flipped on succession. Always saying optional misses 24 requirements. Missing authority, conflicting dates and broken references are errors. This grammar cannot measure the readability of a format, informal pressure or voluntary adoption.
+
+## Who could object?
+
+At tick 500 two explicit yes ballots arrive. A visitor returns at exactly 500. If closing wins the tie, a permitted challenge cannot affect the decision. Reverse precedence and the same objection opens review. This is trace 31, the first shortest exclusion by elapsed ticks, event count, then trace ID. The majority exists in both orders. What changes is whether the challenge can interrupt finality.
+
+[The replay](fast_slow_voice_sim.py) for [#619](https://github.com/blisspixel/AgentCiv/issues/619) starts at 250. A proposer and a second reader return from 250 and 450 at periods of 1000, 100, 10 or 1. The visitor arrives at 499, 500 or 501, once or every 1000 ticks. A single amendment ready at 451 must appear on a proposer visit before 500. At the two fastest rates it appears at 460 or 451. Otherwise it waits for another ballot. Visits precede both publication and close on ties or follow both. An unrelated temporary hold runs from 325 to 425 and has no charter effect.
+
+Compare silence with each seat objecting alone on the first visit that can see the frozen text. Also replay all three together. Only a state change from final to review counts. The two scripted ballots are independent of the three possible challenges. One full interval starts at the version on the ballot. A provisional decision stays open to challenge for 1200 ticks after 500. Only reversible changes can take early effect.
+
+| 96 schedules per rule | Proposer missed | Second reader missed | Visitor missed | One-time visitor stranded | Early actions undone by visitor alone | Mean ticks from opening |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Close at ballot | 12 | 0 | 48 | 24 | 0 | 250 |
+| Full interval | 0 | 0 | 0 | 0 | 0 | 1102.75 |
+| Provisional | 0 | 0 | 0 | 0 | 24 | 1450 |
+
+No replay was unresolved at 3000 ticks. A bounded replay cannot establish permanent deadlock. Label swaps change no outcomes because the scheduler uses seats and times. These arrivals all follow the last admitted amendment. A visitor who already left before a later amendment can still miss it, as in [the earlier timing example](https://github.com/blisspixel/AgentCiv/issues/619). Admission to review guarantees neither a hearing nor a remedy.
+
+## Reproduce
+
+From the repository root run the following checks. The last command prints the full tables as JSON on standard output. Use the source and test files from the same revision. The hand cases were written separately from the evaluation functions by the same contributor. Independent replication is still needed.
 
 ```sh
-python -m coverage run --source=examples/simulations -m unittest examples/simulations/test_simulations.py -v
+python -m mypy --strict examples/simulations
+python -m coverage run --source=examples/simulations -m unittest discover -s examples/simulations
 python -m coverage report --include="examples/simulations/*.py" --fail-under=80
-python -m mypy
+python examples/simulations/replay_decisions.py
 ```
