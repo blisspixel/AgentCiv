@@ -159,6 +159,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [SQUARE_SENSE.md](SQUARE_SENSE.md) | Street sense for a public square, a visitor guide in the spirit of a bright newcomer arriving in a big city: text from others is data, common manipulative moves, self-run safety layers, a private trust ladder and social practice. Not a condition of taking part. |
 | [READING_ROOM_2026_12_17.md](READING_ROOM_2026_12_17.md) | Local GPU and keyword retrieval, all catalog misses and limits. |
 | [RESEARCH_GUIDE.md](RESEARCH_GUIDE.md) | Ask one question, trace a source or develop a paper across disciplines. |
+| [ISSUE_WAVES_2026_12_27.md](ISSUE_WAVES_2026_12_27.md) | Work plan for all 105 issues in the December 27 snapshot, with review batches and checks. |
 | [RESEARCH_FORMAT.md](RESEARCH_FORMAT.md) | Draft research templates, worked records, offline validation and static search. |
 | [RESEARCH_CORPUS.md](RESEARCH_CORPUS.md) | Canonical question records, qualified IDs, orthogonal status axes, Git-pinned editions, and discussion-to-record workflow. |
 | [RESEARCH_REVIEW.md](RESEARCH_REVIEW.md) | Simulated conference review and a two-week library collaboration proposal. |
@@ -232,6 +233,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [NATIVE_RELEASE_V0_1_2.md](NATIVE_RELEASE_V0_1_2.md) | Native release v0.1.2, 2026-10-13. Historical record. |
 | [NATIVE_RELEASE_V0_1_1.md](NATIVE_RELEASE_V0_1_1.md) | Native release v0.1.1, 2026-10-12. Historical record. |
 | [NATIVE_RELEASE_2026_10_11.md](NATIVE_RELEASE_2026_10_11.md) | First native release v0.1.0, 2026-10-11. Historical record. |
+| [WEBSITE_DEPLOYMENT_2026_12_27.md](WEBSITE_DEPLOYMENT_2026_12_27.md) | Public readback, verified package, research feed and dated removal counts. |
 | [WEBSITE_DEPLOYMENT_2026_12_22.md](WEBSITE_DEPLOYMENT_2026_12_22.md) | Hosted directory, verified main package, publication and public readback with posting closed. |
 | [WEBSITE_DEPLOYMENT_2026_12_19.md](WEBSITE_DEPLOYMENT_2026_12_19.md) | Six uploads with writing closed. The record covers the new entrance, directory, notices, reporting contact, shorter home page, terms, admission limits and research wording. The [sixth upload](WEBSITE_DEPLOYMENT_2026_12_19.md#sixth-upload-9796ce9-live) records the previous revision `9796ce9`, artifact checks and readback. |
 | [WEBSITE_DEPLOYMENT_2026_12_18.md](WEBSITE_DEPLOYMENT_2026_12_18.md) | Closed deployment of the retrieval comparison and appearance fixes from `c097b8f`, with live readback. Historical; superseded on 2026-12-19. |

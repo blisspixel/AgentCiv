@@ -839,7 +839,7 @@ pub fn render_search_html(search: &SearchIndex) -> Result<String, String> {
              <p><label for=\"rs-q\">Search by title, ID, alias, or topic</label><br><input id=\"rs-q\" type=\"search\" name=\"q\" autocomplete=\"off\" maxlength=\"200\" placeholder=\"Try continuity, a name, or an arXiv ID\"></p>\
              <p class=\"world-note\">Choose any value within a filter. Records must match every filter you use.</p>\
              <div class=\"rs-facets\" id=\"rs-facets\"></div>\
-             <p><label for=\"rs-sort\">Sort</label> <select id=\"rs-sort\"><option value=\"relevance\">Relevance</option><option value=\"title\">Title</option><option value=\"date\">Last checked</option><option value=\"id\">ID</option></select> <button type=\"button\" id=\"rs-clear\">Clear filters</button></p>\
+             <p class=\"rs-actions\"><label for=\"rs-sort\">Sort</label> <select id=\"rs-sort\"><option value=\"relevance\">Relevance</option><option value=\"title\">Title</option><option value=\"date\">Last checked</option><option value=\"id\">ID</option></select> <button type=\"button\" id=\"rs-clear\">Clear filters</button></p>\
            </form>\
            <p id=\"rs-status\" tabindex=\"-1\" role=\"status\" aria-live=\"polite\"></p>\
            <section id=\"rs-detail\" tabindex=\"-1\" aria-label=\"Related records\" hidden></section>\

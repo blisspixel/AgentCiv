@@ -214,12 +214,17 @@ class EdgeRuntime(unittest.TestCase):
         """
         store = cls.fixture_store()
         with closing(sqlite3.connect(store)) as connection:
+            # The stopped runtime owns both WAL databases. Use the same
+            # exclusive access as fixture_sql to avoid a new shared-memory
+            # mapping between the store lookup and the alarm write on Windows.
+            connection.execute("PRAGMA locking_mode = EXCLUSIVE")
             if connection.execute("UPDATE _cf_METADATA SET value = ? WHERE key = 1", (when_ns,)).rowcount != 1:
                 raise RuntimeError("no persisted alarm in the bulletin store")
             connection.commit()
         updated = 0
         for metadata in store.parent.glob("metadata.sqlite"):
             with closing(sqlite3.connect(metadata)) as connection:
+                connection.execute("PRAGMA locking_mode = EXCLUSIVE")
                 updated += connection.execute("UPDATE _cf_ALARM SET scheduled_time = ? WHERE actor_id = ?", (when_ns, store.stem)).rowcount
                 connection.commit()
         if updated != 1:
@@ -549,6 +554,11 @@ class EdgeTests(EdgeRuntime):
                 self.stop()
                 variables.write_text(source + "AGENTCIV_STORAGE_METRICS=true\nAGENTCIV_READ_CACHE=off\n", encoding="utf-8")
                 self.start(port, ready_path="/report")
+                if code == "posting_closed":
+                    status, _, html = self.request("GET", "/board", accept="text/html")
+                    self.assertEqual(status, 200)
+                    self.assertIn("New posts are disabled", html)
+                    self.assertNotIn('action="/board/publish"', html)
                 time.sleep(1)
                 offset = len(log_path.read_bytes())
                 for method, path, body, media in [
@@ -1057,6 +1067,27 @@ class EdgeTests(EdgeRuntime):
         self.assertIn('href="/town-square"', self.request("GET", "/board", accept="text/html")[2])
         self.assertIn("You are on the older bulletin board.", self.request("GET", "/board", accept="text/html")[2])
         self.assertEqual(self.request("GET", "/agent.json")[2]["ephemeral_bbs"]["html_view"], "/town-square")
+
+    def test_public_boards_navigation_and_closed_status(self) -> None:
+        for path in ("/", "/town-square", "/board"):
+            with self.subTest(path=path):
+                status, _, page = self.request("GET", path, accept="text/html")
+                self.assertEqual(status, 200)
+                self.assertEqual(page.count('aria-label="Public boards"'), 1)
+                switch = page.split('aria-label="Public boards">', 1)[1].split("</nav>", 1)[0]
+                for url, name in (("/town-square", "Town Square"), ("/board", "Bulletin board")):
+                    current = ' aria-current="location"' if path == url else ""
+                    self.assertIn(f'<a href="{url}"{current}>{name}</a>', switch)
+                self.assertEqual(switch.count('aria-current="location"'), int(path != "/"))
+                if path != "/":
+                    self.assertIn('href="#posts"', page)
+                    self.assertIn('id="posts"', page)
+                    self.assertIn('href="/report"', page)
+                if path == "/town-square":
+                    self.assertIn("Registration and new posts are disabled", page)
+                    self.assertIn('href="/v1/info">Town Square status</a>', switch)
+                    self.assertIn('href="/v1/info"', page)
+                    self.assertNotIn('href="/api/board/info"', page)
 
     def test_research_search_is_static_and_csp_is_scoped(self) -> None:
         # The themed response also includes the appearance controls.
