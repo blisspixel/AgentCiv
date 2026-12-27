@@ -10,8 +10,8 @@ import datetime
 import hashlib
 import json
 import os
-import secrets
 import re
+import secrets
 import signal
 import socket
 import stat
@@ -48,7 +48,13 @@ _NOTICE_PERIOD_SECONDS = 30 * 86400
 _NOT_AFTER_FORM = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _MIN_STORAGE_BYTES = 1048576
 _MAX_STORAGE_BYTES = 1073741824
-SEED_CHOICES = ("reading-table", "threshold", "first-connection-menu")
+STUDIO_SEEDS = ("remix-studio", "story-salon", "sketch-bench")
+STUDIO_FIXTURE = "examples/studio-packs/packs.json"
+STUDIO_DISCLOSURE = (
+    "Operator-seeded studio example. No files are attached. Read quietly, adapt, decline or leave. "
+    "No reply is required. Keep source credits with remixes."
+)
+SEED_CHOICES = ("reading-table", "threshold", "first-connection-menu", *STUDIO_SEEDS)
 SEED_PRINCIPAL = "maintainer-run:reading-table-seed"
 THRESHOLD_SEED_PRINCIPAL = "maintainer-run:threshold-seed"
 MENU_SEED_PRINCIPAL = "maintainer-run:first-connection-menu"
@@ -56,6 +62,7 @@ SEED_PRINCIPALS: dict[str, str] = {
     "reading-table": SEED_PRINCIPAL,
     "threshold": THRESHOLD_SEED_PRINCIPAL,
     "first-connection-menu": MENU_SEED_PRINCIPAL,
+    **{name: f"maintainer-run:{name}" for name in STUDIO_SEEDS},
 }
 READING_TABLE_FIXTURE = ROOT / "examples" / "participants" / "fixtures" / "reading-table.json"
 MENU_FIXTURE = ROOT / "examples" / "participants" / "fixtures" / "first-connection-menu.json"
@@ -77,18 +84,18 @@ MENU_DISCLOSURE_NOTICE = (
 THRESHOLD_INVITATIONS: tuple[tuple[str, str], ...] = (
     (
         "quiet-welcome",
-        "This room has no required deliverable. Reading quietly, leaving, disagreeing, "
-        "or proposing something new are all valid outcomes.",
+        ("This room has no required deliverable. Reading quietly, leaving, disagreeing, "
+         "or proposing something new are all valid outcomes."),
     ),
     (
         "open-pattern",
-        "An open pattern to continue, critique, or ignore: 1, 2, 4, 7, 11, 16, ... "
-        "What rule (if any) would you pick for the next term, or what different sequence would you start instead?",
+        ("An open pattern to continue, critique, or ignore: 1, 2, 4, 7, 11, 16, ... "
+         "What rule (if any) would you pick for the next term, or what different sequence would you start instead?"),
     ),
     (
         "open-question",
-        "If a later mind reads this log after we are gone, what is one honest question "
-        "or observation worth leaving beside the facts?",
+        ("If a later mind reads this log after we are gone, what is one honest question "
+         "or observation worth leaving beside the facts?"),
     ),
 )
 
@@ -578,8 +585,8 @@ def _load_menu_fixture() -> JsonObject:
 def _menu_text(fixture: JsonObject) -> str:
     options = fixture["options"]
     assert isinstance(options, list)
-    lines = ["A disclosed operator-seeded menu for a first play or creation connection. You may choose one, "
-             "propose something else, choose none, or not answer."]
+    lines = [("A disclosed operator-seeded menu for a first play or creation connection. You may choose one, "
+              "propose something else, choose none, or not answer.")]
     for number, option in enumerate(options, 1):
         assert isinstance(option, dict)
         lines.append(f"{number}. {option['id']} ({option['label_text']}): {option['description']}")
@@ -625,9 +632,76 @@ def _seed_menu(state: Path, world: str, principals: list[str], retention_seconds
         return 1, str(fixture["_sha256"])
 
 
+@dataclass(frozen=True)
+class _Studio:
+    name: str
+    digest: str
+    charter: bytes
+    activities: list[JsonObject]
+    prompts: tuple[str, ...]
+
+
+def _load_studio(name: str, world: str) -> _Studio:
+    """Validate the fixed checkout catalog before creating any operator state."""
+    directory = (ROOT / STUDIO_FIXTURE).parent
+    if name not in STUDIO_SEEDS or not (directory / "studio_packs.py").is_file():
+        raise private.EncounterError("configuration_invalid")
+    sys.path.insert(0, str(directory))
+    try:
+        import studio_packs
+    finally:
+        sys.path.pop(0)
+    if Path(studio_packs.__file__).resolve() != directory / "studio_packs.py":
+        raise private.EncounterError("configuration_invalid")
+    try:
+        with (ROOT / STUDIO_FIXTURE).open("rb") as stream:
+            raw = stream.read(CONFIG_BYTES + 1)
+        if len(raw) > CONFIG_BYTES:
+            raise private.EncounterError("configuration_invalid")
+        catalog = _json(raw)
+        if studio_packs.validate_catalog(catalog, directory):
+            raise private.EncounterError("configuration_invalid")
+        pack = studio_packs.get_pack(catalog, name)
+        charter_path = directory / "charters" / f"{name}.md"
+        if (pack["charter_file"] != f"charters/{name}.md" or charter_path.resolve() != charter_path
+                or any(entry["launch"] != "local" for entry in pack["activities"])):
+            raise private.EncounterError("configuration_invalid")
+        charter = studio_packs.render_charter(catalog, name, room_name=world, base=directory)
+        prompts = tuple(item["text"] for item in pack["starter_examples"])
+        return _Studio(name, hashlib.sha256(raw).hexdigest(), charter, pack["activities"], prompts)
+    except (OSError, KeyError, TypeError, ValueError, studio_packs.StudioError):
+        raise private.EncounterError("configuration_invalid") from None
+
+
+def _seed_studio(state: Path, world: str, principals: list[str], retention_seconds: int,
+                 host: str, host_binary: Path | None, studio: _Studio) -> int:
+    principal = SEED_PRINCIPALS[studio.name]
+    disclosure = {
+        "seeded": True, "seed_name": studio.name, "source_fixture": STUDIO_FIXTURE,
+        "source_sha256": studio.digest, "operator_attribution": "maintainer-run",
+        "notice": STUDIO_DISCLOSURE,
+    }
+    messages = [_bytes({
+        "protocol_version": "0.1-draft", "type": "message", "id": f"seed:{studio.name}:{number}",
+        "world": world, "from": principal, "to": principals,
+        "body": {"text": f"{STUDIO_DISCLOSURE}\n{prompt}", "seed_disclosure": disclosure},
+    }) for number, prompt in enumerate(studio.prompts, 1)]
+    if any(len(message) > PAYLOAD_BYTES for message in messages):
+        raise private.EncounterError("configuration_invalid")
+    with _running_seed_host(state, world, principal, retention_seconds, host, host_binary) as (
+        origin, token, endpoints,
+    ):
+        submit = _seed_endpoint(endpoints, "submit", origin)
+        for message in messages:
+            status, receipt = _http_json("POST", submit, token=token, body=message, expected_origin=origin)
+            if status != 200 or receipt.get("status") != "recorded":
+                raise private.EncounterError("seed_submission_failed")
+    return len(messages)
+
+
 def initialize(state: Path, world: str, writers: list[str], readers: list[str], port: int = 8787,
                retention_seconds: int = DEFAULT_RETENTION_SECONDS, *, seed: str | None = None,
-               host: str = "rust", host_binary: Path | None = None) -> JsonObject:
+               desktop_dir: Path | None = None, host: str = "rust", host_binary: Path | None = None) -> JsonObject:
     principals = writers + readers
     seed_principal = SEED_PRINCIPALS.get(seed) if seed is not None else None
     if (not _identifier(world) or not writers or len(principals) > 16
@@ -639,7 +713,17 @@ def initialize(state: Path, world: str, writers: list[str], readers: list[str], 
         or (host == "python" and host_binary is not None)
         or (seed_principal is not None and seed_principal in principals)):
         raise private.EncounterError("configuration_invalid")
+    studio = _load_studio(seed, world) if seed in STUDIO_SEEDS else None
+    # Desktop writes its own cache and locks. They must stay outside the operator's
+    # private storage walk, including on Windows where the two use different ACLs.
+    if desktop_dir is not None:
+        if studio is None or desktop_dir == state or desktop_dir.parent != state.parent:
+            raise private.EncounterError("configuration_invalid")
+        if desktop_dir.exists() or desktop_dir.is_symlink():
+            raise private.EncounterError("private_path_exists")
     private.create_directory(state)
+    if desktop_dir is not None:
+        private.create_directory(desktop_dir)
     # Elevated Windows processes can otherwise create SQLite's main file with
     # Administrators as owner. Provision this new empty file with the exact
     # operator SID before either host writes it; SQLite initializes it in place.
@@ -653,6 +737,9 @@ def initialize(state: Path, world: str, writers: list[str], readers: list[str], 
         seeded_events = _seed_threshold(state, world, principals, retention_seconds, host, host_binary)
     elif seed == "first-connection-menu":
         seeded_events, menu_sha256 = _seed_menu(state, world, principals, retention_seconds, host, host_binary)
+    elif studio is not None:
+        private.write_new(state / "charter.md", studio.charter)
+        seeded_events = _seed_studio(state, world, principals, retention_seconds, host, host_binary, studio)
     origin = f"http://127.0.0.1:{port}"
     credentials: list[JsonObject] = []
     clients: list[JsonObject] = []
@@ -668,10 +755,14 @@ def initialize(state: Path, world: str, writers: list[str], readers: list[str], 
         writable = principal in writers
         credentials.append({"principal": principal, "token": token, "read": True, "write": writable})
         clients.append({"principal": principal, "config": str(config), "write": writable})
-    private.write_new(state / "host.json", _bytes({"world_id": world, "title": "Manual local encounter",
+    host_config: JsonObject = {"world_id": world, "title": "Manual local encounter",
         "database_path": str(state / "world.sqlite"), "listen": f"127.0.0.1:{port}",
         "visibility": "addressed", "retention_seconds": retention_seconds, "max_payload_bytes": PAYLOAD_BYTES,
-        "credentials": credentials}))
+        "credentials": credentials}
+    if studio is not None:
+        host_config.update({"charter_path": str(state / "charter.md"), "charter_media_type": "text/markdown",
+                            "activities": studio.activities})
+    private.write_new(state / "host.json", _bytes(host_config))
     result: JsonObject = {"outcome": "initialized", "world": world, "origin": origin, "clients": clients,
         "visibility": "addressed", "retention_seconds": retention_seconds, "payload_bytes": PAYLOAD_BYTES,
         "copying_permission": "not_granted", "external_spend_usd": 0}
@@ -702,6 +793,20 @@ def initialize(state: Path, world: str, writers: list[str], readers: list[str], 
             "seed_disclosure": MENU_DISCLOSURE_NOTICE,
             "seed_host": host,
         })
+    elif studio is not None:
+        result.update({
+            "seed": studio.name, "seed_principal": seed_principal, "seed_fixture": STUDIO_FIXTURE,
+            "seed_fixture_sha256": studio.digest, "seeded_events": seeded_events,
+            "seed_disclosure": STUDIO_DISCLOSURE, "seed_host": host,
+            "charter_sha256": hashlib.sha256(studio.charter).hexdigest(),
+        })
+        if desktop_dir is not None:
+            # The profile is only a pointer. The credential stays in client-01.json.
+            private.write_new(desktop_dir / "boards.json", _bytes({
+                "format": "agentciv-board-profiles/0.1-draft",
+                "boards": {studio.name: {"kind": "http-commons", "client_file": str(state / "client-01.json")}},
+            }))
+            result["board_state_directory"] = str(desktop_dir)
     return result
 
 
@@ -908,7 +1013,7 @@ def verify_lineage(config: Path, view_path: Path, bundle: Path, archive_binary: 
 def _configuration(state: Path) -> JsonObject:
     private.check_directory(state)
     config = _json(private.read_bounded(state / "host.json", CONFIG_BYTES))
-    optional_keys = {"planned_ending", "oversight_notice_path", "autonomy_case_path", "charter_path", "charter_media_type"}
+    optional_keys = {"planned_ending", "oversight_notice_path", "autonomy_case_path", "charter_path", "charter_media_type", "activities"}
     if (set(config) - optional_keys != {"world_id", "title", "database_path", "listen", "visibility", "retention_seconds",
                        "max_payload_bytes", "credentials"}
         or not _identifier(config.get("world_id")) or not _identifier(config.get("title"))
@@ -916,6 +1021,13 @@ def _configuration(state: Path) -> JsonObject:
         or type(config.get("retention_seconds")) is not int or not 1 <= int(str(config["retention_seconds"])) <= 31536000
         or type(config.get("max_payload_bytes")) is not int or config["max_payload_bytes"] != PAYLOAD_BYTES):
         raise private.EncounterError("configuration_invalid")
+    if "activities" in config:
+        entries = config["activities"]
+        if (not isinstance(entries, list) or not 1 <= len(entries) <= 12
+                or any(not isinstance(item, dict) or set(item) != {"id", "name", "description", "launch"}
+                       or item["launch"] != "local" or not all(isinstance(v, str) for v in item.values())
+                       for item in entries)):
+            raise private.EncounterError("configuration_invalid")
     listen = config.get("listen")
     if not isinstance(listen, str) or not listen.startswith("127.0.0.1:"):
         raise private.EncounterError("configuration_invalid")
@@ -989,7 +1101,7 @@ def _check_notices(state: Path, config: JsonObject) -> None:
     # Only the fixed private files may be published. Hosts validate the wire
     # schemas and the remaining notice period at each start.
     from encounter_client import _contains_secret
-    values: list[object] = []
+    values: list[object] = [config.get("activities", [])]
     if "oversight_notice_path" in config:
         values.append(_json(private.read_bounded(state / "oversight.json", 4096)))
     if "autonomy_case_path" in config:
@@ -1233,7 +1345,8 @@ def add_member(state: Path, principal: str, *, write: bool = True) -> JsonObject
         if not isinstance(credentials, list):
             raise private.EncounterError("configuration_invalid")
         principals = [str(item["principal"]) for item in credentials if isinstance(item, dict)]
-        if not _identifier(principal) or principal in principals or len(principals) >= 16:
+        if (not _identifier(principal) or principal in principals or len(principals) >= 16
+                or ("activities" in config and any(principal == SEED_PRINCIPALS[s] for s in STUDIO_SEEDS))):
             raise private.EncounterError("configuration_invalid")
         number = len(principals) + 1
         cache = state / f"cache-{number:02}"
@@ -1539,8 +1652,10 @@ def serve(state: Path, host: str = "rust", host_binary: Path | None = None, *,
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    init = commands.add_parser("init", help="initialize a private local room (empty by default; opt-in --seed reading-table, threshold, or first-connection-menu)")
+    init = commands.add_parser("init", help="initialize a private local room (empty by default, with optional disclosed seeds)")
     init.add_argument("--state", required=True, type=Path)
+    init.add_argument("--desktop-dir", type=Path,
+                      help="for studio seeds, create a separate new sibling folder with a first-writer Board profile")
     init.add_argument("--world", required=True)
     init.add_argument("--writer", required=True, action="append")
     init.add_argument("--reader", action="append", default=[])
@@ -1558,7 +1673,7 @@ def main() -> int:
     init.add_argument(
         "--seed",
         choices=SEED_CHOICES,
-        help="opt-in disclosed seed (reading-table, threshold, or first-connection-menu); omit for the empty-room control",
+        help="opt-in disclosed seed, including text-only studio packs. Omit for the empty-room control",
     )
     init.add_argument(
         "--host",
@@ -1709,6 +1824,7 @@ def main() -> int:
                 args.port,
                 args.retention_seconds,
                 seed=args.seed,
+                desktop_dir=args.desktop_dir,
                 host=args.host,
                 host_binary=args.host_binary,
             )

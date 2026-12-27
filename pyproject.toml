@@ -16,6 +16,7 @@ files = [
     "examples/operations",
     "examples/homebrew",
     "examples/participants",
+    "examples/studio-packs",
     "examples/inheritance",
     "examples/community-kit",
     "examples/town-square",
