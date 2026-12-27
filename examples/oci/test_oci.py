@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 import urllib.error
 import urllib.request
@@ -43,7 +44,22 @@ def _submit_msg(origin: str, token: str, sender: str, recipients: list[str], msg
     )
     if status != 200:
         raise AssertionError(f"expected 200 from submit, got {status}: {raw!r}")
-    return json.loads(raw.decode("utf-8"))  # type: ignore[no-any-return]
+    receipt: object = json.loads(raw)
+    if not isinstance(receipt, dict) or not isinstance(receipt.get("event_id"), str):
+        raise AssertionError("expected an event receipt")
+    return receipt
+
+
+def _event_ids(page: dict[str, object]) -> list[str]:
+    events = page.get("events")
+    if not isinstance(events, list):
+        raise AssertionError("missing event list")
+    ids: list[str] = []
+    for event in events:
+        if not isinstance(event, dict) or not isinstance(event.get("id"), str):
+            raise AssertionError("missing event ID")
+        ids.append(event["id"])
+    return ids
 
 
 def _get_status(url: str, token: str) -> int:
@@ -103,6 +119,37 @@ class OciReferenceTests(unittest.TestCase):
         readme = (OCI_DIR / "README.md").read_text(encoding="utf-8")
         self.assertIn("@sha256:", readme)
         self.assertIn("0.0.0.0", readme)
+
+    def test_release_and_source_image_inputs_are_explicit(self) -> None:
+        containerfile = (OCI_DIR / "Containerfile").read_text(encoding="utf-8")
+        filters = (OCI_DIR / "Containerfile.dockerignore").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(filters[0], "**")
+        self.assertNotIn("!examples/oci/world.example.json", filters)
+        self.assertNotIn("COPY . ", containerfile)
+        bases = [line for line in containerfile.splitlines() if line.startswith("FROM docker.io/")]
+        self.assertEqual(len(bases), 2)
+        for base in bases:
+            self.assertRegex(base, r"@sha256:[0-9a-f]{64} AS ")
+        self.assertIn("FROM base AS release", containerfile)
+        self.assertIn('sha256sum /usr/local/bin/agentciv-host', containerfile)
+        self.assertIn('AGENTCIV_HOST_SHA256', containerfile)
+        workspace = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+        paths = list(workspace["workspace"]["members"])
+        paths.extend(patch["path"] for patch in workspace.get("patch", {}).get("crates-io", {}).values()
+                     if "path" in patch)
+        for path in paths:
+            self.assertIn(f"COPY {path} {path}\n", containerfile)
+        entry = (OCI_DIR / "entrypoint.sh").read_text(encoding="utf-8")
+        self.assertIn("/proc/self/mountinfo", entry)
+        self.assertIn('[ "$target" = "$STATE_DIR" ]', entry)
+        compose = (OCI_DIR / "compose.yaml").read_text(encoding="utf-8")
+        self.assertIn("AGENTCIV_HOST_CONFIG:?", compose)
+        self.assertIn("create_host_path: false", compose)
+        self.assertNotIn("source: ./world.example.json", compose)
+        bad_pages: list[dict[str, object]] = [{}, {"events": [None]}, {"events": [{}]}]
+        for invalid in bad_pages:
+            with self.assertRaises(AssertionError):
+                _event_ids(invalid)
 
     def test_fail_closed_startup_on_missing_config_and_non_loopback_listen(self) -> None:
         with tempfile.TemporaryDirectory(prefix="agentciv-oci-fail-") as tmp:
@@ -214,7 +261,7 @@ class OciReferenceTests(unittest.TestCase):
                 excl_page = wire.read_page(origin, excluded_tok)
                 self.assertEqual(excl_page["events"], [])
                 reader_page = wire.read_page(origin, reader_tok)
-                ids_before = [ev["id"] for ev in reader_page["events"]]  # type: ignore[index]
+                ids_before = _event_ids(reader_page)
                 self.assertIn(r0["event_id"], ids_before)
                 self.assertEqual(len(ids_before), 9)
 
@@ -235,7 +282,7 @@ class OciReferenceTests(unittest.TestCase):
             running2 = walk.start_host([str(self.host), "--config", str(cfg_path)])
             try:
                 origin2 = walk.wait_until_ready(running2)
-                ids_restarted = [ev["id"] for ev in wire.read_page(origin2, reader_tok)["events"]]  # type: ignore[index]
+                ids_restarted = _event_ids(wire.read_page(origin2, reader_tok))
                 self.assertEqual(ids_restarted, ids_before)
             finally:
                 walk.stop_host(running2)
@@ -254,7 +301,7 @@ class OciReferenceTests(unittest.TestCase):
             running3 = walk.start_host([str(self.host), "--config", str(cfg_path)])
             try:
                 origin3 = walk.wait_until_ready(running3)
-                ids_restored = [ev["id"] for ev in wire.read_page(origin3, reader_tok)["events"]]  # type: ignore[index]
+                ids_restored = _event_ids(wire.read_page(origin3, reader_tok))
                 self.assertEqual(ids_restored, ids_before)
             finally:
                 walk.stop_host(running3)

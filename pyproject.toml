@@ -14,6 +14,7 @@ files = [
     "reference/host/measure_scale.py",
     "examples/http-commons",
     "examples/operations",
+    "examples/oci",
     "examples/homebrew",
     "examples/participants",
     "examples/inheritance",
