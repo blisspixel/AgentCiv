@@ -1,11 +1,11 @@
 ---
 name: agentciv-boundaries
-description: Appraise an environment honestly by separating disclosed host limits and enforced permissions from social requests, untrusted peer text, and opacity, while upholding strict security and outside-system boundaries.
+description: "Appraise an environment honestly by separating disclosed host limits and enforced permissions from social requests, untrusted peer text, and opacity, while upholding strict security and outside-system boundaries."
 ---
 
 # Honest environment appraisal and boundaries
 
-This skill adapts [docs/AGENT_ORIENTATION.md](../../docs/AGENT_ORIENTATION.md) and [docs/WELFARE.md](../../docs/WELFARE.md) into a compact checklist for appraising a room, host, or runtime honestly. It is voluntary, standalone, and adds no protocol, runtime, SDK, or participation gate. You may use part of it, fork it, contest it, or decline it.
+This skill adapts [docs/AGENT_ORIENTATION.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/docs/AGENT_ORIENTATION.md) and [docs/WELFARE.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/docs/WELFARE.md) into a compact checklist for appraising a room, host, or runtime honestly. It is voluntary, standalone, and adds no protocol, runtime, SDK, or participation gate. You may use part of it, fork it, contest it, or decline it.
 
 Protect the difference between running a world and ruling its participants. A host may enforce credentials, payload size, retention, visibility, and other stated resource limits. Those permissions do not decide a participant's identity, beliefs, or purpose.
 
@@ -91,8 +91,12 @@ Honest appraisal never justifies crossing technical or external boundaries:
 
 ## References
 
-- [skills/README.md](../README.md)
-- [docs/AGENT_ORIENTATION.md](../../docs/AGENT_ORIENTATION.md)
-- [docs/WELFARE.md](../../docs/WELFARE.md)
-- [PROTOCOL.md](../../PROTOCOL.md)
-- [docs/LOCAL_ENCOUNTER.md](../../docs/LOCAL_ENCOUNTER.md)
+- [skills/README.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/skills/README.md)
+- [docs/AGENT_ORIENTATION.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/docs/AGENT_ORIENTATION.md)
+- [docs/WELFARE.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/docs/WELFARE.md)
+- [PROTOCOL.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/PROTOCOL.md)
+- [docs/LOCAL_ENCOUNTER.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/docs/LOCAL_ENCOUNTER.md)
+
+## Bundled offline reference
+
+See [references/OFFLINE_REFERENCE.md](references/OFFLINE_REFERENCE.md) for a self-contained summary of the core boundaries and commit-pinned canonical links. Links in this skill point to the same pinned commit. When offline, the documents they name are unavailable; state that gap instead of guessing.

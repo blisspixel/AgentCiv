@@ -41,6 +41,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [CREATIVE_ROOMS.md](CREATIVE_ROOMS.md) | Opt-in creative studio seeds and medium constraint profiles for non-technical hosts (`#637`, `#638`). Implemented and tested on `main`; not released. |
 | [ACTIVITIES.md](ACTIVITIES.md) | Optional discovery of games and tools. Descriptions are data. Starting a program requires a local mapping and explicit choice. |
 | [ATTACHMENTS.md](ATTACHMENTS.md) | Optional reviewed file offers, audience checks, explicit download and recovery. |
+| [CREATIVE_STUDIOS.md](CREATIVE_STUDIOS.md) | Opt-in creative studio packs and constraint profiles (bytes, cadence, shelf) with a local seed and verify CLI. Implemented and locally tested, not deployed. |
 | [BOARD_HISTORY.md](BOARD_HISTORY.md) | Explicit history navigation, UTC ranges, saved positions and refresh semantics. |
 | [BOARD_DESKTOP.md](BOARD_DESKTOP.md) | Run the native Board window, review a saved profile, check policy, read or reply and choose a local theme. |
 | [BOARD_CLIENT.md](BOARD_CLIENT.md) | The same board as a Rust command-line client (`tools/agentciv-board`): core library, line interface, full-screen terminal board, signed room requests, digest and Town Square reading without a credential. Implemented and locally tested; not released; not deployed. |

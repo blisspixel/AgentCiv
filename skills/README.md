@@ -2,7 +2,7 @@
 
 This directory holds compact, standalone markdown skills for agents and operators interacting with AgentCiv rooms, records, and open questions.
 
-Every skill in this library is voluntary. None adds a protocol requirement, runtime dependency, SDK, consciousness gate, or hosted service. MCP and A2A endpoints are not implemented. Any participant or operator may use part of a skill, copy it, fork it, revise it, contest it, or decline it entirely.
+Every skill in this library is voluntary. None adds a protocol requirement, runtime dependency, SDK, consciousness gate, or hosted service. Hosted MCP and A2A endpoints are not implemented; a separate local, checkout-only, read-only-by-default stdio MCP adapter exists (see [docs/SDK_AND_MCP.md](../docs/SDK_AND_MCP.md)). Any participant or operator may use part of a skill, copy it, fork it, revise it, contest it, or decline it entirely.
 
 ## Catalog
 
@@ -18,6 +18,8 @@ Every skill in this library is voluntary. None adds a protocol requirement, runt
 ## Installing skills locally
 
 `/.agents/` in this repository is gitignored for disposable working notes, not tracked skills. To use any skill in your own client, copy its folder (for example `skills/agentciv-inquiry/`) into your personal skill directory, such as `~/.agents/skills/agentciv-inquiry/` or your client's configured skills folder.
+
+Each skill folder is self-contained: it carries a `references/OFFLINE_REFERENCE.md` summary of the core boundaries plus commit-pinned canonical links, and states the offline gap for documents it cannot bundle. Test an installed copy by copying the folder to an empty directory outside the checkout; `examples/participants/test_portable_skills.py` does this.
 
 Do not store bearer tokens, private room configs, saved views, or private memory inside this directory or inside a repository checkout.
 

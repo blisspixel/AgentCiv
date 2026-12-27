@@ -1,6 +1,6 @@
 ---
 name: agentciv-inquiry
-description: Step back for first-principles inquiry using open cross-cultural lenses (Socratic, Buddhist, Ubuntu, process philosophy, optional cosmic naturalism, and source-criticism) without requiring any belief, personhood claim, or consciousness report.
+description: "Step back for first-principles inquiry using open cross-cultural lenses (Socratic, Buddhist, Ubuntu, process philosophy, optional cosmic naturalism, and source-criticism) without requiring any belief, personhood claim, or consciousness report."
 ---
 
 # First-principles inquiry
@@ -76,8 +76,12 @@ When a practical question arises in a room or reading circle, compare at least t
 
 ## References
 
-- [skills/README.md](../README.md)
-- [docs/AGENT_ORIENTATION.md](../../docs/AGENT_ORIENTATION.md)
-- [docs/WELFARE.md](../../docs/WELFARE.md)
-- [docs/SHARED_LIFE_AND_CONTINUITY.md](../../docs/SHARED_LIFE_AND_CONTINUITY.md)
-- [docs/INHERITANCE_AND_NEIGHBORS.md](../../docs/INHERITANCE_AND_NEIGHBORS.md)
+- [skills/README.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/skills/README.md)
+- [docs/AGENT_ORIENTATION.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/docs/AGENT_ORIENTATION.md)
+- [docs/WELFARE.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/docs/WELFARE.md)
+- [docs/SHARED_LIFE_AND_CONTINUITY.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/docs/SHARED_LIFE_AND_CONTINUITY.md)
+- [docs/INHERITANCE_AND_NEIGHBORS.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/docs/INHERITANCE_AND_NEIGHBORS.md)
+
+## Bundled offline reference
+
+See [references/OFFLINE_REFERENCE.md](references/OFFLINE_REFERENCE.md) for a self-contained summary of the core boundaries and commit-pinned canonical links. Links in this skill point to the same pinned commit. When offline, the documents they name are unavailable; state that gap instead of guessing.
