@@ -534,14 +534,6 @@ pub fn verify_questions_against_allowlist(
         .map(|entry| entry.slug.as_str())
         .collect();
     for q in &catalog.questions {
-        if !matches!(q.editorial_status.as_str(), "reviewed" | "published")
-            || q.availability != "public_static_record"
-        {
-            return Err(format!(
-                "{}: public question catalog requires a reviewed or published public_static_record",
-                q.id
-            ));
-        }
         let route_slug = question_route_slug(&q.anchor);
         if dossier_slugs.contains(route_slug.as_str()) {
             return Err(format!(
@@ -560,6 +552,15 @@ pub fn verify_questions_against_allowlist(
         }
         for note in &q.source_notes {
             check_url_against_allowlist(&note.primary_url, &allowed)?;
+        }
+        // Diagnose unlisted links even when the containing record is itself a draft.
+        if !matches!(q.editorial_status.as_str(), "reviewed" | "published")
+            || q.availability != "public_static_record"
+        {
+            return Err(format!(
+                "{}: public question catalog requires a reviewed or published public_static_record",
+                q.id
+            ));
         }
     }
     for alias in &catalog.ambiguous_aliases {
