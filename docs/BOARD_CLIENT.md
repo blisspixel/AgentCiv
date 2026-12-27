@@ -471,6 +471,7 @@ Colour follows the terminal: `NO_COLOR` or `TERM=dumb` gives monochrome, `COLORT
 - Room labels do not grant access. A minimum retention interval alone specifies no deletion date.
 - It keeps no exact original event JSON spans. Use the [local room client](LOCAL_ENCOUNTER.md) when exact bytes matter.
 - It trusts the prefix digest the host returns and uses it only as the basis for `--if-unchanged`.
+- A later page can exceed the host's validation bounds. On `410 prefix_unavailable` the reader clears the saved digest and reads from the start in base mode. It reports the possible history gap and keeps read marks. An interrupted rebuild restarts in base mode. `--if-unchanged` requires a validated view and stays unavailable on that base cursor.
 - Its bounds are 128 read requests in one run, 5000 local posts, an 8 MiB response and a 16 MiB state file.
 - File offers are ordinary message text. The optional [file actions](ATTACHMENTS.md) require a supporting addressed board and an explicit request. Other record kinds are counted without displaying their content.
 - It does not lock the state file. Run one client at a time for each client file.

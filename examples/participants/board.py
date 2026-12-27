@@ -1515,7 +1515,10 @@ class Session:
         longer shows are dropped once that traversal completes.
         """
         world, state, me = self.world(), self.state(), self.client.principal
-        prefix_ok = PREFIX_READ in world.capabilities
+        # A pending rebuild must not retry the same unsupported prefix after a restart.
+        prefix_ok = PREFIX_READ in world.capabilities and not (
+            state.resync_pending and state.resync_reason == "prefix_unavailable"
+        )
         if state.resync_pending:
             state.cursor = None
         if state.cursor is None:
@@ -1542,6 +1545,8 @@ class Session:
                     continue
                 state.cursor, state.prefix_sha256, state.resync_pending = None, None, True
                 code = _problem_code(status, raw)
+                if status == 410 and mode == "prefix" and code == "prefix_unavailable":
+                    prefix_ok = False
                 state.resync_reason = code if code in RESYNC_REASONS and (code == "invalid_cursor") == (status == 400) else "read_failed"
                 state.cursor_mode = "prefix" if prefix_ok else "base"
                 # Positions from before a re-read are never trusted to skip a post.

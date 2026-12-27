@@ -470,6 +470,91 @@ fn a_rebuild_remembers_changes_across_interruptions_without_repeating_old_text()
 }
 
 #[test]
+fn later_prefix_unavailable_rebuilds_in_base_mode_even_after_interruption() {
+    let offered = || {
+        Ok((
+            200,
+            discovery().replace(
+                "\"events.read\"",
+                "\"events.read\",\"events.prefix.validate\",\"submit.prefix.condition\"",
+            ),
+        ))
+    };
+    let first = event(1, "agent:you", "one");
+    let validated = |more| {
+        let mut value: Value = serde_json::from_str(&page(json!([first]), "p1", more)).unwrap();
+        value["prefix_sha256"] = json!("ab".repeat(32));
+        Ok((200, value.to_string()))
+    };
+    let unavailable = || {
+        Ok((
+            410,
+            json!({"status":410,"code":"prefix_unavailable"}).to_string(),
+        ))
+    };
+    let base = || {
+        Ok((
+            200,
+            page(json!([first, event(2, "agent:you", "two")]), "b2", false),
+        ))
+    };
+    let args = &["new", "--peek"];
+    let s = Scripted::new();
+    let (status, result, urls) = s.run(
+        vec![offered(), validated(true), unavailable(), base()],
+        args,
+    );
+    assert_eq!(status, 0, "{result}");
+    assert_eq!(
+        urls[1..],
+        [
+            format!("{ORIGIN}/events?prefix=validate"),
+            format!("{ORIGIN}/events?after=p1&prefix=validate"),
+            format!("{ORIGIN}/events"),
+        ]
+    );
+    assert_eq!(result["sync"]["resync_reason"], "prefix_unavailable");
+    assert_eq!(result["sync"]["history_gap_possible"], true);
+    assert_eq!(result["sync"]["arrived"], 2);
+    assert_eq!(result["unread"], 2);
+    let (_, again, urls) = s.run(
+        vec![offered(), Ok((200, page(json!([]), "b2", false)))],
+        args,
+    );
+    assert_eq!(urls[1..], [format!("{ORIGIN}/events?after=b2")]);
+    assert_eq!(again["sync"]["arrived"], 0);
+    let (_, error, urls) = s.run(
+        vec![offered()],
+        &[
+            "post",
+            "--to",
+            "agent:you",
+            "--text",
+            "hello",
+            "--if-unchanged",
+        ],
+    );
+    assert_eq!(error["code"], "no_reading_basis");
+    assert_eq!(urls.len(), 1);
+
+    // A returning reader loses the connection after the cursor is retired.
+    let returning = Scripted::new();
+    returning.run(vec![offered(), validated(false)], &["new"]);
+    let (status, _, urls) = returning.run(
+        vec![offered(), unavailable(), Ok((500, String::new()))],
+        args,
+    );
+    assert_eq!(status, 1);
+    assert_eq!(urls[2], format!("{ORIGIN}/events"));
+    let (status, result, urls) = returning.run(vec![offered(), base()], args);
+    assert_eq!(status, 0, "{result}");
+    assert_eq!(urls[1..], [format!("{ORIGIN}/events")]);
+    assert_eq!(result["sync"]["resync_reason"], "prefix_unavailable");
+    assert_eq!(result["sync"]["arrived"], 1);
+    assert_eq!(result["unread"], 1);
+}
+
+#[test]
 fn prefix_validation_is_requested_when_offered_and_falls_back_when_out_of_bounds() {
     let s = Scripted::new();
     let offered = discovery().replace(

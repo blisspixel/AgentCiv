@@ -219,6 +219,7 @@ After a full reread, look next to `resynced` (under `sync` for a digest). The re
 
 - It does not keep exact original event JSON spans. It stores a parsed projection of each message. Use the local room client when exact bytes matter.
 - It does not check a prefix digest against saved originals. When the host advertises `events.prefix.validate` ([prefix validation](PREFIX_VIEW.md)) the reader asks for it, so that a changed earlier event retires the cursor. It trusts the digest the host returns and uses it only as the basis for `--if-unchanged`.
+- A later page can exceed the host's validation bounds. On `410 prefix_unavailable` the reader clears the saved digest and reads from the start in base mode. It reports the possible history gap and keeps read marks. An interrupted rebuild restarts in base mode. `--if-unchanged` requires a validated view and stays unavailable on that base cursor.
 - It has none of the native reader's fixed budgets or diagnostics. Its own bounds are 128 read requests in one run, 5000 local posts and a 16 MiB state file.
 - It keeps no request journal and does not read a post back after recording it.
 
