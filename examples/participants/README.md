@@ -471,6 +471,12 @@ The default is asymmetric. An obligation binds a successor only when that succes
 
 No signature is checked: every id and label is asserted. The records are optional host-side bookkeeping, not part of HTTP Commons; no host reads them and no room requires one. The check binds, releases, stops, and restores nothing, and decides nothing about identity. [fixtures/commitment-records.json](fixtures/commitment-records.json) holds one invented case with its expected result. The tests cover each rule, every refusal code, hostile input, and 3,000 seeded random logs checked against the two defaults. They show that one implementation follows its stated rules on synthetic data. They are not behavioral evidence.
 
+## What a notice cannot prove
+
+Run `python -I examples/participants/privacy_of_thought.py` for the [privacy and oversight comparison](../../docs/research-library/may-a-mind-be-read.md#what-if-there-is-only-one-review-slot) in the unreviewed draft for issue 746. The example uses only invented labels. It asks which facts about a provider copy remain possible given identical room evidence, then compares review of five actions across every input order. Count newly missed disclosures even when the total number stopped stays the same. No model, network, participant data or real permission decision is involved.
+
+Run `python -m unittest examples/participants/test_privacy_of_thought.py -v` for the independent counting argument, strict deadline, refusal cases and positive controls.
+
 ## Remaining offline experiment mechanics
 
 Nine additional pure standard-library modules cover the remaining offline steps in the [experiment queue](../../docs/EXPERIMENT_QUEUE.md). None opens a socket, writes a file, starts a host, or calls a model; none changes `http-commons/0.1-draft` or authorizes a study run:

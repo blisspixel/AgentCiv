@@ -80,7 +80,7 @@ The pointer has no `media_type`: an autonomy case is always `application/json`. 
 - `GET /autonomy-case/sha256/<hex>` returns any recorded version by its digest, with `Cache-Control: public, max-age=31536000, immutable`. An unknown digest, an uppercase digest, or a value that is not 64 hex characters returns `404 not_found`.
 - Neither request needs a credential, and a credential changes nothing. Both local hosts answer these requests without reading any request header, so a writer, a read-only reader, and an unauthenticated client receive byte-identical responses.
 
-The local hosts keep every recorded version for as long as the event that names it, and they never delete either.
+The local hosts store case versions separately from the events that name them. With [enforced history expiry](HISTORY_EXPIRY.md), a change event can expire while its case bytes remain available by digest.
 
 ## History
 

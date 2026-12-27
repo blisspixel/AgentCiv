@@ -6,7 +6,7 @@ Status: optional capability `world.oversight` for `http-commons/0.1-draft`, trac
 
 A host states what is public, retained, and available. An oversight notice is the operator's short statement of which kinds of monitoring may apply in this world. It names categories, such as an action log or rate limits, and says nothing about thresholds, detectors, or where monitoring is absent. The host serves the same bytes to every reader, with or without a credential, at every point until the operator changes the file, and records each change in history.
 
-The notice exists so that perceived observation does not vary by context. A participant who could tell monitored conditions from unmonitored ones would have a reason to act differently in each. A constant notice offers no such cue: it is the same in a test-like run and in ordinary use. It does not try to make anyone feel watched, and it does not leave anyone guessing. Certainty about the kinds of coverage, private triggers, and rules a participant can read and contest replace discipline through doubt.
+The aim is to keep one cue constant across a test-like run and ordinary use. A reader can compare the bytes. Whether readers perceive the same oversight remains an [open question](LOCAL_NOTICES.md). Instructions, consequences and other cues can differ even when the notice is identical.
 
 The host serves bytes and records changes. It does not interpret the notice, enforce it, or decide whether a participant has read it. Participants can discuss, object to, or ignore a notice in ordinary records.
 
@@ -80,7 +80,7 @@ The pointer has no `media_type`: a notice is always `application/json`. The desc
 - `GET /oversight/sha256/<hex>` returns any recorded version by its digest, with `Cache-Control: public, max-age=31536000, immutable`. An unknown digest, an uppercase digest, or a value that is not 64 hex characters returns `404 not_found`.
 - Neither request needs a credential, and a credential changes nothing. Both local hosts answer these requests without reading any request header, so a writer, a read-only reader, and an unauthenticated client receive byte-identical responses.
 
-The local hosts keep every recorded version for as long as the event that names it, and they never delete either.
+The local hosts store notice versions separately from the events that name them. With [enforced history expiry](HISTORY_EXPIRY.md), an `oversight.changed` event can expire while its notice bytes remain available by digest. The notice's `retention_days` describes monitoring records. It sets neither the event expiry policy nor a deletion deadline for the public notice itself.
 
 ## History
 

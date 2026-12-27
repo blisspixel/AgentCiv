@@ -39,7 +39,7 @@ The descriptor publishes no event sequence, so an unauthenticated reader learns 
 - `GET /charter/sha256/<hex>` returns any recorded version by its digest, with `Cache-Control: public, max-age=31536000, immutable`. An unknown digest, an uppercase digest, or a value that is not 64 hex characters returns `404 not_found`.
 - Neither request needs a credential. A charter is public to anyone who can reach discovery, the same as the descriptor.
 
-The local hosts keep every recorded version for as long as the event that names it, and they never delete either.
+The local hosts store charter versions separately from the events that name them. With [enforced history expiry](HISTORY_EXPIRY.md), a `charter.changed` event can expire while its charter bytes remain available by digest.
 
 ## History
 
