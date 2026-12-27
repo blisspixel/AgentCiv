@@ -1,10 +1,10 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "4e6c8cb308b5b3b146619cd045622ec3f3d30d75c338a83e1c1bbbf6545f9390",
+  "source_lock_sha256": "8be783785f343067bb7472f3c5b7fbda9aadaca71144013d6990df6060e92f45",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
-  "notices_sha256": "1f515ae9ca612cb0f230b28d406a44088d3a09f035e5ae193a27721f63ecfa49",
-  "scope": "All 764 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host, and a Unicode confusables.txt data subset embedded in agentciv-board (non_crate_sources). Project MIT does not relicense third-party components.",
+  "notices_sha256": "57e69d9fd9343d5fe1072b93ae68b67515a97d3da8de86c22d8481b36e3d11ba",
+  "scope": "All 766 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host, and a Unicode confusables.txt data subset embedded in agentciv-board (non_crate_sources). Project MIT does not relicense third-party components.",
   "source_method": {
     "full_metadata_command": "cargo metadata --offline --locked --format-version 1",
     "full_metadata_status": "succeeded_offline_locked_2026_12_04_all_platform_dependencies",
@@ -16,17 +16,17 @@
     "source_header_review": "Preserved 386 distinct per-package copyright/permission/disclaimer comment blocks across retained packages, including vendored AWS-LC and target-specific sources."
   },
   "counts": {
-    "locked_registry_packages": 764,
-    "available_crate_sources": 764,
-    "crate_source_notice_files": 1177,
+    "locked_registry_packages": 766,
+    "available_crate_sources": 766,
+    "crate_source_notice_files": 1179,
     "supplemental_repository_notice_files": 194,
     "canonical_license_texts": 4,
     "additional_original_source_headers": 903,
-    "source_notice_sections_including_headers": 2278,
+    "source_notice_sections_including_headers": 2280,
     "compiler_notice_files": 21,
     "provider_notice_files": 2,
     "non_crate_notice_sections": 2,
-    "total_embedded_source_sections": 2303
+    "total_embedded_source_sections": 2305
   },
   "workspace_packages_excluded_from_third_party_inventory": [
     {
@@ -33560,21 +33560,21 @@
     },
     {
       "name": "zbus",
-      "version": "6.6.0",
+      "version": "6.9.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "1e0ea2f1a9da0558d47969ca08a4bb5397aa0a2d1e700e599c72f2064b2c0abe",
+      "registry_archive_sha256": "e4adc72f1c326825fe21d3f56b348c70f0c300910f33154204b9b661f0803142",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "bab6431c247beb6ba317897eaa63dd54e72e7f539e22af920347b26b796353d4"
+        "sha256": "06d71151c6ae459b1a82e54019d8447c674c280ea58781011caa2f56eb2c20ac"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad",
-          "byte_offset": 21827604,
+          "byte_offset": 25578212,
           "byte_length": 1080,
           "kind": "license_text"
         }
@@ -33664,21 +33664,21 @@
     },
     {
       "name": "zbus_macros",
-      "version": "6.6.0",
+      "version": "6.9.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "f6101224e3a5ff01f23f19510837e30aae926060869781b79f7b230203420c26",
+      "registry_archive_sha256": "20a1d9475002d1c9c4384c132dc115c530a26780472885d271202e1c7366e375",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "6c72f8f0db241070fbcd905061e8824e1a6438c101055f16a042567bd8b945ad"
+        "sha256": "d1cb8ecb4d34cf13620727d50d2060a856aae58fc0b0f5a04a3e28a852c96ecc"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad",
-          "byte_offset": 21828726,
+          "byte_offset": 25579334,
           "byte_length": 1080,
           "kind": "license_text"
         }
@@ -34380,22 +34380,74 @@
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
     },
     {
-      "name": "zruntime",
-      "version": "0.2.4",
+      "name": "zocket",
+      "version": "0.2.2",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "ac67096b97c00742108c4674db6bb6178adb78c4b66a506b0e4a7a9593aa5d9e",
+      "registry_archive_sha256": "17f93525a9098423fbb5e6106aec63a65c00ef72ead7e25b8c494b68ba6ce66c",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "772016f5109770d0705265671526f065f779eafdb46f7c1bcaf274623bb8c748"
+        "sha256": "b12dd09178564a586fd2aa1f96bba005e402a0706e70af235ce502879345012f"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "b4c00db7dba80e6f08a72c5343bb560a21318f561b742fff9597ba168e3f8171",
+          "byte_offset": 25580451,
+          "byte_length": 1082,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": false,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
+      "name": "zoter",
+      "version": "0.3.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "f443372a23cd604c033c0ada0ac496fab76f72d77bc994ab6a25b71a293bb71b",
+      "source_available": true,
+      "license": "MIT",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "6ae8972cf2cb7af2adc3145c2ee994ad2d219350cde45cd323934c4c0168b441"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "a76d10f662356f54b99048d616d400a5b758a342e91fb1a1809abafd70305a3a",
+          "byte_offset": 25581569,
+          "byte_length": 1081,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": false,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
+      "name": "zruntime",
+      "version": "0.2.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "48c0667dd8e1db295f4b839a567215743351653ab1668026f47bf8ebc848eb23",
+      "source_available": true,
+      "license": "MIT",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "5452e69eb538c79c38a6ae55a23c5617aea83cf69c4f5495d6eecfb12a1392dc"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "ec2e030f7cd75edbe3e981d10b458a100a90a6c6056334538ab933f8db71654e",
-          "byte_offset": 21834348,
+          "byte_offset": 25582689,
           "byte_length": 1401,
           "kind": "license_text"
         },
@@ -34404,7 +34456,7 @@
           "source_byte_offset": 0,
           "source_file_sha256": "c0d04452c490b32e2d0447169daa67e674e09263777af843b1d4d474d5df3751",
           "sha256": "268886f13ab9bb72ef5ff645f651cbb4b9e99a1d94b1d649f7c08d6b8a343ddf",
-          "byte_offset": 21835816,
+          "byte_offset": 25584157,
           "byte_length": 82,
           "kind": "original_source_header"
         }
@@ -34796,7 +34848,7 @@
     ]
   },
   "release_blockers": [],
-  "source_review_date": "2026-12-26",
+  "source_review_date": "2026-12-27",
   "maintenance_lock_review_v0_1_1": {
     "record": "release/MAINTENANCE_LOCK_V0_1_1.json",
     "previous_lock_sha256": "c04074fcac1e4943a7d64cb6f713721358fed0c65ad2a897308a1bc894ae49c8",
@@ -41503,5 +41555,62 @@
     "scope": "Move the five native workspace executables to 0.1.10. The registry packages and toolchain are unchanged from the parent commit.",
     "notice_header": "Only the version in the introduction changed (+1 byte). All 2303 referenced notice slices were shifted by +1 byte and match the exact earlier bytes and sha256 hashes.",
     "notice_sha256": "1f515ae9ca612cb0f230b28d406a44088d3a09f035e5ae193a27721f63ecfa49"
+  },
+  "automated_refresh_2026_12_27": {
+    "refreshed": "2026-12-27",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "4e6c8cb308b5b3b146619cd045622ec3f3d30d75c338a83e1c1bbbf6545f9390",
+    "current_lock_sha256": "8be783785f343067bb7472f3c5b7fbda9aadaca71144013d6990df6060e92f45",
+    "previous_notices_sha256": "1f515ae9ca612cb0f230b28d406a44088d3a09f035e5ae193a27721f63ecfa49",
+    "previous_notices_bytes": 25578178,
+    "current_notices_bytes": 25584240,
+    "new_or_updated_packages": [
+      "zbus:6.9.0",
+      "zbus_macros:6.9.0",
+      "zocket:0.2.2",
+      "zoter:0.3.0",
+      "zruntime:0.2.5"
+    ],
+    "removed_or_superseded_packages": [
+      "zbus:6.6.0",
+      "zbus_macros:6.6.0",
+      "zruntime:0.2.4"
+    ],
+    "retained_superseded_sections": [
+      {
+        "package": "zbus:6.6.0",
+        "filename": "LICENSE",
+        "byte_offset": 21827604,
+        "byte_length": 1080,
+        "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
+      },
+      {
+        "package": "zbus_macros:6.6.0",
+        "filename": "LICENSE",
+        "byte_offset": 21828726,
+        "byte_length": 1080,
+        "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
+      },
+      {
+        "package": "zruntime:0.2.4",
+        "filename": "LICENSE",
+        "byte_offset": 21834348,
+        "byte_length": 1401,
+        "sha256": "ec2e030f7cd75edbe3e981d10b458a100a90a6c6056334538ab933f8db71654e"
+      },
+      {
+        "package": "zruntime:0.2.4",
+        "filename": "src/broadcast.rs",
+        "byte_offset": 21835816,
+        "byte_length": 82,
+        "sha256": "268886f13ab9bb72ef5ff645f651cbb4b9e99a1d94b1d649f7c08d6b8a343ddf"
+      }
+    ],
+    "packages_without_selected_notice_files": [],
+    "native_windows_membership_changed": [],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
   }
 }
