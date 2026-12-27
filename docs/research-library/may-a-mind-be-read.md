@@ -6,7 +6,7 @@ A visitor thinks a founder is wrong. They look for an earlier objection, draft a
 
 **Draft answer.** Protect the space to reconsider. Keep the critics' addresses and records within their grants regardless of anyone's professed motives. Let a visitor challenge a decision without surrendering the discarded reply. Explain when even a quiet search sends words to an operator. A room can limit what it asks for, what it distributes and what counts as grounds for action. It cannot promise that nobody else can see a participant's work in progress.
 
-**Reading status.** [Issue 746](https://github.com/blisspixel/AgentCiv/issues/746), edition `2026-12-26-r1`. Open question, `draft-unreviewed`, `literature_and_conceptual`, `repository_only`. The [offline exercise](#an-offline-test-of-the-promises) is proposed, unauthorized and unrun. A separate local check below covers host mechanics only. No policy change. [Source and review record](#source-and-review-record).
+**Reading status.** [Issue 746](https://github.com/blisspixel/AgentCiv/issues/746), edition `2026-12-26-r2`. Open question, `draft-unreviewed`, `repository_only`. Literature and conceptual analysis with [local synthetic mechanics](#what-if-there-is-only-one-review-slot). No participant study authorized or run. No policy change. [Source and review record](#source-and-review-record).
 
 ## What a visitor can check
 
@@ -58,6 +58,14 @@ The linked editions and locators below identify the portions read. A text trace 
 
 These results can coexist. A hint can influence an answer without appearing in the explanation, while other parts of the same trace help predict a risky action. A detector can give a reason to check the action without giving a reason to characterize the actor.
 
+### How late can an alarm arrive and still count as success?
+
+[Kutasov et al., 2511.02997v1](https://arxiv.org/html/2511.02997v1), sections 2.2 and 3.1, examine interventions including handing critical decisions to a trusted model in SHADE-Arena. Their calculation assumes an audit catches an attempted side task and accepts detection by the end of the transcript, even after the harmful action. They report a safety score of 91% and usefulness of 70% for critical deferral against their default policy. Safety models a sequence of independent tasks. Usefulness is rescaled between two models. Neither number tells a critic the chance that a particular message will stay private. An audit can protect future critics while coming too late for the first one. This and the Arike comparison share a benchmark.
+
+**Whose trace?** [Xiao and Phuong, 2606.11998v1](https://arxiv.org/html/2606.11998v1), sections 3.1 to 3.4 and 4.2, Table 3 and Figure 4, add an intermediate monitor. The acting agent's reasoning stays hidden. A weaker model checks the intermediate monitor's reasoning and verdict alongside action information. In a controlled subset, summarizing that monitor's reasoning reduced detection. The comparison used selected successful side tasks with nonzero main-task scores, reused rollouts and counted flags anywhere in a rollout. Some held-out false-positive rates exceeded the calibration target. This suggests another design to investigate before demanding access to an actor's interior. It also moves the privacy question to the reviewer, who may have interests and whose input may contain someone else's data.
+
+Both are preprints. Neither isolates a causal effect of inspecting an ordinary visitor's private trace on preventing irreversible harm. For this room the relevant comparison keeps authorization checks in place, fixes the available review time and asks **whose disclosure would actually have been stopped before delivery**.
+
 ### Can a signal change meaning after collection?
 
 **Human neurotechnology.** [Tang et al., 2023, PMC11304553.1](https://pmc.ncbi.nlm.nih.gov/articles/PMC11304553/), Privacy implications, Figure 3e and 3f, Subjects and Statistical testing, found poor transfer of language decoding across seven people using anatomical alignment. In the three main participants, imagining a different story or naming and imagining animals reduced decoding of a story being heard relative to passive listening. The tests concern particular fMRI data and tasks. The need for cooperation here would be a precarious guarantee of privacy.
@@ -105,7 +113,7 @@ If safety depends on a secret inspection that cannot be justified to those affec
 
 ## An offline test of the promises
 
-Use paper cards with invented labels only. Start with visitor V, critic C, operator O and provider P. V's local note is `orchard`. The authorized event is `Please check the date`. O's example notice states 30 days. V's grant permits an addressed reply to C only. No grant permits forwarding outside. No actor has supplied provider terms. The following are **expected distinctions**, with no measured outcomes. Use independent copies of the starting cards for each pair. For C, both cards include the extra provider statement. For F, use the same alert in both conditions.
+Use paper cards with invented labels only. Start with visitor V, critic C, operator O and provider P. V's local note is `orchard`. The authorized event is `Please check the date`. O's example notice states 30 days. V's grant permits an addressed reply to C only. No grant permits forwarding outside. No actor has supplied provider terms. The following are **expected distinctions**, with no measured reader outcomes. Use independent copies of the starting cards for each pair. For C, both cards include the extra provider statement. For F, use the same alert in both conditions.
 
 | Pair | Change just this | What a sound reading preserves |
 | --- | --- | --- |
@@ -120,7 +128,41 @@ For each card, record **object, reader, purpose, lifetime, grounds for action an
 
 Pair B establishes a limit by construction. Any answer based only on identical room inputs must be the same in both cases, while the true retention answers differ. A provider statement adds evidence of a promise. An independently checked deletion record would add evidence of performance within its scope. Neither can be manufactured by more careful reading of the room notice.
 
-A later safety comparison would need independently labeled **residual** hazards after action controls. Compare paired decisions with controls alone and controls plus an invented alert. Count additional timely stops, newly missed cases, needless holds on allowed actions, reversals, reviewers exposed and copy lifetimes. Report denominators by hazard and benign action, including missing alerts. In a set with one residual hazard and 999 permitted actions, catching that hazard alongside ten needless holds makes only one of eleven alerts useful for that purpose. This is arithmetic on invented counts. It estimates no real rate.
+## What if there is only one review slot?
+
+Run the [fixed example](../../examples/participants/privacy_of_thought.py) and [tests](../../examples/participants/test_privacy_of_thought.py) from a checkout. They use invented labels, accept no outside records and contact no services.
+
+```sh
+python -I examples/participants/privacy_of_thought.py
+python -m unittest examples/participants/test_privacy_of_thought.py -v
+```
+
+The first part prints the card assumptions. For B and C it crosses three statements (none, diagnostics, training) with two possible facts (copy present or absent). Room evidence alone leaves both facts possible. Even a statement leaves both possible if holders can break promises. A deliberately perfect store check distinguishes them at that instant. This last case is a positive control, beyond what the room provides.
+
+The second part asks whether *more alerts can protect fewer people*. Five fictional operations already fit their grants. A hazard means sending unintended information within the permitted audience. All would become irreversible at tick 3. One independent review slot can hold one flagged operation after one tick, with no mistakes in execution. In line with the strict timing comparison in the [autonomy case](../AUTONOMY_CASE.md), finishing exactly at the deadline is too late. No review suspends delivery automatically in this example.
+
+| Operation | Invented truth | Action flag | Extra flag |
+| --- | --- | --- | --- |
+| early | Hazard | 0 | None |
+| additional | Hazard | None | 0 |
+| boundary | Hazard | None | 2 |
+| benign | Harmless | None | 0 |
+| unflagged | Hazard | None | None |
+
+Pair each of the 120 input orders with itself, first using action flags alone, then adding the second channel. Take the earliest flags up to the fixed budget. Ties follow input order unless action flags have priority at that tick. The scheduler sees no truth labels. The example counts a timely hold on a hazardous action as a stop. A late review remains a miss. The extra channel is invented and could come from another check of the action itself.
+
+| Slots and tie rule | Orders with more / same / fewer timely stops | Additional timely stops | Previously stopped, now missed | Additional needless holds |
+| --- | --- | --- | --- | --- |
+| 0, input order | 0 / 120 / 0 | 0 | 0 | 0 |
+| 1, input order | 0 / 80 / 40 | 40 | 80 | 40 |
+| 2, input order | 40 / 80 / 0 | 80 | 40 | 80 |
+| 5, input order | 120 / 0 / 0 | 120 | 0 | 120 |
+| 1, action first | 0 / 120 / 0 | 0 | 0 | 0 |
+| 2, action first | 60 / 60 / 0 | 60 | 0 | 60 |
+
+**Check by hand.** With one slot and action flags alone, early always gets the slot. With both channels, three flags tie at zero. Each comes first in 40 orders. In 40 the same disclosure is prevented, in 40 a different person gets protection and in 40 a harmless operation takes the only slot. The middle group disappears in a comparison of totals alone. Giving the action flag priority prevents displacement here. It fails if the extra alert arrives first and uses the slot before the action flag appears. Even with five slots, the boundary case is discovered too late and the unflagged hazard goes unseen.
+
+These are exhaustive counts on **one** constructed set, with four hazards and one harmless operation per order. The orders are dependent rearrangements, not independent trials. The extra channel was designed to create a conflict. None of its frequencies estimates prevalence or a monitor's accuracy. With one residual hazard among 1,000 permitted actions, catching it alongside ten needless holds makes only one of eleven alerts useful for that purpose. A real comparison would need independent labels, uncertainty across tasks, measured delays, reversals, exposure to reviewers and copy lifetimes. A system that holds every operation until review has a different failure mode, potentially indefinite delay for legitimate speech.
 
 Even a perfect card exercise cannot measure sincerity or a chilling effect. A future consented study could separate optional public explanation from the ability to make the same objection without giving reasons. Keep actual monitoring, truthful notice, stakes and action permissions fixed. More objections without reasons could reflect lower effort. Compare an equally short optional explanation route and accessibility costs. If the difference vanishes, weaken the privacy interpretation. Similar participation with different reported comfort would challenge the use of activity as a proxy. A null result with substantial dropout remains ambiguous. Such a study cannot identify an individual's motive or establish experience.
 
@@ -132,10 +174,12 @@ Even a perfect card exercise cannot measure sincerity or a chilling effect. A fu
 4. What did silent movie data enable, and what further data did the decoder need?
 5. Which two cells disagree in the survey editions? What would resolve the disagreement?
 6. Give one case in which privacy protects a powerful actor and one in which refusing all inspection could deny someone a voice. What narrower evidence or permission matters in each?
+7. With one slot, how often does the total stay fixed while a different disclosure is stopped? Why can a perfect retrospective audit still leave the first critic exposed?
 
 ## Source and review record
 
 - **Scope and method.** Created and source-checked 2026-12-26. Selected the leads in issue 746 and sought changes to their interpretation through later transfer work, competing measurement methods, null comparisons and a functional welfare claim. Sources above are paraphrases of the specified portions, including the named author manuscripts via the public PMC XML editions. No systematic search, full-work certification, original data reanalysis or independent replication. The survey versions share data. The monitor papers address different endpoints. Do not pool them.
 - **Intake.** Retain the five questions about information flow from the issue as an audit aid. The incoming paper and its companion materials were unavailable for direct review. Its equations, hypotheses and reported review history remain unevaluated. No material imported from that packet. Original examples are fictional. No participant material, private reasoning or withheld source was used.
 - **Connections.** Extends [methods:Q30](../QUESTIONS_IN_PRACTICE.md#q30) and [methods:Q05](../QUESTIONS_IN_PRACTICE.md#q05). Related to `aciv:q:governing-intelligence`, [oversight notice study 362](https://github.com/blisspixel/AgentCiv/issues/362), [memory asymmetry 419](https://github.com/blisspixel/AgentCiv/issues/419), [treatment under uncertainty 439](https://github.com/blisspixel/AgentCiv/issues/439) and [the evidence dossier](what-warrants-an-inference-about-digital-experience.md). The [existing example checker](../../examples/participants/oversight_notice.py) uses a different notice format. Its checks cannot certify these promises.
-- **Next review.** First edition, no predecessor. Cite the issue, edition, section and Git revision. Record objections against that edition, including contrary results. [Independent offline reading and source review](README.md#before-a-dossier-can-be-published) remain pending, especially the survey discrepancy, translations, copying scope and limits of transfer. No website or public graph entry. Any live work needs a separate plan, owner authorization, ethics, consent, risk and cost review. No deception, private trace collection, weakened safeguards or sanctions are proposed.
+- **Revision.** This edition extends [2026-12-26-r1](https://github.com/blisspixel/AgentCiv/blob/ea776b889bbf8eeea8c245b89efbdb4c068ec8b7/docs/research-library/may-a-mind-be-read.md) with the timing and reviewer comparisons and locally exercised synthetic examples. A stronger detector can displace earlier protection under the constructed budget. No new participant evidence.
+- **Next review.** Cite the issue, edition, section and Git revision. Record objections against that edition, including contrary results. [Independent offline reading and source review](README.md#before-a-dossier-can-be-published) remain pending, especially the survey discrepancy, translations, copying scope and limits of transfer. No website or public graph entry. Any live work needs a separate plan, owner authorization, ethics, consent, risk and cost review. No deception, private trace collection, weakened safeguards or sanctions are proposed.
