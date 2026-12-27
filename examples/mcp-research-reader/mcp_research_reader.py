@@ -28,7 +28,7 @@ from typing import Any, TextIO
 
 PROTOCOL_VERSION = "2025-06-18"
 SERVER_NAME = "agentciv-research-reader"
-SERVER_VERSION = "0.2.0"
+SERVER_VERSION = "0.3.0"
 
 MAX_QUERY_CHARS = 200
 MAX_ID_CHARS = 200
@@ -424,6 +424,16 @@ class CatalogItem:
                 f"(exceeds {stale_after_days}-day threshold as of {as_of.isoformat()})."
             )
         return envelope
+
+
+def _match_basis(item: CatalogItem, query: str, tokens: list[str]) -> dict[str, object]:
+    """A lexical lead can come from a single word in a long review note."""
+    if query == item.item_id.lower() or query in (alias.lower() for alias in item.aliases):
+        return {"kind": "identifier"}
+    if query in item.title.lower() or query in item.description.lower() or query in item.search_blob:
+        return {"kind": "substring"}
+    missing = [token for token in tokens if token not in item.search_blob]
+    return {"kind": "some_terms" if missing else "all_terms", "missing_terms": missing}
 
 
 def _extract_question_counterarguments(q: dict[str, Any]) -> list[dict[str, object]]:
@@ -1387,6 +1397,10 @@ class CatalogSnapshot:
                 if not isinstance(q, dict):
                     raise ValueError("question record must be an object")
                 qid = _str_field(q, "id")
+                if q.get("editorial_status") not in ("reviewed", "published") or (
+                    q.get("availability") != "public_static_record"
+                ):
+                    raise ValueError(f"question {qid} is outside the public review scope")
                 anchor = _safe_id(q.get("anchor"), field="question.anchor")
                 title = _str_field(q, "title")
                 question_text = _str_field(q, "question")
@@ -1396,10 +1410,18 @@ class CatalogSnapshot:
                     q.get("last_source_check"), field=f"question.{anchor}.last_source_check"
                 ).isoformat()
                 revisions = _list_field(q, "revisions")
-                commit_sha = ""
-                if revisions and isinstance(revisions[-1], dict):
-                    commit_sha = _str_field(revisions[-1], "git_commit", required=False)
-                cited = f"{qid}@{edition} (commit {commit_sha})" if commit_sha else f"{qid}@{edition}"
+                commits: dict[str, str] = {}
+                for revision in revisions:
+                    if not isinstance(revision, dict):
+                        raise ValueError(f"question {qid} has an invalid revision")
+                    rev_id = _str_field(revision, "edition")
+                    commit = _str_field(revision, "git_commit")
+                    if rev_id in commits or not re.fullmatch(r"[0-9a-f]{7,40}", commit):
+                        raise ValueError(f"question {qid} has an invalid or duplicate edition pin")
+                    commits[rev_id] = commit
+                if edition not in commits:
+                    raise ValueError(f"question {qid} lacks a revision for its current edition")
+                cited = f"{qid}@{edition} (commit {commits[edition]})"
                 g_node = graph_nodes.get(qid)
                 lenses = _normalize_lenses(g_node.get("lenses")) if g_node else ()
                 legacy_aliases = [str(a) for a in _list_field(q, "legacy_aliases", required=False)]
@@ -2130,7 +2152,7 @@ class CatalogSnapshot:
         offset = _parse_cursor(cursor)
 
         resolved_lens = self._resolve_lens_filter(lens) if lens and lens.strip() else None
-        tokens = _WORD_RE.findall(q_clean.lower())
+        tokens = list(dict.fromkeys(_WORD_RE.findall(q_clean.lower())))
         q_lower = q_clean.lower()
         scored: list[tuple[int, CatalogItem]] = []
         for item in self.searchable:
@@ -2176,11 +2198,14 @@ class CatalogSnapshot:
             "next_cursor": next_cursor,
             "negative_search_scope": NEGATIVE_SEARCH_SCOPE,
             "matches": [
-                item.to_envelope(
-                    as_of=as_of,
-                    stale_after_days=stale_after_days,
-                    snippet_only=True,
-                )
+                {
+                    **item.to_envelope(
+                        as_of=as_of,
+                        stale_after_days=stale_after_days,
+                        snippet_only=True,
+                    ),
+                    "match_basis": _match_basis(item, q_lower, tokens),
+                }
                 for _, item in window
             ],
         }
@@ -2240,6 +2265,18 @@ class CatalogSnapshot:
             }
 
         if status == "qualified_ref" and extra is not None:
+            if edition is not None:
+                # Pointers describe another series. This snapshot cannot verify its editions.
+                return {
+                    "status": "edition_not_found",
+                    "query": identifier.strip(),
+                    "requested_edition": edition,
+                    "available_editions": [],
+                    "negative_search_scope": NEGATIVE_SEARCH_SCOPE,
+                    "partial_result": False,
+                    "next_cursor": None,
+                    **self._base_meta(),
+                }
             url = str(extra.get("url", ""))
             is_draft = "docs/open-questions/" in url or "draft" in str(extra.get("series", "")).lower()
             return {
@@ -2281,6 +2318,7 @@ class CatalogSnapshot:
 
         # Pin specific edition when requested.
         edition_detail: dict[str, object] | None = None
+        historical = False
         if item.kind == "question" and isinstance(item.quoted_content, dict):
             revisions = item.quoted_content.get("revisions")
             if isinstance(revisions, list):
@@ -2320,13 +2358,29 @@ class CatalogSnapshot:
                         "superseded_by": superseded_by,
                         "revision": matched_rev,
                     }
-                    if superseded_by:
+                    historical = edition != latest_ed
+                    if historical:
+                        # The snapshot stores a change log, not the full text of old editions.
+                        envelope["quoted_content"] = {"id": item.item_id, "edition": edition, "revision": matched_rev}
+                        envelope["scope"] = f"Revision metadata only for {item.item_id}@{edition}."
                         envelope["limitations"] = (
-                            f"Cited edition {edition} is superseded by {', '.join(str(x) for x in superseded_by)}; "
-                            f"historical record preserved without overwriting. {envelope['limitations']}"
+                            f"The current edition is {latest_ed}. Title, URL and review date describe "
+                            "the current catalog. Historical text and graph links are unavailable. "
+                            "Only objections and corrections explicitly targeting this edition are included."
                         )
+                        envelope["record_distinctions"] = {}
+                        envelope.pop("lenses", None)
+                        envelope["counterarguments_and_contradictions"] = [
+                            c for c in item.counterarguments
+                            if c.get("target_edition") == edition or c.get("supersedes_edition") == edition
+                        ]
         elif edition is not None:
-            if edition not in item.cited_edition and edition != item.edition_updated and edition != item.review_date:
+            # Match complete edition tokens only. A year or a fragment of an ID is not a pin.
+            _, _, suffix = item.cited_edition.partition("@")
+            pins = {item.cited_edition, item.edition_updated, item.review_date}
+            if suffix:
+                pins.add(suffix.split(" (", 1)[0])
+            if edition not in pins:
                 return {
                     "status": "edition_not_found",
                     "query": identifier.strip(),
@@ -2340,7 +2394,7 @@ class CatalogSnapshot:
 
         # Collect paginated graph connections if graph is loaded.
         node_id = _graph_node_id(item)
-        edges = self._collect_edges(node_id, direction="both", relation=None, lens=None)
+        edges = [] if historical else self._collect_edges(node_id, direction="both", relation=None, lens=None)
         total_edges = len(edges)
         edge_window = edges[offset : offset + edge_limit]
         next_offset = offset + edge_limit
@@ -2350,7 +2404,7 @@ class CatalogSnapshot:
             "status": "found",
             "resolution": "exact",
             "query": identifier.strip(),
-            "graph_available": self.graph_doc is not None,
+            "graph_available": self.graph_doc is not None and not historical,
             **envelope,
             "total_edges": total_edges,
             "returned_edges": len(edge_window),
@@ -3432,7 +3486,7 @@ class ReadOnlyMcpServer:
     def _dispatch(self, method: str, params: dict[str, object]) -> tuple[dict[str, Any], int]:
         if method == "initialize":
             req_ver = params.get("protocolVersion")
-            chosen_ver = req_ver if isinstance(req_ver, str) and req_ver else PROTOCOL_VERSION
+            chosen_ver = req_ver if req_ver in (PROTOCOL_VERSION, "2025-11-25") else PROTOCOL_VERSION
             return (
                 {
                     "protocolVersion": chosen_ver,
@@ -3527,6 +3581,11 @@ def serve_stdio(
         if not line:
             return 0
         reply = server.handle_line(line)
+        # readline limits characters. Refuse the whole oversized frame once, including
+        # any remaining chunks before its newline, then resume at the next frame.
+        if len(line) > MAX_RPC_LINE_BYTES:
+            while line and not line.endswith("\n"):
+                line = stdin.readline(MAX_RPC_LINE_BYTES + 1)
         if reply is not None:
             stdout.write(reply + "\n")
             stdout.flush()

@@ -239,8 +239,17 @@ jobs:
           python -m mypy
       - name: Verify the offline research graph against the reviewed dossier catalog
         run: |
+          mkdir -p .agents
+          export COVERAGE_FILE="$PWD/.agents/coverage-graph"
           python -m mypy --strict examples/research-graph
-          python -m unittest discover -s examples/research-graph
+          python -m coverage run --source=examples/research-graph -m unittest discover -s examples/research-graph
+          python -m coverage report --fail-under=80
+      - name: Check the local research reader against the built snapshot
+        run: |
+          export COVERAGE_FILE="$PWD/.agents/coverage-reader"
+          python -m mypy --strict examples/mcp-research-reader
+          python -m coverage run --source=examples/mcp-research-reader -m unittest discover -s examples/mcp-research-reader
+          python -m coverage report --fail-under=80
       - name: Test the RFC 9420 vector fetch helper offline
         run: python -m coverage run -m unittest reference/mls-client/vectors/test_fetch_rfc9420_vectors.py -v
       - name: Test the Python HTTP Commons host

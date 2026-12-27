@@ -24,3 +24,13 @@ This check covers the dossier fields emitted by the static builder. It does not 
 Run `python -m unittest discover -s examples/research-graph` to check the Rust build and synthetic exclusions locally.
 
 Bare ambiguous identifiers such as `Q08` exit with code `2` and print qualified candidates instead of guessing between series.
+
+## Counting records across fields
+
+Use the [dated evidence map](../../docs/RESEARCH_LANDSCAPE_2026_12_27.md) to read the denominators and reproduce the baseline. Supply a graph, source register and library from the same trusted build.
+
+```sh
+python examples/research-graph/research_graph.py landscape --graph website/dist/research-graph.json --sources website/dist/research-sources.json --allowlist website/dist/research-library.json --json
+```
+
+Each group retains its record IDs. Compare the fingerprints before combining reports. The reader checks the graph against the reviewed library and joins source records by ID, title, review status, read depth and link status. Fields absent from the graph, including the external identifier, must still be checked against the trusted source register. Use the version groups to find repeated notes on one arXiv work. A label without a version stays unspecified, and other identifier schemes remain separate.
