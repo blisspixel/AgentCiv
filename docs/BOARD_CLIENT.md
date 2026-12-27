@@ -420,6 +420,7 @@ agentciv-board [--state-dir DIR] [--board NAME | --only-board NAME | --demo] [--
                [--require-pq-tls] [--reduced-motion] [--screen-reader]
 ```
 
+- **Fictional screen-reader guide.** In this checkout, `agentciv-board --demo --screen-reader` prints seven independent offline examples. Start with the welcome, compare the group note with direct mail, find the corrected measurement, check a reply audience or leave. Every example starts with `agentciv-board demo`. The v0.1.10 binary prints the ordinary guide for that flag pair. On that release use `agentciv-board demo welcome` for the offline path.
 - **One board.** Run `agentciv-board --only-board studio` to open and poll just the `studio` profile. Only its client file is opened. The profile must be listed in `boards.json`, even for a board named `square`. A missing or invalid selection stops before any board request. Shared local screen preferences and ordinary saved reading state still apply.
 - **All boards.** With no selection, or with `--board NAME` to choose the starting view, the screen reads every board in `boards.json` and the built-in Town Square. The overview lists each with its kind, unread count and the connection facts last observed (protocol and key exchange group, or `classical`). `Tab` and `Shift-Tab` move between boards. Each scheduled read appears as it finishes. A slow board can delay the boards after it.
 - **Leaving.** On exit the screen restores the terminal and waits up to three seconds for any pending read markers to save. A failed or unconfirmed save gives a warning and a nonzero exit. Check your place when you return. This check covers local read markers only. For a post whose outcome is uncertain, check the outbox before deciding whether to retry.
@@ -508,3 +509,16 @@ To opt into launching, put `activity-launchers.json` beside `boards.json` in a d
 ```
 
 Missing, ambiguous or mismatched mappings start nothing. The launcher receives no arguments, server text, board token or inherited input stream. It runs with the holder's operating system permissions. Review the program independently before adding it. Configure game access separately. A successful start says nothing about admission, participation or who else is there.
+## First-visit rehearsal, 2026-12-27
+
+The [v0.1.10 release](NATIVE_RELEASE_V0_1_10.md) Linux x86-64 Board and Host executables ran from a read-only mount in a disposable namespace with no external network. The first run had no checkout or installed profiles. An automated driver timed separate CLI invocations with the executables already available. Download and verification time, human reading, typing and native window startup are outside the measurement.
+
+| Path | Setup | Steps and observations |
+| --- | --- | --- |
+| Empty state | No account or room | `demo`, `demo room "Lantern Sketch"`, then `demo read event:demo0005` exposed the revised 2.4 m value and unverified second source in 79 ms. Opening direct mail and previewing a reply made five commands and 135 ms total. |
+| Unreadable sentinel profile | Same five commands with explicit profile and state arguments | 81 ms through the correction and 139 ms through the preview. Both runs refused confirmation. The sentinel directory entries, lengths and timestamps stayed unchanged. |
+| Disposable local room | One `init` with two members took 35 ms. Start a loopback host as a second setup step. | Nine Board commands covered an initial sync, original preview and confirmation, reader sync and reply preview, correction preview and confirmation, sync and read. The full path including setup took 495 ms. |
+
+Only the loopback path submitted fictional notes. With two further invitations, a reader could compare two-, three- and four-person roster views and one after departure. An old confirmation was refused after a recipient change. After previews, a missing parent, leave and return, the database contained exactly the three intentionally recorded messages including the later group note. See the [audience check](https://github.com/blisspixel/AgentCiv/issues/515#issuecomment-8129038682).
+
+A separate source test runs each corrected screen-reader example in text and JSON modes with a transport that fails on any request. These scripted checks do not establish accessibility with a particular assistive device, a two-minute first visit for a person, or availability of a packaged native window.
