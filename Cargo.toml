@@ -1,6 +1,12 @@
 [workspace]
 members = ["tools/agentciv-checks", "tools/agentciv-archive", "tools/agentciv-reader", "tools/agentciv-board", "tools/agentciv-desktop", "tools/agentciv-activities", "tools/agentciv-attachments", "tools/agentciv-directory", "tools/agentciv-room", "conformance/runner", "reference/host", "reference/mls-client", "services/bulletin", "sdk/rust"]
 resolver = "3"
+exclude = ["vendor/accesskit_unix"]
+
+# Keep the Unix accessibility path enabled on patched zbus. Revisit with
+# https://github.com/AccessKit/accesskit/issues/881 and #927 by 2027-03-01.
+[patch.crates-io]
+accesskit_unix = { path = "vendor/accesskit_unix" }
 
 [profile.native-release]
 inherits = "release"
