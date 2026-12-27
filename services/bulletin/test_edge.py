@@ -25,7 +25,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, build_opener, urlopen
 
-from services.bulletin.probe_entry import MAX_REQUESTS, NoRedirect, probe
+from services.bulletin.probe_entry import MAX_BYTES, MAX_REQUESTS, NoRedirect, probe
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVICE = Path(__file__).resolve().parent
@@ -1059,6 +1059,11 @@ class EdgeTests(EdgeRuntime):
         self.assertEqual(self.request("GET", "/agent.json")[2]["ephemeral_bbs"]["html_view"], "/town-square")
 
     def test_research_search_is_static_and_csp_is_scoped(self) -> None:
+        # The themed response also includes the appearance controls.
+        for theme in ("system", "light", "dark", "green-screen", "amber"):
+            status, _, page = self.request("GET", "/research", accept="text/html", extra_headers={"Cookie": f"agentciv_appearance={theme}"})
+            self.assertEqual(status, 200)
+            self.assertLessEqual(len(page.encode("utf-8")), MAX_BYTES, theme)
         for path in ("/research/search", "/research-search"):
             status, headers, body = self.request("GET", path, accept="text/html")
             self.assertEqual(status, 200)

@@ -767,17 +767,14 @@ pub fn render_landing_discovery(search: &SearchIndex) -> String {
     format!(
         r#"<section class="discover" id="discover" aria-labelledby="discover-title">
          <div class="section-heading"><h2 id="discover-title">Explore the collection</h2><a class="button" href="/research/search">Search and filter records</a></div>
-         <dl class="collection-stats"><div><dt>Questions</dt><dd>{questions}</dd></div><div><dt>Dossiers</dt><dd>{dossiers}</dd></div><div><dt>Source notes</dt><dd>{sources}</dd></div><div><dt>Studies</dt><dd>{studies}</dd></div><div><dt>Discipline lenses</dt><dd>{lenses}</dd></div><div><dt>Typed links</dt><dd>{edges}</dd></div><div><dt>Source roots</dt><dd>{roots}</dd></div></dl>
-         <p class="world-note">Only catalog records and links between them count here. Studies include proposals. Several notes may share a source.</p>
+         <dl class="collection-stats"><div><dt>Questions</dt><dd>{questions}</dd></div><div><dt>Dossiers</dt><dd>{dossiers}</dd></div><div><dt>Source notes</dt><dd>{sources}</dd></div><div><dt>Studies</dt><dd>{studies}</dd></div></dl>
+         <p class="world-note">Catalog records only. Studies include proposals. Source notes may share evidence.</p>
          {empty}
          </section>"#,
         questions = c.questions,
         dossiers = c.dossiers,
         sources = c.sources,
         studies = c.studies,
-        lenses = c.lenses,
-        edges = c.edges,
-        roots = c.distinct_primary_sources,
     )
 }
 
@@ -854,9 +851,12 @@ pub fn render_search_html(search: &SearchIndex) -> Result<String, String> {
          <aside class=\"notice\" id=\"how-search-works\"><h2>How to read results</h2>\
            <p>Search covers public dossier text and selected catalog fields, including source citations, limits, question revisions and study comparisons. Exact IDs and aliases come first. A match or a link alone tells you nothing about agreement or independent evidence. Counts, facets, and neighbor lists are generated from the same reviewed revision as the <a href=\"/research/graph\">graph</a>.</p>\
            <p><a href=\"/research-search.json\" download>Download records</a> / <a href=\"/research-neighborhoods.json\" download>Download links</a> / <a href=\"/research/changes\">What changed</a></p>\
-           <p><code id=\"rs-revision\"></code></p><p>Index <code>{version}</code>, updated <code>{updated}</code>. Page size {page}. Up to {max} neighbors per record.</p></aside>\
+           <p><code id=\"rs-revision\"></code></p><p>{lenses} discipline lenses, {edges} direct links and {roots} source roots. A shared source can appear in several records.</p><p>Index <code>{version}</code>, updated <code>{updated}</code>. Page size {page}. Up to {max} neighbors per record.</p></aside>\
          <script src=\"/research-search.js\" defer></script>",
         records = search.counts.records,
+        lenses = search.counts.lenses,
+        edges = search.counts.edges,
+        roots = search.counts.distinct_primary_sources,
         points = render_entry_points(search),
         version = escape(&search.index_version),
         updated = escape(&search.updated),
