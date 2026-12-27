@@ -185,7 +185,7 @@ class _ResumableSha256:
         block_len = int(unpacked[8])
         pos = int(unpacked[9])
         block = bytes(unpacked[10])
-        if pos > 63 or block[pos:] != b"\x00" * (63 - pos):
+        if block_len >= (1 << 55) or pos > 63 or block[pos:] != b"\x00" * (63 - pos):
             raise StorageFailure
         return cls(state, block_len, bytearray(block[:pos]))
 
@@ -5352,8 +5352,9 @@ class Store:
                 saved_prefix = saved_row["prefix_sha256"]
                 if saved_prefix is None:
                     raise PrefixUnavailable
-                raw_state = saved_row["prefix_state"]
-                raw_mut = saved_row["prefix_mut_id"]
+                saved_state, saved_mut_id = self._saved_prefix_parts(
+                    saved_row["prefix_state"], saved_row["prefix_mut_id"]
+                )
                 validated_prefix, start_state, head_mut_id = self._validate_saved_prefix(
                     connection,
                     principal,
@@ -5361,8 +5362,8 @@ class Store:
                     after,
                     start,
                     str(saved_prefix),
-                    bytes(raw_state) if raw_state is not None else None,
-                    int(raw_mut) if raw_mut is not None else None,
+                    saved_state,
+                    saved_mut_id,
                 )
             else:
                 start_state = self._prefix_init()
@@ -5783,6 +5784,23 @@ class Store:
         digest_hex, _ = self._full_prefix_state(connection, principal, visibility, boundary)
         return digest_hex
 
+    @staticmethod
+    def _saved_prefix_parts(raw_state: object, raw_mut: object) -> tuple[bytes | None, int | None]:
+        """Validate SQLite storage types for saved resumable prefix state before deserializing."""
+        if raw_state is None:
+            state = None
+        elif isinstance(raw_state, (bytes, bytearray, memoryview)):
+            state = bytes(raw_state)
+        else:
+            raise StorageFailure
+        if raw_mut is None:
+            mut_id = None
+        elif isinstance(raw_mut, int) and not isinstance(raw_mut, bool):
+            mut_id = raw_mut
+        else:
+            raise StorageFailure
+        return state, mut_id
+
     def _validate_saved_prefix(
         self,
         connection: sqlite3.Connection,
@@ -5872,8 +5890,9 @@ class Store:
         saved_prefix = row["prefix_sha256"]
         if saved_prefix is None:
             raise PrefixUnavailable
-        raw_state = row["prefix_state"]
-        raw_mut = row["prefix_mut_id"]
+        saved_state, saved_mut_id = self._saved_prefix_parts(
+            row["prefix_state"], row["prefix_mut_id"]
+        )
         try:
             actual_prefix, _, _ = self._validate_saved_prefix(
                 connection,
@@ -5882,8 +5901,8 @@ class Store:
                 condition.cursor,
                 last_sequence,
                 str(saved_prefix),
-                bytes(raw_state) if raw_state is not None else None,
-                int(raw_mut) if raw_mut is not None else None,
+                saved_state,
+                saved_mut_id,
             )
         except PrefixChanged as error:
             raise BasisChanged from error

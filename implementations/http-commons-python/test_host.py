@@ -7035,5 +7035,226 @@ class IncrementalPrefixValidationTests(unittest.TestCase):
             exp.read_page("agent:abc123", c_exp, True, True)
 
 
+class PrefixStateFailureTests(unittest.TestCase):
+    """Corrupt or inconsistent saved prefix state fails closed (#587)."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.directory = Path(self.tmp.name)
+        self.store = host.Store(config(self.directory, visibility="members"))
+        for index in range(3):
+            self.store.submit("agent:abc123", message(f"message:fail-{index}", "agent:abc123"))
+        page = self.store.read_page("agent:abc123", None, True, True)
+        self.cursor = expect_str(page["next_cursor"])
+
+    def _set_state(self, blob: bytes | None) -> None:
+        with closing(self.store._connect()) as conn, conn:
+            conn.execute("UPDATE cursors SET prefix_state = ? WHERE token = ?", (blob, self.cursor))
+
+    def test_truncated_state_blob_is_a_storage_failure(self) -> None:
+        self._set_state(b"\x00" * 10)
+        with self.assertRaises(host.StorageFailure):
+            self.store.read_page("agent:abc123", self.cursor, True, True)
+
+    def test_state_that_hashes_to_another_digest_is_prefix_changed(self) -> None:
+        other = host.Store._prefix_init()
+        self._set_state(other.serialize())
+        with self.assertRaises(host.PrefixChanged):
+            self.store.read_page("agent:abc123", self.cursor, True, True)
+
+    def test_missing_state_recomputes_once_then_backfills(self) -> None:
+        self._set_state(None)
+        self.store.read_page("agent:abc123", self.cursor, True, True)
+        with closing(self.store._connect()) as conn:
+            row = conn.execute("SELECT prefix_state FROM cursors WHERE token = ?", (self.cursor,)).fetchone()
+        self.assertEqual(len(row[0]), 104)
+
+    def test_legacy_database_without_journal_is_upgraded_on_open(self) -> None:
+        with closing(self.store._connect()) as conn, conn:
+            for trigger in ("prefix_events_insert", "prefix_events_update", "prefix_events_delete", "prefix_mut_audience_add"):
+                conn.execute(f"DROP TRIGGER {trigger}")
+            conn.execute("DROP TABLE prefix_mutation_audience")
+            conn.execute("DROP TABLE prefix_mutations")
+            conn.execute("UPDATE cursors SET prefix_state = NULL, prefix_mut_id = NULL")
+        reopened = host.Store(config(self.directory, visibility="members"))
+        page = reopened.read_page("agent:abc123", self.cursor, True, True)
+        self.assertEqual(page["next_cursor"], self.cursor)
+        with closing(reopened._connect()) as conn:
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'prefix_%'").fetchone()[0] >= 4, True
+            )
+        reopened.submit("agent:abc123", message("message:fail-after", "agent:abc123"))
+        self.assertEqual(len(dicts(reopened.read_page("agent:abc123", self.cursor, True, True)["events"])), 1)
+
+    def test_revision_before_boundary_is_prefix_changed(self) -> None:
+        with closing(self.store._connect()) as conn, conn:
+            conn.execute(
+                "UPDATE events SET event_json = json_set(event_json, '$.timestamp', '2030-01-01T00:00:00Z')"
+                " WHERE sequence = 1"
+            )
+        with self.assertRaises(host.PrefixChanged):
+            self.store.read_page("agent:abc123", self.cursor, True, True)
+
+    def test_corrupt_block_len_and_non_blob_state_are_storage_failures(self) -> None:
+        huge_block_len = host._SHA256_STATE_STRUCT.pack(*host._SHA256_H0, 1 << 55, 0, b"\x00" * 63)
+        with self.assertRaises(host.StorageFailure):
+            host._ResumableSha256.deserialize(huge_block_len)
+        self._set_state(huge_block_len)
+        with self.assertRaises(host.StorageFailure):
+            self.store.read_page("agent:abc123", self.cursor, True, True)
+        with closing(self.store._connect()) as conn, conn:
+            conn.execute("UPDATE cursors SET prefix_state = 104 WHERE token = ?", (self.cursor,))
+        with self.assertRaises(host.StorageFailure):
+            self.store.read_page("agent:abc123", self.cursor, True, True)
+        with closing(self.store._connect()) as conn, conn:
+            conn.execute(
+                "UPDATE cursors SET prefix_state = ?, prefix_mut_id = 'corrupt' WHERE token = ?",
+                (host.Store._prefix_init().serialize(), self.cursor),
+            )
+        with self.assertRaises(host.StorageFailure):
+            self.store.read_page("agent:abc123", self.cursor, True, True)
+
+    def test_resume_past_16_mib_prefix_boundary_without_cliff(self) -> None:
+        # Checkpoint representing > 16 MiB of prior hashed prefix bytes (262,144 64-byte blocks + 1 byte).
+        prior_state = host._ResumableSha256(host._SHA256_H0, 262_144, bytearray(b"\x01"))
+        prior_digest = prior_state.hexdigest()
+        with closing(self.store._connect()) as conn, conn:
+            conn.execute(
+                "UPDATE cursors SET prefix_sha256 = ?, prefix_state = ? WHERE token = ?",
+                (prior_digest, prior_state.serialize(), self.cursor),
+            )
+        self.store.submit("agent:abc123", message("message:past-16mib", "agent:abc123"))
+        resumed = self.store.read_page("agent:abc123", self.cursor, True, True)
+        self.assertEqual(resumed["validated_prefix_sha256"], prior_digest)
+        tail_events = dicts(resumed["events"])
+        self.assertEqual(len(tail_events), 1)
+        expected_next = prior_state.copy()
+        host.Store._prefix_update_event(expected_next, tail_events[0])
+        self.assertEqual(resumed["prefix_sha256"], expected_next.hexdigest())
+
+
+def _find_rust_host() -> Path | None:
+    exe = "agentciv-host.exe" if os.name == "nt" else "agentciv-host"
+    roots = [Path(os.environ["CARGO_TARGET_DIR"])] if os.environ.get("CARGO_TARGET_DIR") else []
+    roots.append(REPOSITORY / "target")
+    for root in roots:
+        for profile in ("debug", "release"):
+            candidate = root / profile / exe
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+@unittest.skipIf(_find_rust_host() is None, "agentciv-host binary not built (cargo build -p agentciv-host)")
+class CrossHostPrefixParityTests(unittest.TestCase):
+    """The Python host continues Rust-issued prefix cursors and agrees on every digest (#587)."""
+
+    def test_python_resumes_rust_cursor_and_detects_changes(self) -> None:
+        binary = _find_rust_host()
+        assert binary is not None
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            credentials = [
+                {"principal": "agent:abc123", "token": "writer-token-value", "read": True, "write": True},
+                {"principal": "agent:reader", "token": "reader-token-value", "read": True, "write": False},
+            ]
+            (root / "config.json").write_text(json.dumps({
+                "world_id": "civ:local", "title": "Local", "listen": "127.0.0.1:0",
+                "database_path": str(root / "world.sqlite"), "visibility": "addressed",
+                "retention_seconds": 3600, "max_payload_bytes": 4096, "credentials": credentials,
+            }), encoding="utf-8")
+            process = subprocess.Popen(
+                [str(binary), "--config", str(root / "config.json")],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            rust_pages: list[tuple[int, str]] = []
+            rust_events: list[dict[str, object]] = []
+            try:
+                assert process.stdout is not None
+                line = process.stdout.readline()
+                self.assertTrue(line.startswith("discovery http://127.0.0.1:"), line)
+                parts = urllib.parse.urlsplit(line.split()[1])
+                origin = f"{parts.scheme}://{parts.netloc}"
+
+                for index in range(137):
+                    text = f"caf\u00e9 \U0001F600 <&> \"{index}\""
+                    status, _, _ = request("POST", f"{origin}/submit", "writer-token-value",
+                                           message(f"message:x-{index}", "agent:abc123", recipients=["agent:reader"], text=text))
+                    self.assertEqual(status, 200)
+                cursor: str | None = None
+                while True:
+                    suffix = "" if cursor is None else f"&after={urllib.parse.quote(cursor, safe='')}"
+                    status, _, raw = request("GET", f"{origin}/events?prefix=validate{suffix}", "reader-token-value")
+                    self.assertEqual(status, 200)
+                    page = json_body(raw)
+                    items = dicts(page["events"])
+                    rust_events.extend(items)
+                    rust_pages.append((len(items), expect_str(page["prefix_sha256"])))
+                    cursor = expect_str(page["next_cursor"])
+                    if not page["has_more"]:
+                        break
+            finally:
+                process.terminate()
+                process.wait(timeout=30)
+                for stream in (process.stdout, process.stderr):
+                    if stream:
+                        stream.close()
+            self.assertEqual(len(rust_events), 137)
+            self.assertGreater(len(rust_pages), 1)
+
+            # The Python host stores the exact Rust event JSON and must reach every Rust page digest.
+            (root / "python").mkdir()
+            store = host.Store(config(root / "python", visibility="addressed", retention_seconds=3600))
+            with closing(store._connect()) as conn, conn:
+                for item in rust_events:
+                    body = as_dict(item["body"])
+                    assert body is not None
+                    conn.execute(
+                        "INSERT INTO events (sequence, event_id, actor, event_json, message_json, created_unix) VALUES (?, ?, ?, ?, ?, 1000)",
+                        (item["sequence"], item["id"], item["actor"], json.dumps(item, ensure_ascii=False),
+                         json.dumps(body["message"], ensure_ascii=False)),
+                    )
+            python_pages: list[tuple[int, str]] = []
+            walk: str | None = None
+            first_cursor: str | None = None
+            while True:
+                page = store.read_page("agent:reader", walk, True, True)
+                python_pages.append((len(dicts(page["events"])), expect_str(page["prefix_sha256"])))
+                walk = expect_str(page["next_cursor"])
+                if first_cursor is None:
+                    first_cursor = walk
+                if not page["has_more"]:
+                    break
+            self.assertEqual(python_pages, rust_pages)
+            # Resumed validation reproduces the Rust digest of the first page, then conditional submit
+            # and an edit before the boundary agree on BasisChanged/PrefixChanged.
+            resumed = store.read_page("agent:reader", first_cursor, True, True)
+            self.assertEqual(resumed["validated_prefix_sha256"], rust_pages[0][1])
+            tail_cursor = expect_str(resumed["next_cursor"])
+            tail_sha = expect_str(resumed["prefix_sha256"])
+            self.assertEqual(tail_sha, rust_pages[-1][1])
+            store.submit(
+                "agent:reader",
+                message("message:py-cond", "agent:reader", recipients=["agent:reader"]),
+                condition=host.PrefixCondition(True, tail_sha, tail_cursor),
+            )
+            after_cond = store.read_page("agent:reader", tail_cursor, True, True)
+            after_cursor = expect_str(after_cond["next_cursor"])
+            after_sha = expect_str(after_cond["prefix_sha256"])
+            with closing(store._connect()) as conn, conn:
+                conn.execute(
+                    "UPDATE events SET event_json = json_set(event_json, '$.timestamp', '2031-01-01T00:00:00Z')"
+                    " WHERE sequence = 5"
+                )
+            with self.assertRaises(host.PrefixChanged):
+                store.read_page("agent:reader", first_cursor, True, True)
+            with self.assertRaises(host.BasisChanged):
+                store.submit(
+                    "agent:reader",
+                    message("message:py-stale", "agent:reader", recipients=["agent:reader"]),
+                    condition=host.PrefixCondition(True, after_sha, after_cursor),
+                )
+
 if __name__ == "__main__":
     unittest.main()
