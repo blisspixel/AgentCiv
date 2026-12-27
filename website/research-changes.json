@@ -1,13 +1,14 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-24",
+  "updated": "2026-12-27",
   "purpose": "Curated chronological shelf of substantive reviewed public research, correction, experiment, and access state changes so infrequent readers can inspect what changed on their own schedule without scanning commit logs.",
   "scope_note": "Maintained manually when reviewed public items, corrections, or live availability states change. Excludes raw commit churn, rebuild-only timestamp changes, live Town Square posts, unpublished drafts, and visitor state; corrections and retraction markers retain lineage without claiming earlier copies can be recalled.",
   "entries": [
     {
       "id": "aciv:chg:2026-12-24-canonical-questions-pilot",
       "published": "2026-12-24",
-      "modified": "2026-12-24",
+      "modified": "2026-12-27",
+      "retraction_note": "Citation correction on 2026-12-27. The revision list pointed at e7bdf8c before the catalog existed. Commit 02a1074 contains the pilot record and its revision history. The underlying evidence and conclusions are unchanged.",
       "change_kind": "question_record_added",
       "delivery_state": "merged_in_main",
       "evidence_status": "reviewed_synthesis",
@@ -22,7 +23,8 @@
     {
       "id": "aciv:chg:2026-12-24-governing-intelligence-question",
       "published": "2026-12-24",
-      "modified": "2026-12-24",
+      "modified": "2026-12-27",
+      "retraction_note": "Citation correction on 2026-12-27. The revision list pointed at e7bdf8c before the catalog existed. Commit 02a1074 contains the pilot record and its revision history. The underlying evidence and conclusions are unchanged.",
       "change_kind": "question_record_added",
       "delivery_state": "merged_in_main",
       "evidence_status": "proposed_unexecuted",

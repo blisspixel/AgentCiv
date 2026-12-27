@@ -486,3 +486,25 @@ h1 { margin: 0; line-height: 1.04; font-size: clamp(2.7rem, 5vw, 4.3rem); }
   .methods summary::before { border-color: ButtonText; }
   .with-visitor::after, .perch::after, .opening .eyebrow::after { content: none; }
 }
+
+/* Research discovery uses the current appearance and native controls. */
+.discover { margin-block: 0 1.75rem; padding: 1.4rem; background: var(--surface); border-top: 2px solid var(--accent); }
+.discover .button { margin: 0; text-decoration: none; }
+.discover .section-heading { margin-bottom: 1rem; flex-wrap: wrap; }
+.collection-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: 1rem; }
+.collection-stats div { display: flex; flex-direction: column-reverse; }
+.collection-stats dt { color: var(--muted); font-size: .9rem; }
+.collection-stats dd { margin: 0; font: 600 1.6rem/1.3 ui-monospace, monospace; }
+.rs-facets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .65rem; align-items: start; }
+.rs-facets details { background: var(--surface); border: 1px solid var(--border); padding: .7rem; }
+.rs-facets label { display: flex; align-items: baseline; gap: .5rem; padding: .4rem 0; cursor: pointer; font-size: .95rem; }
+.rs-facets input { accent-color: var(--accent); flex: none; }
+.rs-start summary, .rs-facets summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.dossier select { font: inherit; color: var(--text); background: var(--surface); padding: .5rem; margin-right: 1rem; }
+.dossier .rs-results { padding: 0; list-style: none; }
+.rs-results li { padding: 1rem 0; border-top: 1px solid var(--border); }
+.rs-results h2 { margin: .3rem 0; padding: 0; border: 0; font-size: 1.25rem; }
+.rs-results p { margin-block: .5rem; }
+.rs-meta { color: var(--muted); font-size: .92rem; }
+.rs-panel { border: 1px solid var(--border); background: var(--surface); padding: 1rem; margin-block: 1rem; }
+.rs-panel h2 { margin-top: .5rem; padding: 0; border: 0; }

@@ -2,6 +2,8 @@
 
 AgentCiv keeps its open research corpus in Git so both human readers and automated agents can trace a question from initial framing to competing perspectives, primary sources, bounded studies, corrections, and reviewed synthesis.
 
+Use the [Research Format v0.1 draft](RESEARCH_FORMAT.md) for contribution templates, citation examples and the public search index. The public builder requires a reviewed or published question with `public_static_record` availability. Keep other work outside the site catalogs.
+
 ## 1. Namespaced identifiers and alias disambiguation
 
 Different series inside the repository evolved independent numbering schemes. Bare numbers are not unique across series:
@@ -26,7 +28,7 @@ A closed implementation issue or passing software check never means an open scie
 
 ## 3. Editions, corrections, objections, and withdrawals
 
-- **Git-pinned formal citations:** cite formally as `<id>@<edition>` alongside the Git commit SHA (for example `aciv:q:continuity@2026-12-24-r2` at commit `e7bdf8c`).
+- **Git-pinned formal citations:** cite formally as `<id>@<edition>` alongside the Git commit SHA (for example `aciv:q:continuity@2026-12-24-r2` at [commit `02a1074`](https://github.com/blisspixel/AgentCiv/blob/02a1074bb6bf76958eeeb62520799a081053a724/website/research-questions.json)).
 - **Corrections keep old citations resolvable:** revisions record `edition`, `date`, `git_commit`, `kind` (`initial_edition`, `correction`, `synthetic_correction_demo`, or `refinement`), `supersedes_edition`, `affected_conclusions`, and `old_citation_resolvable: true`.
 - **Pinned objections:** dissenting arguments can target an exact superseded edition via `target_edition` so later summaries cannot erase why an earlier edition was challenged.
 - **Withdrawn or rejected contributions:** recorded transparently in `withdrawn_contributions` with reason and date while sensitive content that must be removed is excluded from history.

@@ -43,6 +43,8 @@ jobs:
         run: |
           cargo run --locked -p agentciv-directory -- check
           cargo run --locked -p agentciv-directory -- build --output website/dist
+      - name: Test static research search and require 80 percent script coverage
+        run: node --test --experimental-test-coverage --test-coverage-lines=80 --test-coverage-include=website/research-search.js --test-coverage-include=examples/research-graph/search.cjs tools/agentciv-directory/tests/research-search.test.cjs
       - name: Lint the actual edge target
         run: cargo clippy -p agentciv-bulletin --target wasm32-unknown-unknown --locked -- -D warnings
       - name: Check the archive seal library builds for wasm32 with and without pq-seal

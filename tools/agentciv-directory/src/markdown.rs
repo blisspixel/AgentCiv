@@ -28,10 +28,13 @@ pub(super) fn current_build_utc() -> Result<String, String> {
 }
 
 pub(super) fn current_metadata_for(utc: &str) -> Result<String, String> {
-    let revision = std::env::var("AGENTCIV_SOURCE_REVISION")
+    metadata(utc, &source_revision())
+}
+
+pub(super) fn source_revision() -> String {
+    std::env::var("AGENTCIV_SOURCE_REVISION")
         .or_else(|_| std::env::var("GITHUB_SHA"))
-        .unwrap_or_else(|_| "unrecorded-development".into());
-    metadata(utc, &revision)
+        .unwrap_or_else(|_| "unrecorded-development".into())
 }
 
 pub(crate) fn text(value: &str) -> String {

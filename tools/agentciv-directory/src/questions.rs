@@ -534,6 +534,14 @@ pub fn verify_questions_against_allowlist(
         .map(|entry| entry.slug.as_str())
         .collect();
     for q in &catalog.questions {
+        if !matches!(q.editorial_status.as_str(), "reviewed" | "published")
+            || q.availability != "public_static_record"
+        {
+            return Err(format!(
+                "{}: public question catalog requires a reviewed or published public_static_record",
+                q.id
+            ));
+        }
         let route_slug = question_route_slug(&q.anchor);
         if dossier_slugs.contains(route_slug.as_str()) {
             return Err(format!(
@@ -1353,6 +1361,18 @@ mod tests {
         let library =
             parse_research_library(include_bytes!("../../../website/research-library.json"))
                 .unwrap();
+        for (field, value) in [
+            ("editorial_status", "draft"),
+            ("availability", "repository_only"),
+            ("availability", "local_runnable"),
+        ] {
+            let mut unpublished = sample_questions();
+            unpublished["questions"][0][field] = json!(value);
+            let parsed =
+                parse_research_questions(&serde_json::to_vec(&unpublished).unwrap()).unwrap();
+            let err = verify_questions_against_allowlist(&parsed, &library).unwrap_err();
+            assert!(err.contains("public_static_record"), "{err}");
+        }
         for draft_url in [
             "/research/unlisted-draft",
             "https://github.com/blisspixel/AgentCiv/blob/main/docs/research-library/unlisted-draft.md",

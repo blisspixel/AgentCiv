@@ -1,0 +1,243 @@
+'use strict';
+
+// Keep a single query implementation for the static page and offline readers.
+const facets = {
+  kind: 'Record type', lens: 'Discipline', status: 'Editorial status', state: 'Evidence or execution',
+  topic: 'Topic', year: 'Year checked', source_type: 'Source type', read_depth: 'Read depth'
+};
+const words = value => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const label = value => value.replaceAll('_', ' ');
+const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+const byId = (a, b) => compare(a.id, b.id);
+
+function checkIndex(data) {
+  if (data.schema_version !== 1 || data.index_version !== 'agentciv-research-discovery/0.1-draft'
+      || !/^sha256:[0-9a-f]{64}$/.test(data.snapshot) || !Array.isArray(data.records)
+      || data.records.length > 20000 || data.records.length !== data.counts.records
+      || !Number.isInteger(data.page_size) || data.page_size < 1 || data.page_size > 25) {
+    throw new Error('Unsupported search snapshot');
+  }
+  return data;
+}
+
+function values(record, key) {
+  if (key === 'lens') return record.lenses;
+  if (key === 'year') return [record.details.checked?.slice(0, 4)];
+  return [record[key] ?? record.details[key]];
+}
+
+function search(index, params) {
+  const q = (params.get('q') || '').trim().toLowerCase();
+  const term = words(q);
+  const terms = term.split(' ');
+  if (q.length > 256 || terms.length > 16) return {error: 'Use at most 256 characters and 16 terms.'};
+  if (q && !term) return {error: 'Enter a letter or number.'};
+  if (index.ambiguous_aliases.some(alias => alias.toLowerCase() === q)) {
+    return {error: 'Ambiguous ID. Check the series in the evidence graph before citing this record.'};
+  }
+  const filters = Object.keys(facets).map(key => [key, new Set(params.getAll(key))])
+    .filter(([, wanted]) => wanted.size);
+  const matches = [];
+  for (const record of index.records) {
+    if (!filters.every(([key, wanted]) => values(record, key).some(v => wanted.has(v)))) continue;
+    const ids = [record.id, ...(record.aliases || []), record.details.identifier || ''];
+    if (record.edition) ids.push(record.id + '@' + record.edition);
+    const exact = q && ids.some(id => id.toLowerCase() === q);
+    if (!exact && /^(aciv:|dossier:|methods:|working-paper:|card:|issue:|study:)/.test(q)) continue;
+    // Keep slugs and qualified identifiers together. Scattered common
+    // words in a long dossier are not evidence of an exact record hit.
+    if (!exact && (/^[\w:.-]+[-:][\w:.-]+$/.test(q)
+      ? !record.text.includes(term) : !terms.every(t => record.text.includes(t)))) continue;
+    const title = words(record.title);
+    const rank = !q ? 0 : exact ? 5 : title === term ? 4 : title.includes(term) ? 3
+      : record.text.includes(term) ? 2 : 1;
+    matches.push({record, rank});
+  }
+  const sort = params.get('sort');
+  matches.sort(({record: a, rank: x}, {record: b, rank: y}) => {
+    if (sort === 'title') return compare(a.title.toLowerCase(), b.title.toLowerCase()) || byId(a, b);
+    if (sort === 'date') return compare(b.details.checked || '', a.details.checked || '') || byId(a, b);
+    return (sort === 'id' ? 0 : y - x) || byId(a, b);
+  });
+  const pages = Math.max(1, Math.ceil(matches.length / index.page_size));
+  const page = Math.min(pages, Math.max(1, Math.trunc(Number(params.get('page'))) || 1));
+  const start = (page - 1) * index.page_size;
+  return {total: matches.length, page, pages, records: matches.slice(start, start + index.page_size).map(m => m.record)};
+}
+
+function linksFor(index, graph, id) {
+  if (graph.schema_version !== 1 || graph.index_version !== index.index_version
+      || graph.snapshot !== index.snapshot || graph.revision !== index.revision) {
+    throw new Error('Mismatched research snapshots');
+  }
+  const group = graph.neighborhoods[id];
+  if (!Array.isArray(group?.neighbors) || group.neighbors.length > 25) throw new Error('Invalid links');
+  return group;
+}
+
+function safePath(url) {
+  if (!url.startsWith('/') || !/^\/research\/[a-z0-9-]+(\.md)?(#[a-zA-Z0-9._-]+)?$/.test(url)) {
+    throw new Error('Unexpected record URL');
+  }
+  return url;
+}
+
+function element(tag, text, style) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  if (style) node.className = style;
+  return node;
+}
+
+function link(text, target) {
+  const node = element('a', text);
+  node.href = target.startsWith('#') ? target : safePath(target);
+  return node;
+}
+
+function fragment(params, key, value) {
+  const copy = new URLSearchParams(params);
+  if (value) copy.set(key, value);
+  else copy.delete(key);
+  return '#' + copy;
+}
+
+async function read(path) {
+  const response = await fetch(path, {credentials: 'omit', redirect: 'error'});
+  if (!response.ok) throw new Error('Unavailable snapshot');
+  return response.json();
+}
+
+function result(record, params) {
+  const item = element('li');
+  const title = element('h2');
+  title.append(link(record.title, record.url));
+  const details = record.details;
+  const tags = [record.kind, record.status, record.state, details.authorization, details.checked];
+  item.append(element('p', label(tags.filter(Boolean).join(' / ')), 'rs-meta'), title,
+    element('code', record.id + (record.edition ? '@' + record.edition : '')),
+    element('p', record.summary));
+  if (details.citation) item.append(element('p', details.citation + ' / ' + details.locator, 'rs-meta'));
+  if (details.limit) item.append(element('p', 'Limit: ' + details.limit));
+  item.append(link('Related records', fragment(params, 'id', record.id)), ' / ', link('Markdown', record.markdown_url));
+  return item;
+}
+
+async function start() {
+  const get = id => document.getElementById('rs-' + id);
+  const app = get('app');
+  const index = checkIndex(await read(app.dataset.index));
+  const records = new Map(index.records.map(r => [r.id, r]));
+  get('revision').textContent = 'Source revision ' + index.revision;
+  const controls = [];
+  const detail = get('detail');
+  let graph;
+  let generation = 0;
+  for (const [key, name] of Object.entries(facets)) {
+    const choices = index.facets[key];
+    if (!choices.length) continue;
+    const group = element('details');
+    const heading = element('summary', name);
+    group.append(heading);
+    const boxes = [];
+    for (const option of choices) {
+      const box = element('input');
+      box.type = 'checkbox';
+      box.name = key;
+      box.value = option.value;
+      boxes.push(box);
+      const row = element('label');
+      row.append(box, label(option.label) + ' (' + option.count + ')');
+      group.append(row);
+    }
+    get('facets').append(group);
+    controls.push({key, name, heading, boxes});
+  }
+
+  async function showLinks(params, current) {
+    const record = records.get(params.get('id'));
+    detail.hidden = !record;
+    if (!record) return;
+    detail.className = 'rs-panel';
+    detail.replaceChildren(link('Back to results', fragment(params, 'id', '')),
+      element('h2', record.title), element('p', 'One step from this record, across all filters. Follow a link to explore another step.'),
+      element('code', record.id + ' / ' + index.revision));
+    detail.focus();
+    try {
+      graph ??= await read(app.dataset.neighborhoods);
+      if (current !== generation) return;
+      const group = linksFor(index, graph, record.id);
+      const list = element('ul');
+      for (const edge of group.neighbors) {
+        const neighbor = records.get(edge.id);
+        const row = element('li');
+        const reason = (edge.direction === 'in' ? 'Incoming' : 'Outgoing') + ' / ' + label(edge.relation);
+        row.append(element('strong', reason + ' '), link(neighbor.title, neighbor.url),
+          element('p', [edge.note, edge.locator, edge.independence_warning].filter(Boolean).join(' ')),
+          link('Explore ' + edge.id, fragment(params, 'id', edge.id)));
+        list.append(row);
+      }
+      if (group.neighbors.length) detail.append(list);
+      else detail.append(element('p', 'No direct links to other indexed records.'));
+      if (group.omitted) detail.append(element('p', group.omitted + ' more links in the full graph.'));
+      detail.append(link('Full evidence graph', '/research/graph'));
+    } catch {
+      if (current === generation) detail.append(element('p', 'Matching links unavailable. Reload or open the evidence graph.'));
+    }
+  }
+
+  function render(focusResults) {
+    const params = new URLSearchParams(location.hash.slice(1));
+    get('q').value = params.get('q') || '';
+    get('sort').value = params.get('sort') || 'relevance';
+    for (const {key, name, heading, boxes} of controls) {
+      const active = params.getAll(key);
+      for (const box of boxes) box.checked = active.includes(box.value);
+      heading.textContent = name + (active.length ? ' (' + active.length + ')' : '');
+    }
+    const page = search(index, params);
+    const status = get('status');
+    get('results').replaceChildren(...(page.records || []).map(r => result(r, params)));
+    status.textContent = page.error || (page.total
+      ? page.total + (page.total === 1 ? ' match' : ' matches') + ' / Page ' + page.page + ' of ' + page.pages
+      : 'No matches. Try fewer terms or clear the filters.');
+    const pager = get('pager');
+    pager.replaceChildren();
+    if (page.page > 1) pager.append(link('Previous', fragment(params, 'page', page.page - 1)));
+    if (page.page < page.pages) pager.append(link('Next', fragment(params, 'page', page.page + 1)));
+    if (focusResults) status.focus();
+    void showLinks(params, ++generation);
+  }
+
+  function update() {
+    const params = new URLSearchParams();
+    if (get('q').value) params.set('q', get('q').value);
+    if (get('sort').value !== 'relevance') params.set('sort', get('sort').value);
+    for (const {key, boxes} of controls) for (const box of boxes) if (box.checked) params.append(key, box.value);
+    history.replaceState(null, '', params.size ? '#' + params : location.pathname);
+    render(false);
+  }
+  get('q').addEventListener('input', update);
+  get('sort').addEventListener('change', update);
+  get('facets').addEventListener('change', update);
+  get('form').addEventListener('submit', event => { event.preventDefault(); get('status').focus(); });
+  get('clear').addEventListener('click', () => {
+    history.replaceState(null, '', location.pathname);
+    render(false);
+    get('q').focus();
+  });
+  window.addEventListener('hashchange', () => render(true));
+  app.hidden = false;
+  render(false);
+  document.getElementById('browse').hidden = true;
+  get('load').hidden = true;
+}
+
+if (typeof module !== 'undefined') {
+  module.exports = {checkIndex, search, linksFor, safePath, start};
+} else {
+  start().catch(() => {
+    document.getElementById('rs-app').hidden = true;
+    document.getElementById('rs-load').textContent = 'Search unavailable. Browse the records below.';
+  });
+}

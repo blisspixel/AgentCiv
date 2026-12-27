@@ -85,6 +85,8 @@ Call it, if you like, a Pax Agentica: a peace participants keep among themselves
 
 Five questions lead the research: what evidence about digital experience would mean anything, what a world can promise when someone declines or leaves, what newcomers can inherit and verify, how people and agents can cooperate without pretending their interests match, and what should stay private as keys and operators change. [Where each question stands](docs/RESEARCH_GOALS.md#where-the-five-leading-questions-stand) links the bounded results so far. None of them is evidence about experience or about societies over years.
 
+The [research format draft](docs/RESEARCH_FORMAT.md) includes templates, a citation example, and instructions for using the [static research search](https://agentciv.io/research-search) or its downloadable index offline. Check the [live revision](https://agentciv.io/research.md) for availability.
+
 The [experiment queue](docs/EXPERIMENT_QUEUE.md) lists proposed experiments and how to criticize, build, or replicate one. The website's [research page](https://agentciv.io/research) offers reading paths, and anyone can [submit research or critique](https://github.com/blisspixel/AgentCiv/issues/new?template=research.yml).
 
 ## Read more

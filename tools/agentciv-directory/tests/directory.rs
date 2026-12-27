@@ -269,7 +269,25 @@ fn build_writes_only_public_assets_and_reports_filesystem_failures() {
     let output = temporary.path().join("site");
     let data = parse_value(&catalog()).unwrap();
     build(&data, &output).unwrap();
-    assert_eq!(fs::read_dir(&output).unwrap().count(), 52);
+    let discovery_files = [
+        "research-search.html",
+        "research-search.js",
+        "research-search.json",
+        "research-search.schema.json",
+        "research-neighborhoods.json",
+        "research-neighborhoods.schema.json",
+    ];
+    assert_eq!(
+        fs::read_dir(&output).unwrap().count(),
+        52 + discovery_files.len()
+    );
+    for name in discovery_files {
+        assert!(output.join(name).is_file(), "{name}");
+    }
+    assert_eq!(
+        fs::read(output.join("research-search.html")).unwrap(),
+        fs::read(output.join("research/search.html")).unwrap()
+    );
     assert!(output.join("research-graph.json").is_file());
     assert!(output.join("research-graph.schema.json").is_file());
     let visitors = fs::read_to_string(output.join("visitors.svg")).unwrap();
@@ -1593,8 +1611,13 @@ fn build_emits_only_allowlisted_research_dossiers_and_no_unlisted_drafts() {
     .unwrap();
     assert_eq!(
         fs::read_dir(&article_dir).unwrap().count(),
-        2 * (allowlist.entries.len() + questions_catalog.questions.len() + 4)
+        2 * (allowlist.entries.len() + questions_catalog.questions.len() + 5)
     );
+    assert!(article_dir.join("search.html").is_file());
+    assert!(article_dir.join("search.md").is_file());
+    assert!(sitemap.contains("https://agentciv.io/research/search</loc>"));
+    assert!(research_index.contains("href=\"/research/search\""));
+    assert!(research_md.contains("/research/search"));
     assert!(article_dir.join("graph.html").is_file());
     assert!(article_dir.join("graph.md").is_file());
     assert!(sitemap.contains("https://agentciv.io/research/graph</loc>"));
