@@ -1747,9 +1747,11 @@ mod tests {
             assert_eq!(node.editorial_status, "published");
             assert_eq!(node.execution_state.as_deref(), Some("proposed"));
             assert_eq!(node.evidence_state, evidence);
-            assert!(g1.verified_aliases.iter().any(|a| {
-                a.alias == alias && a.canonical_id == id
-            }));
+            assert!(
+                g1.verified_aliases
+                    .iter()
+                    .any(|a| { a.alias == alias && a.canonical_id == id })
+            );
         }
         assert!(g1.edges.iter().any(|e| {
             e.from == "aciv:q:swarm-independent-sources"
