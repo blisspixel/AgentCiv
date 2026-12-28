@@ -237,6 +237,10 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check -r requirements-dev.txt
           python -m mypy
+      - name: Verify the offline research graph against the reviewed dossier catalog
+        run: |
+          python -m mypy --strict examples/research-graph
+          python -m unittest discover -s examples/research-graph
       - name: Test the RFC 9420 vector fetch helper offline
         run: python -m coverage run -m unittest reference/mls-client/vectors/test_fetch_rfc9420_vectors.py -v
       - name: Test the Python HTTP Commons host
