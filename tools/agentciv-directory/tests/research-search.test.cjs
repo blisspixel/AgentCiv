@@ -32,6 +32,43 @@ test('real catalog lookups, exact aliases, editions, author, dissent and correct
   }
 });
 
+test('published network mathematics proposals are discoverable without inflating reviewed evidence', () => {
+  const independent = 'aciv:q:swarm-independent-sources';
+  const connectivity = 'aciv:q:growing-room-connectivity';
+  for (const q of ['math', 'mathematics', 'network mathematics']) {
+    const hits = query(q).records;
+    for (const id of [independent, connectivity]) {
+      const hit = hits.find(r => r.id === id);
+      assert.ok(hit, q + ': ' + id);
+      assert.equal(hit.kind, 'question');
+      assert.equal(hit.status, 'published');
+      assert.match(hit.summary, /Published open proposal \(not run\)/);
+      assert.ok(fs.existsSync(path.join(__dirname, '../../../website/dist', hit.url.slice(1) + '.html')));
+      assert.ok(fs.existsSync(path.join(__dirname, '../../../website/dist', hit.markdown_url.slice(1))));
+      assert.equal(safePath(hit.url), hit.url);
+    }
+  }
+  assert.deepEqual(query('methods:Q08').records.map(r => r.id), [independent]);
+  assert.deepEqual(query('methods:Q35').records.map(r => r.id), [connectivity]);
+  assert.match(query('Q08').error, /Ambiguous/);
+  assert.equal(query('working-paper:q08').total, 0);
+  assert.equal(query('aciv:q:swarm-independent-sources@1900-01-01-r1').total, 0);
+  assert.equal(query('private-canary-z9').total, 0);
+  assert.equal(query('notarealresearchterm-xyz987').total, 0);
+  assert.equal(query('math', 'kind=question&status=reviewed').total, 0);
+  const open = query('math', 'kind=question&status=published');
+  assert.deepEqual(open.records.map(r => r.id).sort(), [connectivity, independent].sort());
+  assert.equal(open.records.find(r => r.id === independent).state, 'synthetic_and_mechanics');
+  assert.equal(open.records.find(r => r.id === connectivity).state, 'none_yet');
+  assert.ok(linksFor(index, graph, independent).neighbors.some(n =>
+    n.id === connectivity && n.relation === 'related_question' && n.direction === 'out'));
+  assert.ok(linksFor(index, graph, connectivity).neighbors.some(n =>
+    n.id === independent && n.relation === 'related_question' && n.direction === 'in'));
+  const result = run(path.resolve(__dirname, '../../../website/dist'), '#q=math&id=' + independent);
+  assert.deepEqual(result.results.map(r => r.id), query('math').records.map(r => r.id));
+  assert.deepEqual(result.neighborhood, linksFor(index, graph, independent));
+});
+
 test('each discipline filter returns exactly its published graph records across pages', () => {
   const catalog = require('../../../website/dist/research-graph.json');
   const kinds = new Set(['question', 'source', 'dossier', 'study']);
@@ -114,7 +151,11 @@ test('search and navigation keep input in fragments, fetch only fixed paths and 
   };
   await start();
   assert.equal(get('browse').hidden, true);
-  assert.equal(get('rs-results').children.length, index.counts.records);
+  assert.equal(get('rs-results').children.length, Math.min(index.page_size, index.counts.records));
+  get('rs-q').value = 'math';
+  get('rs-q').events.input();
+  assert.equal(location.hash, '#q=math');
+  assert.equal(get('rs-results').children.length, query('math').records.length);
   get('rs-q').value = 'issue:668';
   get('rs-q').events.input();
   assert.equal(location.hash, '#q=issue%3A668');

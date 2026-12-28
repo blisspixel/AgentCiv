@@ -759,6 +759,16 @@ fn render_entry_points(search: &SearchIndex) -> String {
 
 pub fn render_landing_discovery(search: &SearchIndex) -> String {
     let c = &search.counts;
+    let reviewed_questions = search
+        .records
+        .iter()
+        .filter(|r| r.kind == "question" && r.status == "reviewed")
+        .count();
+    let published_questions = search
+        .records
+        .iter()
+        .filter(|r| r.kind == "question" && r.status == "published")
+        .count();
     let empty = if search.entry_points.is_empty() {
         "<p>No entry points yet.</p>"
     } else {
@@ -767,11 +777,13 @@ pub fn render_landing_discovery(search: &SearchIndex) -> String {
     format!(
         r#"<section class="discover" id="discover" aria-labelledby="discover-title">
          <div class="section-heading"><h2 id="discover-title">Explore the collection</h2><a class="button" href="/research/search">Search and filter records</a></div>
-         <dl class="collection-stats"><div><dt>Questions</dt><dd>{questions}</dd></div><div><dt>Dossiers</dt><dd>{dossiers}</dd></div><div><dt>Source notes</dt><dd>{sources}</dd></div><div><dt>Studies</dt><dd>{studies}</dd></div></dl>
-         <p class="world-note">Catalog records only. Studies include proposals. Source notes may share evidence.</p>
+         <dl class="collection-stats"><div><dt>Canonical questions</dt><dd>{questions}</dd></div><div><dt>Dossiers</dt><dd>{dossiers}</dd></div><div><dt>Source notes</dt><dd>{sources}</dd></div><div><dt>Studies</dt><dd>{studies}</dd></div></dl>
+         <p class="world-note">Canonical questions: {reviewed_questions} reviewed, {published_questions} published. Published questions include open methods proposals, not additional papers or established findings. The <a href="#methods">separate methods guide</a> contains proposals not all represented in this catalog. Studies include proposals. Source notes may share evidence.</p>
          {empty}
          </section>"#,
         questions = c.questions,
+        reviewed_questions = reviewed_questions,
+        published_questions = published_questions,
         dossiers = c.dossiers,
         sources = c.sources,
         studies = c.studies,
@@ -1414,6 +1426,8 @@ mod tests {
             discovery.search.counts.records
         )));
         assert!(landing.contains(&format!("<dd>{}</dd>", discovery.search.counts.studies)));
+        assert!(landing.contains("Canonical questions: 2 reviewed, 2 published."));
+        assert!(landing.contains("not additional papers or established findings"));
         assert!(
             html.contains("rel=\"alternate\" type=\"text/markdown\" href=\"/research/search.md\"")
         );

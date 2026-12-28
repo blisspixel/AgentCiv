@@ -97,6 +97,10 @@ const RAW_LABEL_CROSSWALK: &[(&str, &[&str])] = &[
     ),
     ("Cognitive science", &["aciv:lens:cognitive-and-behavioral"]),
     (
+        "Network mathematics",
+        &["aciv:lens:computer-and-information-science"],
+    ),
+    (
         "Computer science",
         &["aciv:lens:computer-and-information-science"],
     ),
@@ -1717,12 +1721,42 @@ mod tests {
         let g1 = build_research_graph(&lib, &qs, &srcs, &sts).unwrap();
         let g2 = build_research_graph(&lib, &qs, &srcs, &sts).unwrap();
         assert_eq!(g1, g2);
-        assert_eq!(g1.counts.questions, 2);
+        assert_eq!(g1.counts.questions, 4);
         assert_eq!(g1.counts.dossiers, 5);
         assert_eq!(g1.counts.sources, 5);
         assert_eq!(g1.counts.studies, 11);
         assert_eq!(g1.counts.lenses, 6);
         assert_eq!(g1.counts.distinct_primary_sources, 5);
+
+        // Public methods proposals are open questions, never reviewed findings.
+        for (id, alias, evidence) in [
+            (
+                "aciv:q:swarm-independent-sources",
+                "methods:q08",
+                "synthetic_and_mechanics",
+            ),
+            (
+                "aciv:q:growing-room-connectivity",
+                "methods:q35",
+                "none_yet",
+            ),
+        ] {
+            let node = g1.nodes.iter().find(|n| n.id == id).unwrap();
+            assert_eq!(node.node_kind, "question");
+            assert_eq!(node.publication_scope, "public_site");
+            assert_eq!(node.editorial_status, "published");
+            assert_eq!(node.execution_state.as_deref(), Some("proposed"));
+            assert_eq!(node.evidence_state, evidence);
+            assert!(g1.verified_aliases.iter().any(|a| {
+                a.alias == alias && a.canonical_id == id
+            }));
+        }
+        assert!(g1.edges.iter().any(|e| {
+            e.from == "aciv:q:swarm-independent-sources"
+                && e.to == "aciv:q:growing-room-connectivity"
+                && e.relation == "related_question"
+                && e.provenance_catalog == "research-questions.json"
+        }));
 
         // Study alias reconciled and present.
         assert!(g1.verified_aliases.iter().any(|a| {

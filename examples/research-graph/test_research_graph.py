@@ -129,7 +129,7 @@ class ResearchGraphParityTests(unittest.TestCase):
         graph = rg.load_graph(self.graph_path)
         summary = rg.verify_graph(graph, REPO / "website" / "research-library.json")
         self.assertTrue(summary["ok"])
-        self.assertEqual(summary["counts"]["questions"], 2)
+        self.assertEqual(summary["counts"]["questions"], 4)
         self.assertEqual(summary["counts"]["dossiers"], 5)
         self.assertEqual(summary["counts"]["sources"], 5)
         self.assertEqual(summary["counts"]["studies"], 11)
@@ -151,6 +151,22 @@ class ResearchGraphParityTests(unittest.TestCase):
         self.assertEqual(amb_res.kind, "ambiguous")
         self.assertEqual(rg.main(["node", "Q08", "--graph", str(self.graph_path), "--json"]), 2)
         self.assertEqual(rg.main(["citation", "Q08", "--graph", str(self.graph_path), "--json"]), 2)
+
+        # Qualified methods IDs now resolve to exact public proposal records.
+        for alias, canonical, evidence in (
+            ("methods:Q08", "aciv:q:swarm-independent-sources", "synthetic_and_mechanics"),
+            ("methods:Q35", "aciv:q:growing-room-connectivity", "none_yet"),
+        ):
+            resolved = rg.resolve_node_reference(graph, alias)
+            self.assertEqual(resolved.kind, "exact")
+            self.assertEqual(resolved.canonical_id, canonical)
+            node = rg.collect_node_view(graph, canonical)["node"]
+            self.assertEqual(node["node_kind"], "question")
+            self.assertEqual(node["publication_scope"], "public_site")
+            self.assertEqual(node["editorial_status"], "published")
+            self.assertEqual(node["execution_state"], "proposed")
+            self.assertEqual(node["evidence_state"], evidence)
+        self.assertEqual(rg.resolve_node_reference(graph, "working-paper:q08").kind, "not_found")
 
         # Unknown query returns exit code 1.
         self.assertEqual(rg.main(["node", "aciv:q:missing", "--graph", str(self.graph_path)]), 1)

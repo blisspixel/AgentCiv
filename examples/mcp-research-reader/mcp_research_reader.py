@@ -2106,8 +2106,6 @@ class CatalogSnapshot:
         needle = _reject_unsafe_identifier(identifier).lower()
         if needle in self.ambiguous_aliases:
             return "ambiguous", None, self.ambiguous_aliases[needle]
-        if needle in self.qualified_refs:
-            return "qualified_ref", None, self.qualified_refs[needle]
         # Exact URI match (case-sensitive check first, then canonical without fragment).
         if identifier.strip() in self.by_uri:
             return "exact", self.by_uri[identifier.strip()], None
@@ -2116,6 +2114,10 @@ class CatalogSnapshot:
             return "exact", self.by_canonical_id[base_id], None
         if base_id in self.alias_map:
             return "exact", self.alias_map[base_id], None
+        # A qualified legacy pointer may now have a verified canonical alias.
+        # Keep the external-pointer fallback only for records still outside this catalog.
+        if needle in self.qualified_refs:
+            return "qualified_ref", None, self.qualified_refs[needle]
         return "not_found", None, None
 
     def _resolve_lens_filter(self, lens_query: str) -> str:
