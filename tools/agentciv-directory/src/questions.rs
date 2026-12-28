@@ -520,9 +520,51 @@ pub(crate) fn question_route_slug(anchor: &str) -> String {
     format!("q-{anchor}")
 }
 
-/// Confirm every `/research/<slug>` or `docs/research-library/...` URL in the
-/// question catalog points only to allowlisted `published` dossiers, and confirm
-/// generated question route slugs (`q-<anchor>`) never collide with dossier slugs.
+/// Validate a typed canonical question link without treating a question as a dossier.
+/// All other link types retain the existing dossier and draft-path allowlist.
+pub(crate) fn check_question_typed_link(
+    source: &QuestionRecord,
+    link: &TypedLink,
+    catalog: &ResearchQuestionsCatalog,
+    allowed_sources: &BTreeSet<&str>,
+) -> Result<(), String> {
+    if !link.target_id.starts_with("aciv:q:") {
+        return check_url_against_allowlist(&link.url, allowed_sources);
+    }
+    let Some(target) = catalog.questions.iter().find(|q| q.id == link.target_id) else {
+        return Err(format!(
+            "typed_link references unknown question `{}`",
+            link.target_id
+        ));
+    };
+    if link.relation != "related_question"
+        || link.publication_scope != "public_site"
+        || !matches!(link.editorial_status.as_str(), "reviewed" | "published")
+        || source.availability != "public_static_record"
+        || !matches!(source.editorial_status.as_str(), "reviewed" | "published")
+        || target.availability != "public_static_record"
+        || !matches!(target.editorial_status.as_str(), "reviewed" | "published")
+    {
+        return Err(format!(
+            "typed_link to `{}` requires a public related_question between public question records",
+            link.target_id
+        ));
+    }
+    let slug = question_route_slug(&target.anchor);
+    if link.url != format!("/research/{slug}")
+        || allowed_sources.contains(format!("{slug}.md").as_str())
+    {
+        return Err(format!(
+            "typed_link to `{}` must use its exact canonical question route: {}",
+            link.target_id, link.url
+        ));
+    }
+    validate_record_url(&link.url)
+}
+
+/// Confirm question catalog URLs point only to allowlisted published dossiers or
+/// strictly verified related canonical question routes; generated question route
+/// slugs (`q-<anchor>`) must never collide with dossier slugs.
 pub fn verify_questions_against_allowlist(
     catalog: &ResearchQuestionsCatalog,
     library: &ResearchLibrary,
@@ -543,7 +585,7 @@ pub fn verify_questions_against_allowlist(
         }
         check_url_against_allowlist(&q.discussion.url, &allowed)?;
         for link in &q.typed_links {
-            check_url_against_allowlist(&link.url, &allowed)?;
+            check_question_typed_link(q, link, catalog, &allowed)?;
         }
         for p in &q.perspectives {
             if let Some(url) = &p.source_url {

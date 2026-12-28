@@ -448,10 +448,9 @@ fn project(
         let lens_text: Vec<&str> = lens_ids
             .iter()
             .filter_map(|id| graph.lenses.iter().find(|lens| lens.id == *id))
-            .flat_map(|l| {
-                std::iter::once(l.pref_label.as_str())
-                    .chain(l.alt_labels.iter().map(String::as_str))
-            })
+            // Raw crosswalk labels belong to the records that actually use them.
+            // A shared lens is not evidence that every record covers each subfield.
+            .map(|l| l.pref_label.as_str())
             .collect();
         let text = normalize_text(
             &[
@@ -1216,6 +1215,32 @@ mod tests {
             let bytes = search_json(&discovery).unwrap().len();
             assert!(bytes / n < 900, "{} bytes per record", bytes / n);
         }
+    }
+
+    #[test]
+    fn shared_lens_does_not_copy_unrelated_raw_labels_into_search_text() {
+        let mut graph = synthetic(4, 1);
+        graph.lenses[0].pref_label = "Computer and information science".into();
+        graph.lenses[0].alt_labels = vec!["Network mathematics".into()];
+        let mut extra = BTreeMap::new();
+        extra.insert(
+            "aciv:x:00000".to_owned(),
+            Details {
+                words: "Network mathematics".into(),
+                ..Details::default()
+            },
+        );
+        let result = project(&graph, extra).unwrap();
+        let records = &result.search.records;
+        assert!(records[0].text.contains("network mathematics"));
+        assert!(records[1..].iter().all(|r| !r.text.contains("math")));
+        assert!(
+            records
+                .iter()
+                .all(|r| r.text.contains("computer and information science"))
+        );
+        assert_eq!(result.search.facets.lens[0].count, records.len());
+        assert_eq!(graph.lenses[0].alt_labels, vec!["Network mathematics"]);
     }
 
     #[test]
