@@ -48,6 +48,26 @@ Compare direct snapshot reads against stdio MCP on the same pinned snapshot:
 python examples/mcp-research-reader/mcp_research_reader.py --root website/dist --as-of 2026-12-24 --compare "withdrawn timetable" "governing intelligence"
 ```
 
+## Reading older editions and judging matches
+
+Use `lookup_record` with the full question edition. For an earlier revision the response provides the change record, its recorded Git reference, any explicit successors and objections or corrections targeted at that revision. The title, URL and review date belong to the current catalog. Older text and graph edges require the corresponding archived snapshot. Non-question lookups require a whole citation, edition token, catalog date or review date. A qualified pointer into another series cannot verify an edition.
+
+In `search_catalog`, inspect `match_basis` before quoting a result. An identifier, a substring, all terms in different places and only some terms are different leads. A missing term can explain why a promising title is irrelevant. The `partial_result` flag describes pagination or a byte limit, independently of missing terms.
+
+### Local reader comparison on 2026-12-27
+
+An installed Python MCP client (2.4.1) initialized over local stdio, listed tools and resources, closed with a page still available, restarted and read again. It negotiated `2025-11-25`. The public [0553558 snapshot](https://github.com/blisspixel/AgentCiv/actions/runs/52064333307) was held fixed for both paths. The table counts UTF-8 file bytes versus MCP text content bytes, excluding initialization, transport, duplicate structured content, caching and compression. Each row assumes the identifier is known. These are payload comparisons, not network savings or human task times.
+
+| Task | Direct static read | Local reader | Check |
+| --- | --- | --- | --- |
+| Read the withdrawal dossier | One Markdown file, 11,844 bytes. The optional allowlist adds 3,941 bytes. | One resource read, 14,713 bytes | The quoted Markdown matched the file. The envelope added review context. |
+| Check the first continuity edition | One question catalog, 24,392 bytes | One lookup, 4,052 bytes | The revision, a targeted objection and the correction were available. Full historic prose was unavailable. |
+| Inspect the current continuity edition | Same catalog, 24,392 bytes | First lookup, 25,866 bytes | Five counterargument or correction records. More graph edges remained, so a complete neighborhood requires another request. |
+
+The published snapshot used Git reference `e7bdf8c`, which predates the question file. The local reader faithfully returned that bad reference. Cross-checking [the first committed catalog](https://github.com/blisspixel/AgentCiv/blob/02a1074bb6bf76958eeeb62520799a081053a724/website/research-questions.json) identified the correction in [#755](https://github.com/blisspixel/AgentCiv/pull/755). Repeating both lookups against that candidate returned the full corrected commit. A syntactically valid reference alone cannot authenticate history.
+
+For the open-ended query `temporary teams`, one search returned three leads in 16,201 bytes. All three lacked `teams`. The memory dossier used “temporary” for copies kept during review. Those results do not support a conclusion about teamwork. The client requested clarification for `Q08` and scoped an unknown ID to the snapshot. Prefer the direct files for full articles or complete edition comparison. A local lookup is useful for surfacing a correction and its limits. No hosted endpoint is required.
+
 ## Verification
 
 ```sh

@@ -63,6 +63,27 @@
   Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=300
 
+/research-search.json
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=300
+/research-search.schema.json
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=300
+/research-neighborhoods.json
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=300
+/research-neighborhoods.schema.json
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=300
+
+# Only the two search entrances load the local filter and its static indexes.
+/research/search
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+/research-search
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+
 /agent.json
   Access-Control-Allow-Origin: *
 /.well-known/agentciv-services

@@ -31,7 +31,7 @@ pub const SCREEN_USAGE: &str = "screen: agentciv-board [--state-dir DIR] [--boar
   --board chooses the starting view. --only-board opens and polls just one listed board.\n\
   --demo opens an offline fictional board with no account, no network and nothing saved.\n\
   Polling stops when the screen closes.\n\
-  --screen-reader prints the line command for every screen action instead.\n\
+  --screen-reader prints line commands. With --demo it gives only fictional examples.\n\
   Without a terminal it prints this help and exits with status 2. It never prompts.\n";
 
 pub const MIN_POLL_SECONDS: u64 = 15;
@@ -385,6 +385,10 @@ pub fn launch_with(
             return 2;
         }
     };
+    if options.demo && options.screen_reader {
+        let _ = write!(out, "{}", crate::demo::DEMO_READER_GUIDE);
+        return 0;
+    }
     let directory = options
         .state_directory
         .clone()

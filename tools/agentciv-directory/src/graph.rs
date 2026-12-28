@@ -440,7 +440,12 @@ fn repo_artifact_key(url: &str) -> Option<String> {
     if parsed.host_str() == Some("github.com") {
         if let Some(rest) = parsed.path().strip_prefix("/blisspixel/AgentCiv/blob/") {
             let repo_path = rest.split_once('/').map_or(rest, |(_, tail)| tail);
-            return Some(repo_path.to_owned());
+            // Different sections in a shared guide can report different studies.
+            // Keep the existing ID for a citation to the whole file.
+            return Some(match parsed.fragment() {
+                Some(anchor) => format!("{repo_path}#{anchor}"),
+                None => repo_path.to_owned(),
+            });
         }
         if let Some(rest) = parsed.path().strip_prefix("/blisspixel/AgentCiv/issues/")
             && rest.chars().all(|c| c.is_ascii_digit())
@@ -571,6 +576,14 @@ pub fn build_research_graph(
         check_research_site_url(url, &allowed_sources, &allowed_routes)?;
         let candidate_key = repo_artifact_key(url).unwrap_or_else(|| preferred_key.to_owned());
         let id = artifact_id_for_key(&candidate_key);
+        // Slug normalization and truncation can still erase a distinction.
+        // Exact URL reuse returned above. Never link a second citation to
+        // whichever edition or section happened to be processed first.
+        if nodes.contains_key(&id) {
+            return Err(format!(
+                "distinct artifact URLs resolve to the same ID {id}"
+            ));
+        }
         let kind = classify_artifact_kind(url).to_owned();
         let note = if kind == "runnable_code" {
             "Runnable repository script/harness; code execution is local and distinct from participant observation."
@@ -1664,6 +1677,38 @@ mod tests {
             parse_research_studies(include_bytes!("../../../website/research-studies.json"))
                 .unwrap(),
         )
+    }
+
+    #[test]
+    fn study_records_retain_their_exact_sections_and_reject_slug_collisions() {
+        let (lib, qs, srcs, mut sts) = load_real_inputs();
+        let graph = build_research_graph(&lib, &qs, &srcs, &sts).unwrap();
+        for study in &sts.studies {
+            if let Some(url) = &study.record_url {
+                assert!(
+                    graph.edges.iter().any(|e| {
+                        e.from == study.id
+                            && e.relation == "documented_in"
+                            && graph
+                                .nodes
+                                .iter()
+                                .any(|node| node.id == e.to && node.url == *url)
+                    }),
+                    "lost record for {}",
+                    study.id
+                );
+            }
+        }
+        let path = "https://github.com/blisspixel/AgentCiv/blob/main/examples/records.md";
+        sts.studies[0].record_url = Some(format!("{path}#two-a"));
+        sts.studies[1].record_url = Some(format!("{path}#two_a"));
+        assert!(
+            build_research_graph(&lib, &qs, &srcs, &sts)
+                .unwrap_err()
+                .contains("distinct artifact URLs")
+        );
+        sts.studies[1].record_url = Some(format!("{path}#two-a"));
+        build_research_graph(&lib, &qs, &srcs, &sts).unwrap();
     }
 
     #[test]

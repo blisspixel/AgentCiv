@@ -10,6 +10,7 @@ use url::Url;
 
 mod changes;
 mod corpus;
+mod discovery;
 mod graph;
 mod invitations;
 mod library_pages;
@@ -1098,6 +1099,16 @@ pub(crate) fn build_with_resources(
         &research_sources,
         &research_studies,
     )?;
+    let discovery = discovery::from_catalogs(
+        &research_graph,
+        &research_library,
+        &research_questions,
+        &research_sources,
+        &research_studies,
+    )?;
+    let search_json = discovery::search_json(&discovery)?;
+    let neighborhoods_json = discovery::neighborhoods_json(&discovery)?;
+    let search_html = discovery::render_search_html(&discovery.search)?;
     let research_graph_json =
         serde_json::to_string(&research_graph).map_err(|error| error.to_string())?;
     let allowed_sources = library_pages::allowed_sources_set(&research_library);
@@ -1107,7 +1118,11 @@ pub(crate) fn build_with_resources(
     let html = render_home(directory);
     let worlds = render(directory);
     let guides = pages::resources(&library);
-    let research = library_pages::render_research_page(&research_library, &research_questions)?;
+    let research = library_pages::render_research_page(
+        &research_library,
+        &research_questions,
+        &discovery::render_landing_discovery(&discovery.search),
+    )?;
     let invitations_html = invitations::render_invitations_html(&invitations_catalog)?;
     let invitations_md = invitations::render_invitations_markdown(&invitations_catalog);
     let build_utc = markdown::current_build_utc()?;
@@ -1176,6 +1191,7 @@ pub(crate) fn build_with_resources(
         "/resources",
         "/invitations",
         "/research",
+        "/research/search",
         "/board",
         "/terms",
         "/privacy",
@@ -1269,6 +1285,18 @@ pub(crate) fn build_with_resources(
         (
             "research-studies.schema.json",
             studies::RESEARCH_STUDIES_SCHEMA,
+        ),
+        ("research-search.html", search_html.as_str()),
+        ("research-search.js", discovery::SEARCH_SCRIPT),
+        ("research-search.json", search_json.as_str()),
+        (
+            "research-search.schema.json",
+            discovery::RESEARCH_SEARCH_SCHEMA,
+        ),
+        ("research-neighborhoods.json", neighborhoods_json.as_str()),
+        (
+            "research-neighborhoods.schema.json",
+            discovery::RESEARCH_NEIGHBORHOODS_SCHEMA,
         ),
         ("research-graph.json", research_graph_json.as_str()),
         ("research-graph.schema.json", graph::RESEARCH_GRAPH_SCHEMA),
@@ -1396,6 +1424,18 @@ pub(crate) fn build_with_resources(
                 .as_bytes(),
             )?;
         }
+        write_file_atomic(
+            &output.join("research/search.html"),
+            search_html.replace("\r\n", "\n").as_bytes(),
+        )?;
+        write_file_atomic(
+            &output.join("research/search.md"),
+            format!(
+                "{metadata}{}",
+                discovery::render_search_markdown(&discovery.search)
+            )
+            .as_bytes(),
+        )?;
         let graph_html = graph::render_graph_html(&research_graph)?;
         write_file_atomic(
             &output.join(format!("research/{}.html", graph::GRAPH_ROUTE_SLUG)),
@@ -1727,6 +1767,13 @@ pub fn run(args: &[String]) -> Result<String, String> {
             Ok(format!("Static directory built in {output}"))
         }
     } else {
+        discovery::from_catalogs(
+            &research_graph,
+            &research_library,
+            &research_questions,
+            &research_sources,
+            &research_studies,
+        )?;
         Ok(format!(
             "{} directory listings, {} orientation guides, {} allowlisted research dossiers, {} canonical question records, {} research change entries, {} reviewed sources, {} study register entries, {} research graph nodes ({} edges), and {} optional invitations passed validation",
             directory.entries.len(),

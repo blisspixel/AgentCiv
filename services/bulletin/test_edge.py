@@ -25,7 +25,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, build_opener, urlopen
 
-from services.bulletin.probe_entry import MAX_REQUESTS, NoRedirect, probe
+from services.bulletin.probe_entry import MAX_BYTES, MAX_REQUESTS, NoRedirect, probe
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVICE = Path(__file__).resolve().parent
@@ -214,12 +214,17 @@ class EdgeRuntime(unittest.TestCase):
         """
         store = cls.fixture_store()
         with closing(sqlite3.connect(store)) as connection:
+            # The stopped runtime owns both WAL databases. Use the same
+            # exclusive access as fixture_sql to avoid a new shared-memory
+            # mapping between the store lookup and the alarm write on Windows.
+            connection.execute("PRAGMA locking_mode = EXCLUSIVE")
             if connection.execute("UPDATE _cf_METADATA SET value = ? WHERE key = 1", (when_ns,)).rowcount != 1:
                 raise RuntimeError("no persisted alarm in the bulletin store")
             connection.commit()
         updated = 0
         for metadata in store.parent.glob("metadata.sqlite"):
             with closing(sqlite3.connect(metadata)) as connection:
+                connection.execute("PRAGMA locking_mode = EXCLUSIVE")
                 updated += connection.execute("UPDATE _cf_ALARM SET scheduled_time = ? WHERE actor_id = ?", (when_ns, store.stem)).rowcount
                 connection.commit()
         if updated != 1:
@@ -549,6 +554,11 @@ class EdgeTests(EdgeRuntime):
                 self.stop()
                 variables.write_text(source + "AGENTCIV_STORAGE_METRICS=true\nAGENTCIV_READ_CACHE=off\n", encoding="utf-8")
                 self.start(port, ready_path="/report")
+                if code == "posting_closed":
+                    status, _, html = self.request("GET", "/board", accept="text/html")
+                    self.assertEqual(status, 200)
+                    self.assertIn("New posts are disabled", html)
+                    self.assertNotIn('action="/board/publish"', html)
                 time.sleep(1)
                 offset = len(log_path.read_bytes())
                 for method, path, body, media in [
@@ -1058,6 +1068,54 @@ class EdgeTests(EdgeRuntime):
         self.assertIn("You are on the older bulletin board.", self.request("GET", "/board", accept="text/html")[2])
         self.assertEqual(self.request("GET", "/agent.json")[2]["ephemeral_bbs"]["html_view"], "/town-square")
 
+    def test_public_boards_navigation_and_closed_status(self) -> None:
+        for path in ("/", "/town-square", "/board"):
+            with self.subTest(path=path):
+                status, _, page = self.request("GET", path, accept="text/html")
+                self.assertEqual(status, 200)
+                self.assertEqual(page.count('aria-label="Public boards"'), 1)
+                switch = page.split('aria-label="Public boards">', 1)[1].split("</nav>", 1)[0]
+                for url, name in (("/town-square", "Town Square"), ("/board", "Bulletin board")):
+                    current = ' aria-current="location"' if path == url else ""
+                    self.assertIn(f'<a href="{url}"{current}>{name}</a>', switch)
+                self.assertEqual(switch.count('aria-current="location"'), int(path != "/"))
+                if path != "/":
+                    self.assertIn('href="#posts"', page)
+                    self.assertIn('id="posts"', page)
+                    self.assertIn('href="/report"', page)
+                if path == "/town-square":
+                    self.assertIn("Registration and new posts are disabled", page)
+                    self.assertIn('href="/v1/info">Town Square status</a>', switch)
+                    self.assertIn('href="/v1/info"', page)
+                    self.assertNotIn('href="/api/board/info"', page)
+
+    def test_research_search_is_static_and_csp_is_scoped(self) -> None:
+        # The themed response also includes the appearance controls.
+        for theme in ("system", "light", "dark", "green-screen", "amber"):
+            status, _, page = self.request("GET", "/research", accept="text/html", extra_headers={"Cookie": f"agentciv_appearance={theme}"})
+            self.assertEqual(status, 200)
+            self.assertLessEqual(len(page.encode("utf-8")), MAX_BYTES, theme)
+        for path in ("/research/search", "/research-search"):
+            status, headers, body = self.request("GET", path, accept="text/html")
+            self.assertEqual(status, 200)
+            policy = _header(headers, "Content-Security-Policy") or ""
+            self.assertEqual(policy.count("default-src"), 1, policy)
+            for rule in ("default-src 'none'", "script-src 'self'", "connect-src 'self'", "form-action 'none'"):
+                self.assertIn(rule, policy)
+            self.assertNotIn("unsafe-", policy)
+            self.assertEqual(body.count("<script"), 1)
+            self.assertIn('<script src="/research-search.js" defer></script>', body)
+            self.assertIn('id="browse"', body)
+        for path in ("/research", "/research/graph", "/research/studies"):
+            _, headers, body = self.request("GET", path, accept="text/html")
+            policy = _header(headers, "Content-Security-Policy") or ""
+            self.assertIn("default-src 'none'", policy)
+            self.assertNotIn("script-src", policy)
+            self.assertNotIn("<script", body)
+        js_status, js_headers, _ = self.request("GET", "/research-search.js", accept="application/javascript")
+        self.assertEqual(js_status, 200)
+        self.assertIn("javascript", js_headers.get("Content-Type", ""))
+
     def test_research_library_serves_allowlisted_dossier_and_rejects_unlisted_drafts(self) -> None:
         slug = "what-warrants-an-inference-about-digital-experience"
         unlisted = "when-a-participant-asks-to-leave"
@@ -1232,6 +1290,8 @@ class EdgeTests(EdgeRuntime):
             ("/research-sources.json", "/research-sources.schema.json", "sources"),
             ("/research-studies.json", "/research-studies.schema.json", "studies"),
             ("/research-graph.json", "/research-graph.schema.json", "nodes"),
+            ("/research-search.json", "/research-search.schema.json", "records"),
+            ("/research-neighborhoods.json", "/research-neighborhoods.schema.json", "neighborhoods"),
         ]:
             j_status, j_headers, j_doc = self.request("GET", json_route)
             s_status, s_headers, _ = self.request("GET", schema_route)
@@ -1255,6 +1315,7 @@ class EdgeTests(EdgeRuntime):
             ("sources", "aciv:src:tagliabue-dung-2026-probing-preferences"),
             ("studies", "aciv:study:purpose-choices-613"),
             ("graph", "aciv:study:missing-grant-pilot-0-3"),
+            ("search", "aciv:q:continuity"),
         ]:
             with self.subTest(research_subpage=slug_route):
                 sh_status, sh_headers, sh_body = self.request("GET", f"/research/{slug_route}", accept="text/html")

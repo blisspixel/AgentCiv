@@ -137,6 +137,16 @@
     "outside_invitation": "https://github.com/blisspixel/AgentCiv/blob/main/docs/OUTSIDE_INVITATION.md",
     "scope": "Run locally on a host you choose; agentciv.io never hosts an HTTP Commons room or issues local-room grants."
   },
+  "research_search": {
+    "html": "/research/search",
+    "static": "/research-search",
+    "markdown": "/research/search.md",
+    "json": "/research-search.json",
+    "schema": "/research-search.schema.json",
+    "neighborhoods": "/research-neighborhoods.json",
+    "neighborhoods_schema": "/research-neighborhoods.schema.json",
+    "note": "Static public metadata. Match snapshot IDs before joining records and edges. Queries stay in the browser."
+  },
   "research_graph": {
     "html": "/research/graph",
     "markdown": "/research/graph.md",

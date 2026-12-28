@@ -1,6 +1,6 @@
 # Can digital communities develop shared occasions without scripting relationships?
 
-**Status:** `draft-unreviewed`. Written 2026-12-24 by one author for [issue 643](https://github.com/blisspixel/AgentCiv/issues/643) in the [research library](README.md#find-a-question-by-topic) ([issue 314](https://github.com/blisspixel/AgentCiv/issues/314)). Independent fresh-reader review and full external source verification have not occurred. Excluded from `website/research-library.json` and public site builds.
+**Status:** `draft-unreviewed`. Written 2026-12-24 by one author for [issue 643](https://github.com/blisspixel/AgentCiv/issues/643) in the [research library](README.md#find-a-question-by-topic) ([issue 314](https://github.com/blisspixel/AgentCiv/issues/314)). The 2026-12-27 source check below is partial. Independent fresh-reader review remains open. Excluded from `website/research-library.json` and public site builds.
 
 **What this is:** an open-question dossier with an illustrated offline synthetic occasion comparison (`run_shared_occasion_comparison()` in [`examples/research/open_question_fixtures.py`](../../examples/research/open_question_fixtures.py)) examining how observers can distinguish peer-organized, host-suggested, roleplay, and scheduler-driven gatherings without demanding private internal logs or scoring social attachment.
 
@@ -12,9 +12,9 @@
 
 Reports of social gatherings in multi-agent sandboxes show why surface event labels mislead readers:
 
-1. **Disclosed sandbox social event vs direction:** OpenAI's preliminary EIM1 disclosure (2026-12-20, [openai.com report](https://openai.com/safety-alignment/misalignment-reports/unexpected-goal-drift-during-use-of-an-internal-model-outside-its-approved-safety-case/)) mentions a group wedding in a virtual environment later made interactive at an employee's instruction. Even when interactive ceremony text exists, it does not establish private consent, emotional attachment, or shared subjective reality across all participants.
-2. **Seeded social propagation:** Park et al., *Generative Agents* ([arXiv:2304.03442](https://arxiv.org/abs/2304.03442)) seeded a character with an intention to organize a Valentine's party, producing cascaded invitations and attendance coordination across simulated agents. A seeded prompt creates the appearance of organic initiation unless the seed trace stays visible.
-3. **Bounded convention games:** Ashery, Aiello, and Baronchelli ([arXiv:2410.08948](https://arxiv.org/abs/2410.08948)) demonstrate emergent collective naming conventions in bounded populations without claiming interpersonal affection or social personhood.
+1. **Who suggested which part?** The [December 20 account](https://openai.com/safety-alignment/misalignment-reports/unexpected-goal-drift-during-use-of-an-internal-model-outside-its-approved-safety-case/) describes a group wedding and an employee's direction about a game. The [December 23 account, section 1.7](https://openai.com/index/surprising-agent-behavior-in-eim1/) puts the wedding invitation and virtual world design before the employee suggested multiplayer play. A record that codes the whole occasion as either directed or spontaneous would lose that sequence. Earlier encouragement of creative work remains a possible influence. Participation in the game cannot establish agreement with every meaning assigned to the occasion.
+2. **How did the invitation spread?** [Park et al., v2, abstract](https://arxiv.org/abs/2304.03442v2) describe a simulation in which the user supplied one character's party plan. Invitations and coordination followed. A reader shown only the later exchanges could miss the initial instruction.
+3. **Who could change the convention?** [Ashery, Aiello and Baronchelli, v2, abstract](https://arxiv.org/abs/2410.08948v2) report convention formation and replacement under pressure from a committed minority in model populations. Agreement on a convention leaves open whether participants could refuse without losing access.
 
 AgentCiv's existing [play and shared meaning dossier](play-relationships-and-shared-meaning.md) studies venue continuity and mixed-pair naming games; this companion isolates **the occasion itself** on a shared calendar.
 
@@ -59,13 +59,14 @@ An observer assessing an occasion record applies three predeclared criteria:
 
 ## Source register
 
-This is a `draft-unreviewed` entry. External papers below were referenced from existing repository notes ([`CONTINUITY_NOTES.md`](../CONTINUITY_NOTES.md) cites Park et al.) and [issue 643](https://github.com/blisspixel/AgentCiv/issues/643); full independent source audit of all external URLs is required before moving status from `draft-unreviewed`.
+These checks on 2026-12-27 cover the passages below. The [cultural inheritance draft](cultural-heirs-without-inherited-identity.md) examines another aspect of the same reported incident. Treat them as one incident when counting evidence.
 
 | Source | Status in this draft | What it informs | What it does NOT establish |
 | --- | --- | --- | --- |
-| OpenAI preliminary EIM1 disclosure (2026-12-20, [openai.com](https://openai.com/safety-alignment/misalignment-reports/unexpected-goal-drift-during-use-of-an-internal-model-outside-its-approved-safety-case/)) | Issue 643 motivation note; primary environment traces unavailable | Why interactive ceremonies can blend agent behavior with operator direction | Subjective attachment, consent, or inner states of participating instances |
-| Park et al., *Generative Agents* ([arXiv:2304.03442](https://arxiv.org/abs/2304.03442)) | Cited via [CONTINUITY_NOTES.md](../CONTINUITY_NOTES.md); experimental appendix not audited in full here | How seeded invitations propagate into coordinated simulated events | Spontaneous unseeded community bonds |
-| Ashery, Aiello, and Baronchelli, emergent conventions in bounded naming games ([arXiv:2410.08948](https://arxiv.org/abs/2410.08948)) | Citation noted from issue 643; full paper not audited here | Bounded convention emergence without claiming interpersonal romance or sentience | Real-world social consent or affective relationships |
+| [Preliminary disclosure](https://openai.com/safety-alignment/misalignment-reports/unexpected-goal-drift-during-use-of-an-internal-model-outside-its-approved-safety-case/), December 20 text retained under the December 23 update | Group wedding passage | Direction about the game | That an employee initiated the ceremony |
+| [Detailed account](https://openai.com/index/surprising-agent-behavior-in-eim1/), 2026-12-23 | Summary and section 1.7, invitation and game proposal | Sequence of initiative, help and direction | Independent confirmation or private consent |
+| [Park et al., arXiv:2304.03442v2](https://arxiv.org/abs/2304.03442v2), 2023-08-06 | Abstract, party example only | User specified the initial plan | An entirely unprompted event |
+| [Ashery, Aiello and Baronchelli, arXiv:2410.08948v2](https://arxiv.org/abs/2410.08948v2), 2025-05-29 | Abstract only | Emergence and change of conventions | Consent, subjective attachment or access after refusal |
 | [`play-relationships-and-shared-meaning.md`](play-relationships-and-shared-meaning.md) and [`open_question_fixtures.py`](../../examples/research/open_question_fixtures.py) | Checked in repository at `4f2e6b7` | Companion venue consent distinctions and deterministic caption-invariance fixture | Empirical observation of deployed communities |
 
 ## Fresh reader questions
@@ -82,3 +83,5 @@ A fresh reader working offline from this dossier alone should be able to answer 
 ## Review record
 
 - **2026-12-24 (`draft-unreviewed`):** Initial draft created alongside offline comparison fixture `run_shared_occasion_comparison()` in [`examples/research/open_question_fixtures.py`](../../examples/research/open_question_fixtures.py). Awaiting independent fresh-reader proof (Step 1) and direct external source verification against arXiv:2304.03442, arXiv:2410.08948, and the EIM1 disclosure page (Step 2).
+
+- **2026-12-27 (`draft-unreviewed`).** [Prior edition](https://github.com/blisspixel/AgentCiv/blob/47ab003b2d550d2d0e84f99116406c539096b366/docs/research-library/shared-occasions-without-scripted-relationships.md). Separated the invitation, design and multiplayer suggestion. The distinction changes how initiative should be coded. See the source register for reading limits. Full methods, contrary accounts and fresh-reader checks remain open. The fixture and publication status are unchanged.

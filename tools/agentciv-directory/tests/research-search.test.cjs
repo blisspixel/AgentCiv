@@ -1,0 +1,191 @@
+'use strict';
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const fs = require('node:fs');
+const path = require('node:path');
+const {run} = require('../../../examples/research-graph/search.cjs');
+const {checkIndex, search, linksFor, safePath, start} = require('../../../website/research-search.js');
+const index = checkIndex(require('../../../website/dist/research-search.json'));
+const graph = require('../../../website/dist/research-neighborhoods.json');
+const continuity = 'aciv:q:continuity';
+const governing = 'aciv:q:governing-intelligence';
+const preferences = 'aciv:src:tagliabue-dung-2026-probing-preferences';
+const query = (q, filters = '') => search(index, new URLSearchParams('q=' + encodeURIComponent(q) + '&' + filters));
+
+test('real catalog lookups, exact aliases, editions, author, dissent and correction', () => {
+  for (const [q, id] of [
+    [continuity, continuity], ['aciv:q:continuity@2026-12-24-r2', continuity], ['METHODS:Q11', continuity], ['issue:668', governing],
+    ['arXiv:2509.07961v2', preferences], ['Leonard Dung', preferences],
+    ['2026-12-24-r2', continuity], ['synthetic correction', continuity],
+    ['study:missing-grant-pilot-0.3', 'aciv:study:missing-grant-pilot-0-3'],
+    ['objection', continuity], ['NIST AI 100-1', 'aciv:src:nist-ai-rmf-1-0-core']
+  ]) assert.equal(query(q).records[0]?.id, id, q);
+  assert.equal(query('2509.07961v2', 'kind=source&read_depth=selected_sections&source_type=preprint&year=2026').records[0].id, preferences);
+  const source = query(preferences).records[0];
+  assert.match(source.details.locator, /section 3/);
+  assert.match(source.details.limit, /conscious experience/);
+  assert.ok(linksFor(index, graph, governing).neighbors.some(n => n.relation === 'cites_source' && n.locator));
+  assert.ok(linksFor(index, graph, continuity).neighbors.some(n => n.relation === 'mixed_outcome_study'));
+  assert.match(query('q08').error, /Ambiguous/);
+  for (const q of ['aciv:q:continuity@1900-01-01-r1', 'private-canary-z9', 'may-a-mind-be-read', '<img onerror=alert(99)>', 'human-effects-of-chatbot-use']) {
+    assert.equal(query(q).total, 0, q);
+  }
+});
+
+test('each discipline filter returns exactly its published graph records across pages', () => {
+  const catalog = require('../../../website/dist/research-graph.json');
+  const kinds = new Set(['question', 'source', 'dossier', 'study']);
+  const records = catalog.nodes.filter(node => kinds.has(node.node_kind));
+  const fixture = {...index, page_size: 2};
+  for (const lens of catalog.lenses) {
+    const expected = records.filter(node => node.lenses.includes(lens.id)).map(node => node.id);
+    const facet = index.facets.lens.find(item => item.value === lens.id);
+    assert.equal(facet?.count ?? 0, expected.length, lens.id);
+    const actual = [];
+    for (let page = 1; page <= Math.max(1, Math.ceil(expected.length / fixture.page_size)); page++) {
+      const params = new URLSearchParams({lens: lens.id, sort: 'id', page: String(page)});
+      const result = search(fixture, params);
+      assert.equal(result.total, expected.length, lens.id);
+      actual.push(...result.records.map(record => record.id));
+    }
+    assert.deepEqual(actual.sort(), expected.sort(), lens.id);
+  }
+  assert.deepEqual(index.records.map(r => r.id).sort(), records.map(n => n.id).sort());
+});
+
+test('filter union, intersection, zero results, stable sorting and page boundaries', () => {
+  const selected = query('', 'kind=question&kind=source&status=reviewed&sort=title');
+  assert.deepEqual(selected.records.map(r => r.id), [continuity, governing]);
+  assert.equal(query('', 'kind=question&kind=source').total, index.counts.questions + index.counts.sources);
+  assert.equal(query('', 'kind=question&kind=source&year=1900').total, 0);
+  const latest = query('', 'sort=date').records;
+  assert.ok(latest[0].details.checked && !latest.at(-1).details.checked);
+  const fixture = {...index, page_size: 2};
+  const page = search(fixture, new URLSearchParams('sort=id&page=2'));
+  assert.deepEqual(page.records, index.records.slice(2, 4));
+  assert.equal(search(fixture, new URLSearchParams('page=999')).page, page.pages);
+  assert.match(query('word '.repeat(17)).error, /16 terms/);
+  assert.match(query('x'.repeat(257)).error, /256/);
+  assert.match(query('***').error, /letter/);
+});
+
+test('reject unsupported snapshots, mixed versions and unsafe targets', () => {
+  for (const patch of [{schema_version: 2}, {page_size: 26}, {snapshot: ''}, {records: []}]) {
+    assert.throws(() => checkIndex({...index, ...patch}));
+  }
+  assert.throws(() => linksFor(index, {...graph, snapshot: 'changed'}, governing));
+  assert.throws(() => linksFor(index, graph, 'constructor'));
+  for (const target of ['javascript:alert(1)', '//outside', '/\\outside', '/research/../api', '/research/%2f', '/research/evil?name=x']) {
+    assert.throws(() => safePath(target), target);
+  }
+  for (const record of index.records) {
+    assert.equal(safePath(record.url), record.url);
+    assert.equal(safePath(record.markdown_url), record.markdown_url);
+  }
+});
+
+// Exercise the actual event handlers offline without adding a DOM dependency.
+class Element {
+  children = [];
+  events = {};
+  dataset = {};
+  append(...children) { this.children.push(...children); }
+  replaceChildren(...children) { this.children = children; }
+  focus() { this.focused = true; }
+  addEventListener(type, handle) { this.events[type] = handle; }
+}
+
+test('search and navigation keep input in fragments, fetch only fixed paths and restore state', async () => {
+  const nodes = new Map();
+  const get = key => {
+    if (!nodes.has(key)) nodes.set(key, new Element());
+    return nodes.get(key);
+  };
+  get('rs-app').dataset = {index: '/research-search.json', neighborhoods: '/research-neighborhoods.json'};
+  global.document = {createElement: () => new Element(), getElementById: get};
+  global.window = new Element();
+  global.location = {hash: '', pathname: '/research-search'};
+  global.history = {replaceState: (_a, _b, url) => { location.hash = url.startsWith('#') ? url : ''; }};
+  const requests = [];
+  global.fetch = async (path, options) => {
+    assert.equal(options.credentials, 'omit');
+    requests.push(path);
+    return {ok: true, json: () => path === '/research-search.json' ? index : graph};
+  };
+  await start();
+  assert.equal(get('browse').hidden, true);
+  assert.equal(get('rs-results').children.length, index.counts.records);
+  get('rs-q').value = 'issue:668';
+  get('rs-q').events.input();
+  assert.equal(location.hash, '#q=issue%3A668');
+  assert.equal(get('rs-results').children.length, 1);
+  assert.deepEqual(requests, ['/research-search.json']);
+  location.hash += '&id=' + governing;
+  window.events.hashchange();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(get('rs-detail').hidden, false);
+  assert.equal(get('rs-detail').children.at(-1).href, '/research/graph');
+  assert.deepEqual(requests, ['/research-search.json', '/research-neighborhoods.json']);
+  get('rs-clear').events.click();
+  assert.equal(location.hash, '');
+  assert.ok(get('rs-q').focused && get('rs-detail').hidden);
+  get('rs-facets').children[0].children[1].children[0].checked = true;
+  get('rs-facets').events.change();
+  assert.match(location.hash, /kind=dossier/);
+  assert.equal(get('rs-results').children.length, index.counts.dossiers);
+  get('rs-form').events.submit({preventDefault() {}});
+  assert.ok(get('rs-status').focused);
+  get('rs-sort').value = 'title';
+  get('rs-sort').events.change();
+  assert.match(location.hash, /sort=title/);
+  global.fetch = async () => ({ok: false});
+  await assert.rejects(start(), /Unavailable/);
+});
+
+test('offline queries verify both files and agree on the edition, status and typed links', t => {
+  const dir = path.resolve(__dirname, '../../../website/dist');
+  const response = run(dir, '#q=methods:Q06&id=' + continuity);
+  assert.deepEqual(response.results.map(r => r.id), [continuity]);
+  assert.equal(response.results[0].edition, '2026-12-24-r2');
+  assert.equal(response.results[0].status, 'reviewed');
+  assert.deepEqual(response.neighborhood, graph.neighborhoods[continuity]);
+  assert.equal(response.snapshot, index.snapshot);
+  assert.throws(() => run(dir, 'q=Q08'), /Ambiguous/);
+  assert.throws(() => run(dir, 'id=unknown'), /Unknown/);
+  const scratch = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'aciv-search-'));
+  t.after(() => fs.rmSync(scratch, {recursive: true}));
+  fs.writeFileSync(path.join(scratch, 'research-search.json'), JSON.stringify(index));
+  const changed = structuredClone(graph);
+  changed.neighborhoods[continuity].neighbors[0].note = 'tampered';
+  fs.writeFileSync(path.join(scratch, 'research-neighborhoods.json'), JSON.stringify(changed));
+  assert.throws(() => run(scratch, ''), /same revision/);
+  assert.throws(() => run(path.join(scratch, 'missing'), 'q=missing'));
+});
+
+test('the static entrance remains usable when Worker-first routes return 429', async () => {
+  const root = path.resolve(__dirname, '../../..');
+  const config = fs.readFileSync(path.join(root, 'services/bulletin/wrangler.toml'), 'utf8');
+  const routes = JSON.parse(config.match(/^run_worker_first = (.+)$/m)[1]);
+  const files = new Map();
+  const request = name => {
+    // The checked route list is positive-only, with at most one wildcard.
+    if (routes.some(rule => path.matchesGlob(name, rule) ||
+        (rule.endsWith('/*') && name.startsWith(rule.slice(0, -1))))) return 429;
+    const file = name === '/research-search' ? name + '.html' : name;
+    files.set(name, fs.readFileSync(path.join(root, 'website/dist', file), 'utf8'));
+    return 200;
+  };
+  assert.equal(request('/research/search'), 429);
+  assert.equal(request('/research-search'), 200);
+  const html = files.get('/research-search');
+  for (const [, asset] of html.matchAll(/(?:src|data-index|data-neighborhoods|rel="(?:stylesheet|icon)"[^>]*?href)="([^"]+)"/g)) {
+    assert.equal(request(asset), 200);
+  }
+  assert.deepEqual([...files.keys()].sort(), ['/favicon.svg', '/research-neighborhoods.json',
+    '/research-search', '/research-search.js', '/research-search.json', '/style.css']);
+  const downloaded = checkIndex(JSON.parse(files.get('/research-search.json')));
+  const hit = search(downloaded, new URLSearchParams('q=arXiv:2509.07961v2')).records[0];
+  assert.equal(hit.id, preferences);
+  assert.equal(hit.details.identifier, 'arXiv:2509.07961v2');
+  assert.equal(JSON.parse(files.get('/research-neighborhoods.json')).snapshot, downloaded.snapshot);
+});

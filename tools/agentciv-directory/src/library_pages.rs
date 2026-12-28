@@ -279,7 +279,8 @@ pub(crate) fn check_output_routes(
             || slug == crate::changes::CHANGES_ROUTE_SLUG
             || slug == crate::sources::SOURCES_ROUTE_SLUG
             || slug == crate::studies::STUDIES_ROUTE_SLUG
-            || slug == crate::graph::GRAPH_ROUTE_SLUG;
+            || slug == crate::graph::GRAPH_ROUTE_SLUG
+            || slug == crate::discovery::SEARCH_ROUTE_SLUG;
         if !approved || !entry.file_type().map_err(|err| err.to_string())?.is_file() {
             return Err(format!(
                 "unexpected research route at {}. Build into a fresh output directory to preserve existing files.",
@@ -478,6 +479,7 @@ fn companion_links(slug: &str, allowed: &BTreeSet<&str>, markdown: bool) -> Stri
 pub(crate) fn render_research_page(
     library: &ResearchLibrary,
     questions: &crate::questions::ResearchQuestionsCatalog,
+    discovery: &str,
 ) -> Result<String, String> {
     let mut cards = String::new();
     for entry in &library.entries {
@@ -532,6 +534,7 @@ pub(crate) fn render_research_page(
     let rendered = pages::fill(
         RESEARCH_TEMPLATE,
         &[
+            ("DISCOVERY", discovery),
             ("RESEARCH_LIBRARY", &shelf),
             ("READING_MAP_JUMP", jump),
             ("CANONICAL_QUESTIONS", &questions_section),
@@ -1377,12 +1380,12 @@ mod tests {
         )
         .unwrap();
         assert!(
-            !render_research_page(&parsed_empty, &empty_questions)
+            !render_research_page(&parsed_empty, &empty_questions, "")
                 .unwrap()
                 .contains("#reading-map")
         );
         assert!(
-            render_research_page(&parsed_empty, &empty_questions)
+            render_research_page(&parsed_empty, &empty_questions, "")
                 .unwrap()
                 .contains("No research dossiers")
         );

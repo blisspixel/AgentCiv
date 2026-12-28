@@ -39,6 +39,92 @@ class ResearchGraphParityTests(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls.built_dir.cleanup()
 
+    def test_landscape_denominators_pins_and_multiple_versions(self) -> None:
+        graph = rg.load_graph(self.graph_path)
+        path = self.graph_path.with_name("research-sources.json")
+        sources = rg.load_graph(path)
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(rg.main(["landscape", "--graph", str(self.graph_path),
+                                      "--sources", str(path), "--json"]), 0)
+        landscape = json.loads(output.getvalue())
+        self.assertEqual(landscape, rg.collect_landscape(graph, sources))
+        groups = landscape["groups"]
+        self.assertEqual(groups["node_kind"]["source"]["count"], 5)
+        self.assertEqual(groups["source_review"]["cited"]["count"], 4)
+        self.assertEqual(groups["source_review"]["checked"]["count"], 1)
+        self.assertEqual(groups["execution_state"]["offline_step_built"]["count"], 9)
+        self.assertEqual(groups["execution_state"]["observed_local_pilot"]["count"], 2)
+        self.assertEqual(groups["authorization_state"]["offline_no_participants"]["count"], 10)
+        self.assertEqual(groups["authorization_state"]["owner_authorized_completed"]["count"], 1)
+        self.assertEqual(groups["artifact_kind"]["runnable_code"]["count"], 10)
+        self.assertEqual(groups["artifact_kind"]["documentation_or_record"]["count"], 33)
+        studies = rg.load_graph(path.with_name("research-studies.json"))["studies"]
+        for axis in ("execution_state", "authorization_state"):
+            expected = {s[axis] for s in studies}
+            self.assertEqual(set(groups[axis]), expected)
+            for label in expected:
+                members = sorted(s["id"] for s in studies if s[axis] == label)
+                self.assertEqual(groups[axis][label]["ids"], members)
+        self.assertEqual(len(landscape["arxiv_families"]), 4)
+        self.assertIn("unspecified", landscape["arxiv_families"]["2411.00986"])
+        self.assertIn("NIST AI 100-1", groups["unresolved_work_identifiers"])
+        for rows in groups.values():
+            for row in rows.values():
+                self.assertEqual(row["count"], len(set(row["ids"])))
+                self.assertEqual(row["ids"], sorted(row["ids"]))
+
+        # Simulate two notes on different versions of a work and a third on the same version.
+        entries = sources["sources"]
+        entries[0]["identifier"] = "arXiv:2509.07961v1"
+        entries[1]["identifier"] = "arXiv:2509.07961v2"
+        entries[2]["identifier"] = "arXiv:2509.07961v2"
+        result = rg.collect_landscape(graph, sources)
+        self.assertNotEqual(landscape["sources_json_sha256"], result["sources_json_sha256"])
+        self.assertEqual(landscape["graph_json_sha256"], result["graph_json_sha256"])
+        family = result["arxiv_families"]["2509.07961"]
+        self.assertEqual(len(family["v2"]), 2)
+        self.assertEqual(len(family["v1"]), 1)
+        self.assertEqual(len(result["arxiv_families"]), 2)
+        self.assertEqual(result["groups"]["node_kind"]["source"]["count"], 5)
+
+    def test_historical_study_and_artifact_counts_remain_reproducible(self) -> None:
+        # Only study and artifact dimensions from the published 0553558 graph.
+        # There are no source notes in this projection.
+        old = rg.load_graph(Path(__file__).with_name("study-counts-0553558.json"))
+        groups = rg.collect_landscape(old, {"schema_version": 1, "sources": []})["groups"]
+        self.assertEqual(groups["execution_state"]["proposed"]["count"], 6)
+        self.assertEqual(groups["execution_state"]["offline_step_built"]["count"], 3)
+        self.assertEqual(groups["execution_state"]["observed_local_pilot"]["count"], 2)
+        self.assertEqual(groups["authorization_state"]["unauthorized_proposal"]["count"], 6)
+        self.assertEqual(groups["artifact_kind"]["runnable_code"]["count"], 4)
+        self.assertEqual(groups["artifact_kind"]["documentation_or_record"]["count"], 27)
+        current = rg.load_graph(self.graph_path)
+        nodes = {node["id"]: node for node in current["nodes"]}
+        for key in groups["execution_state"]["proposed"]["ids"]:
+            self.assertEqual(nodes[key]["execution_state"], "offline_step_built")
+            self.assertEqual(nodes[key]["authorization_state"], "offline_no_participants")
+
+    def test_landscape_refuses_mixed_sources_and_unknown_dimensions(self) -> None:
+        graph = rg.load_graph(self.graph_path)
+        path = self.graph_path.with_name("research-sources.json")
+        sources = rg.load_graph(path)
+        notes = sources["sources"]
+        for bad in ([], [None], notes + notes[:1], [dict(notes[0], id="unknown")],
+                    [dict(notes[0], title="changed")], [dict(notes[0], read_depth="full")],
+                    [dict(notes[0], review_state="draft-agent")], [dict(notes[0], identifier="")]):
+            with self.assertRaises(rg.GraphVerificationError):
+                rg.collect_landscape(graph, dict(sources, sources=bad))
+        for patch in ({"editorial_status": "draft"}, {"lenses": "unknown"}, {"lenses": ["unknown"]}):
+            changed = rg.load_graph(self.graph_path)
+            next(node for node in changed["nodes"] if node["node_kind"] == "question").update(patch)
+            with self.assertRaises(rg.GraphVerificationError):
+                rg.collect_landscape(changed, sources)
+        # Passing a graph as the source register must produce a CLI error and no counts.
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(rg.main(["landscape", "--graph", str(self.graph_path),
+                                      "--sources", str(self.graph_path), "--json"]), 1)
+        self.assertEqual(list(json.loads(output.getvalue())), ["error"])
+
     def test_verify_lenses_navigation_and_artifact_separation(self) -> None:
         graph = rg.load_graph(self.graph_path)
         summary = rg.verify_graph(graph, REPO / "website" / "research-library.json")

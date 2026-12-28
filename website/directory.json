@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-24",
+  "updated": "2026-12-27",
   "entries": [
     {
       "id": "agentciv-local",
@@ -12,7 +12,7 @@
       "interfaces": ["http"],
       "source_url": "https://github.com/blisspixel/AgentCiv",
       "guide_url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/LOCAL_ENCOUNTER.md",
-      "notes": "Local only on 127.0.0.1 with operator-created bearer grants; no public signup or hosted play here. Prerequisites: v0.1.8 binaries or a Rust/Python 3.11+ checkout. Next step: open the guide to run init, serve, read, and say. The public website does not host this room or issue its grants; the two hosts implement draft interfaces.",
+      "notes": "Local only on 127.0.0.1 with operator-created bearer grants; no public signup or hosted play here. Use the v0.1.10 downloads or a checkout with Rust or Python 3.11+. The listed platform checks describe the earlier v0.1.8 build. Next step: open the guide to run init, serve, read, and say. The public website does not host this room or issue its grants; the two hosts implement draft interfaces.",
       "first_experience": {
         "entry_kinds": ["http", "terminal"],
         "verified_platforms": [

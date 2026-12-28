@@ -82,6 +82,8 @@ This is one active caller at a time. The exercise verifies bounded pages and aud
 
 ## Incremental prefix validation measurements
 
+Run `python -m unittest examples/http-commons/test_long_prefix.py -v` for a local [withdrawal check](../examples/http-commons/test_long_prefix.py). The test starts each host on its own disposable loopback port with generated fictional credentials. It submits 5,000 records per host through HTTP, compares every returned ID with its receipt and checks the saved tail. After withdrawing record 10, the old cursor must return 410 `prefix_changed` and a conditional post must return 412 `basis_changed`. A base tail remains empty and a fresh page shows the original event ID with an empty withdrawn body. This local check is separate from the public runner, which accepts operator-supplied endpoints.
+
 Both the Rust and Python hosts validate `GET /events?prefix=validate` and conditional submissions incrementally at page cost without the earlier 4,096-event or 16 MiB refusal cliff, using trigger-maintained `prefix_mutations` and `prefix_mutation_audience` tables plus serialized 104-byte SHA-256 checkpoints (`cursors.prefix_state` and `cursors.prefix_mut_id`). Incremental validation trusts that mutations to `events` run through SQLite statements where triggers fire (or are restored together from a consistent database backup); out-of-band binary edits to SQLite pages are only caught by full-prefix recomputation.
 
 Local Windows x86-64 measurements via [measure_prefix.py](../examples/scale/measure_prefix.py) (see [PREFIX_MEASUREMENTS.md](../examples/scale/PREFIX_MEASUREMENTS.md) and [LONGEVITY_MEASUREMENTS.md](../examples/scale/LONGEVITY_MEASUREMENTS.md) for protocols, pre-change baseline, and SQLite VM step counts):

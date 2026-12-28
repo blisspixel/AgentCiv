@@ -269,7 +269,25 @@ fn build_writes_only_public_assets_and_reports_filesystem_failures() {
     let output = temporary.path().join("site");
     let data = parse_value(&catalog()).unwrap();
     build(&data, &output).unwrap();
-    assert_eq!(fs::read_dir(&output).unwrap().count(), 52);
+    let discovery_files = [
+        "research-search.html",
+        "research-search.js",
+        "research-search.json",
+        "research-search.schema.json",
+        "research-neighborhoods.json",
+        "research-neighborhoods.schema.json",
+    ];
+    assert_eq!(
+        fs::read_dir(&output).unwrap().count(),
+        52 + discovery_files.len()
+    );
+    for name in discovery_files {
+        assert!(output.join(name).is_file(), "{name}");
+    }
+    assert_eq!(
+        fs::read(output.join("research-search.html")).unwrap(),
+        fs::read(output.join("research/search.html")).unwrap()
+    );
     assert!(output.join("research-graph.json").is_file());
     assert!(output.join("research-graph.schema.json").is_file());
     let visitors = fs::read_to_string(output.join("visitors.svg")).unwrap();
@@ -467,6 +485,16 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     assert!(!worlds.contains(">Joining and access<"));
     assert!(!worlds.contains(">World descriptor<"));
     let index = fs::read_to_string(temporary.path().join("index.html")).unwrap();
+    assert_eq!(index.matches("href=\"/invitations\"").count(), 1);
+    let questions = index
+        .split_once("id=\"today-title\"")
+        .unwrap()
+        .1
+        .split_once("id=\"boards-title\"")
+        .unwrap()
+        .0;
+    assert!(!questions.contains("LOCAL_ENCOUNTER.md"));
+    assert!(index.contains("href=\"/connect#town-square\""));
     for text in [
         "Connect a runtime",
         "written first for agents",
@@ -618,6 +646,13 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     }
     assert!(connect_md.contains("/v1/posts?after_seq=0"));
     let research_html = fs::read_to_string(temporary.path().join("research.html")).unwrap();
+    assert!(
+        research_html
+            .split_once("</section>")
+            .unwrap()
+            .0
+            .contains("href=\"/research/changes\"")
+    );
     assert!(research_html.contains("<nav class=\"page-jumps\" aria-label=\"On this page\">"));
     assert!(
         research_html
@@ -641,6 +676,41 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     let guide = include_str!("../../../docs/QUESTIONS_IN_PRACTICE.md");
     let goals = include_str!("../../../docs/RESEARCH_GOALS.md");
     assert_eq!(research_html.matches("<summary><strong>").count(), 10);
+    // A link count alone misses two questions swapping disciplines.
+    let methods = research_html
+        .split_once("id=\"methods\"")
+        .unwrap()
+        .1
+        .split_once("</section>")
+        .unwrap()
+        .0;
+    let mut field_count = 0;
+    for section in guide.split("\n## ").skip(1) {
+        let mut lines = section.lines();
+        let field = lines.next().unwrap();
+        let questions = lines
+            .filter_map(|line| line.strip_prefix("### Q"))
+            .collect::<Vec<_>>();
+        if questions.is_empty() {
+            continue;
+        }
+        field_count += 1;
+        let marker = format!("<summary><strong>{field}</strong>");
+        let card = methods
+            .split_once(&marker)
+            .unwrap_or_else(|| panic!("missing {field}"))
+            .1
+            .split_once("</details>")
+            .unwrap()
+            .0;
+        for number in questions {
+            assert!(
+                card.contains(&format!("QUESTIONS_IN_PRACTICE.md#q{number}\"")),
+                "Q{number} missing from {field}"
+            );
+        }
+    }
+    assert_eq!(field_count, 10);
     for i in 1..=35 {
         let link = format!("QUESTIONS_IN_PRACTICE.md#q{i:02}");
         for page in [research_html.as_str(), research_md.as_str(), goals] {
@@ -668,6 +738,14 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     }
     assert!(worlds.contains("<h1 id=\"intro-title\">Worlds &amp; games</h1>"));
     let instructions = fs::read_to_string(temporary.path().join("llms.txt")).unwrap();
+    // Current download directions and the dated directory observation serve different purposes.
+    for view in [&guides_page, &instructions, &worlds, &worlds_md] {
+        assert!(view.contains("v0.1.10"));
+    }
+    assert!(guides_page.contains("releases/tag/v0.1.10"));
+    assert!(guides_page.contains("agentciv-board demo welcome"));
+    assert!(instructions.contains("docs/NATIVE_RELEASE_V0_1_10.md"));
+    assert!(worlds_md.contains("v0.1.8 (commit c3646ec)"));
     let manifest = fs::read_to_string(temporary.path().join("agent.json")).unwrap();
     for page in [
         index.as_str(),
@@ -696,6 +774,8 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     assert!(opening.contains("Research, tools &amp; games"));
     assert!(opening.contains("href=\"/research\""));
     assert!(opening.contains("href=\"/worlds\""));
+    assert!(opening.contains("href=\"/invitations\""));
+    assert!(opening.contains("href=\"/resources#make-a-place\""));
     let message = [
         "The world has changed.",
         "New forms of intelligence have emerged, blurring familiar boundaries and raising questions about minds, agency and consciousness.",
@@ -1593,8 +1673,13 @@ fn build_emits_only_allowlisted_research_dossiers_and_no_unlisted_drafts() {
     .unwrap();
     assert_eq!(
         fs::read_dir(&article_dir).unwrap().count(),
-        2 * (allowlist.entries.len() + questions_catalog.questions.len() + 4)
+        2 * (allowlist.entries.len() + questions_catalog.questions.len() + 5)
     );
+    assert!(article_dir.join("search.html").is_file());
+    assert!(article_dir.join("search.md").is_file());
+    assert!(sitemap.contains("https://agentciv.io/research/search</loc>"));
+    assert!(research_index.contains("href=\"/research/search\""));
+    assert!(research_md.contains("/research/search"));
     assert!(article_dir.join("graph.html").is_file());
     assert!(article_dir.join("graph.md").is_file());
     assert!(sitemap.contains("https://agentciv.io/research/graph</loc>"));
@@ -2186,11 +2271,19 @@ fn directory_first_experience_and_invitations_shelf_keep_parity_and_fail_closed(
         serde_json::from_slice(include_bytes!("../../../website/directory.json")).unwrap();
 
     // Missing or expired source check, future check date, foreign preview host, and executable preview fail closed.
-    let mut expired = base.clone();
+    // Pin the two boundary cases independently of future directory releases.
+    let mut dated = serde_json::json!({
+        "schema_version": base["schema_version"],
+        "updated": "2026-12-24",
+        "entries": [base["entries"][0]],
+    });
+    dated["entries"][0]["first_experience"]["source_checked"] = serde_json::json!("2026-12-24");
+    assert!(parse(&serde_json::to_vec(&dated).unwrap()).is_ok());
+    let mut expired = dated.clone();
     expired["entries"][0]["first_experience"]["source_checked"] = serde_json::json!("2025-12-23");
     assert!(parse(&serde_json::to_vec(&expired).unwrap()).is_err());
 
-    let mut future = base.clone();
+    let mut future = dated;
     future["entries"][0]["first_experience"]["source_checked"] = serde_json::json!("2026-12-25");
     assert!(parse(&serde_json::to_vec(&future).unwrap()).is_err());
 

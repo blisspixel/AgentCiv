@@ -1,197 +1,259 @@
-"""Discrete-event simulation of fast vs slow participant voice across rules (#619).
-
-Enumerates 4 speed ratios x 3 arrival phases x 2 issue types x 2 access patterns
-x 3 rules x 2 simultaneous-event precedence orders = 288 traces bounded at
-3 slow cycles (3000 simulated ticks). Checks human/machine label swap invariance
-and earliest-feasible-objection counterfactuals.
-"""
+"""Bounded replay of three opportunities to challenge a fictional decision (#619)."""
 
 from __future__ import annotations
 
 import itertools
+from dataclasses import asdict, dataclass, replace
 
 SPEED_RATIOS = (1, 10, 100, 1000)
 ARRIVAL_PHASES = ("just_before_vote", "at_vote", "just_after_vote")
 ISSUE_TYPES = ("ordinary_reversible", "irreversible_rule_change")
 ACCESS_PATTERNS = ("recurring", "one_visit")
-DECISION_RULES = ("fixed_deadline", "full_notice_interval", "provisional_challenge_window")
+DECISION_RULES = (
+    "fixed_deadline",
+    "full_notice_interval",
+    "provisional_challenge_window",
+)
 PRECEDENCE_ORDERS = ("slow_first_on_tie", "fast_first_on_tie")
-
 SLOW_PERIOD = 1000
-MAX_TICKS = 3 * SLOW_PERIOD  # Bound simulation strictly at 3 slow cycles (3000 ticks).
-FIXED_DEADLINE_OFFSET = 250
+MAX_TICKS = 3 * SLOW_PERIOD
+OPEN = 250
+VOTE = 500
+READY = 451
 CHALLENGE_WINDOW_LEN = 1200
+SEATS = ("proposer", "reader", "visitor")
 
 
-def _trace_one(
-    tid: int,
-    ratio: int,
-    phase: str,
-    issue_type: str,
-    access: str,
-    rule: str,
-    precedence: str,
-    *,
-    swapped_labels: bool = False,
-) -> dict[str, object]:
-    fast_period = SLOW_PERIOD // ratio
-    vote_tick = 500
+@dataclass(frozen=True)
+class Schedule:
+    ratio: int
+    arrival: int
+    recurring: bool
+    visits_first: bool
+    rule: str
+    reversible: bool
+    swapped: bool = False
 
-    # Slow seat's arrival tick relative to vote_tick.
-    if phase == "just_before_vote":
-        slow_arrival = vote_tick - 50
-    elif phase == "at_vote":
-        slow_arrival = vote_tick
-    else:
-        slow_arrival = vote_tick + 50
+    @property
+    def period(self) -> int:
+        return SLOW_PERIOD // self.ratio
 
-    # Construct the slow seat's visit ticks within [0, MAX_TICKS].
-    if access == "one_visit":
-        slow_visits = [slow_arrival]
-    else:
-        slow_visits = [t for t in range(slow_arrival, MAX_TICKS + 1, SLOW_PERIOD)]
+    def participant(self, seat: str) -> str:
+        kind = "human" if (seat == "visitor") != self.swapped else "machine"
+        return kind + "/" + seat
 
-    # Fast proposer visits frequently and submits proposal at vote_tick - FIXED_DEADLINE_OFFSET.
-    proposal_tick = vote_tick - FIXED_DEADLINE_OFFSET
-    fast_vote_tick = vote_tick
+    def visits(self) -> dict[str, range]:
+        return {
+            "proposer": range(OPEN, MAX_TICKS + 1, self.period),
+            "reader": range(450, MAX_TICKS + 1, self.period),
+            "visitor": range(
+                self.arrival,
+                MAX_TICKS + 1 if self.recurring else self.arrival + 1,
+                SLOW_PERIOD,
+            ),
+        }
 
-    # Temporary urgent safety hold expires automatically and cannot rewrite charter.
-    safety_hold_until = vote_tick + 100
 
-    # Determine effective decision tick and objection window under rule.
-    if rule == "fixed_deadline":
-        decision_tick = vote_tick
-        challenge_end = decision_tick
-    elif rule == "full_notice_interval":
-        # Wait at least a full slow period after proposal before finalizing vote!
-        decision_tick = max(vote_tick, proposal_tick + SLOW_PERIOD)
-        challenge_end = decision_tick
-    else:
-        # Provisional vote takes effect at vote_tick, but challenge window stays open >= SLOW_PERIOD.
-        decision_tick = vote_tick
-        challenge_end = vote_tick + CHALLENGE_WINDOW_LEN
+@dataclass(frozen=True)
+class Replay:
+    publication: int
+    objections: dict[str, int]
+    ballots: tuple[str, ...]
+    close: int
+    state: str
+    reversible_undone: bool
+    provisional_start: int | None
+    hold_expired: bool
+    history: tuple[tuple[int, str], ...]
 
-    # Counterfactual test: can slow seat submit a permitted objection at earliest visit in [proposal_tick, window]?
-    window_start = proposal_tick
-    if rule == "provisional_challenge_window" and issue_type == "irreversible_rule_change":
-        # Irreversible rule change cannot finalize until challenge window closes unless challenged before effect;
-        # wait: if provisional already became irreversible at decision_tick, one-visit latecomer is stranded!
-        effective_cutoff = decision_tick
-    else:
-        effective_cutoff = challenge_end
 
-    if precedence == "slow_first_on_tie":
-        reachable = [t for t in slow_visits if window_start <= t <= effective_cutoff]
-    else:
-        reachable = [t for t in slow_visits if window_start <= t < effective_cutoff]
+def replay(
+    case: Schedule, objectors: frozenset[str], *, bound: int = MAX_TICKS
+) -> Replay:
+    """Visit order reverses at both publication and close. Only the frozen version counts."""
+    if (
+        case.ratio not in SPEED_RATIOS
+        or case.rule not in DECISION_RULES
+        or not objectors.issubset(SEATS)
+        or not OPEN <= bound <= MAX_TICKS
+    ):
+        raise ValueError("invalid replay")
+    visits = case.visits()
+    # One proposal, at most one substantive revision ready at 451. Later edits
+    # wait for another ballot. Earlier versions give no opportunity on this one.
+    amendment = next(t for t in visits["proposer"] if t >= READY)
+    publication = amendment if amendment < VOTE else OPEN
+    close = {
+        "fixed_deadline": VOTE,
+        "full_notice_interval": publication + SLOW_PERIOD,
+        "provisional_challenge_window": VOTE + CHALLENGE_WINDOW_LEN,
+    }[case.rule]
+    # Only the first visit at which the frozen text could be seen can change
+    # the state. Skip empty ticks and subsequent visits by the same reader.
+    events = [
+        (OPEN, 1, "proposal"),
+        (325, 1, "hold"),
+        (425, 1, "expiry"),
+        (VOTE, 2, "ballot"),
+        (close, 3, "close"),
+    ]
+    if publication != OPEN:
+        events.append((publication, 1, "amendment"))
+    for seat, times in visits.items():
+        eligible = next(
+            (
+                t
+                for t in times
+                if t > publication or (t == publication and not case.visits_first)
+            ),
+            None,
+        )
+        if eligible is not None and seat in objectors:
+            events.append(
+                (eligible, 0 if case.visits_first else 4, case.participant(seat))
+            )
 
-    slow_could_object = len(reachable) > 0
-    # Under one_visit arriving just_after_vote against fixed_deadline, challenge is stranded after departure.
-    stranded_challenge = (access == "one_visit" and not slow_could_object and max(slow_visits) > effective_cutoff)
-    reversible_undone = (
-        issue_type == "ordinary_reversible"
-        and rule == "provisional_challenge_window"
-        and any(decision_tick < t <= challenge_end for t in slow_visits)
+    objections: dict[str, int] = {}
+    ballots: tuple[str, ...] = ()
+    history: list[tuple[int, str]] = []
+    started = None
+    hold = "inactive"
+    state = "unresolved"
+    for tick, _, action in sorted(events, key=lambda event: (event[0], event[1])):
+        if tick > bound:
+            break
+        # Compare by seat after dispatch. The stable tie order is independent
+        # of the lexical order of the assigned names.
+        action = action.split("/")[-1]
+        history.append((tick, action))
+        if action == "hold":
+            hold = "active"
+        elif action == "expiry" and hold == "active":
+            hold = "expired"
+        elif action in SEATS:
+            objections[action] = tick
+        elif action == "ballot":
+            # Two explicit scripted votes on the frozen text. Neither silence
+            # nor an objection supplies a vote. Timely review suspends effect.
+            ballots = ("yes", "yes")
+            if (
+                case.rule == "provisional_challenge_window"
+                and case.reversible
+                and not objections
+            ):
+                started = tick
+        elif action == "close":
+            state = "review" if objections else "final"
+            break
+    return Replay(
+        publication,
+        objections,
+        ballots,
+        close,
+        state,
+        started is not None and bool(objections),
+        started,
+        hold == "expired",
+        tuple(history),
     )
-    deadlocked = decision_tick > MAX_TICKS
 
-    fast_label = "human" if swapped_labels else "machine"
-    slow_label = "machine" if swapped_labels else "human"
-    worst_seat = f"slow:{slow_label}" if not slow_could_object else "none"
 
+def _trace_one(tid: int, case: Schedule) -> dict[str, object]:
+    labels = ("human", "machine") if case.swapped else ("machine", "human")
+    baseline = replay(case, frozenset())
+    joint = replay(case, frozenset(SEATS))
+    singles = {seat: replay(case, frozenset([seat])) for seat in SEATS}
+    excluded = [seat for seat, row in singles.items() if baseline.state == row.state]
+    visitor = singles["visitor"]
     return {
         "trace_id": tid,
-        "speed_ratio": ratio,
-        "fast_period": fast_period,
+        "speed_ratio": case.ratio,
+        "fast_period": case.period,
         "slow_period": SLOW_PERIOD,
-        "arrival_phase": phase,
-        "issue_type": issue_type,
-        "access_pattern": access,
-        "rule": rule,
-        "precedence": precedence,
-        "fast_label": fast_label,
-        "slow_label": slow_label,
-        "elapsed_ticks": min(MAX_TICKS, max(decision_tick, challenge_end)),
-        "safety_hold_auto_expired_before_decision": safety_hold_until <= max(decision_tick, challenge_end),
-        "slow_could_object_counterfactual": slow_could_object,
-        "worst_served_seat": worst_seat,
-        "reversible_undone": reversible_undone,
-        "permanent_deadlock": deadlocked,
-        "stranded_challenge_after_departure": stranded_challenge,
-        "silence_counted_as_approval": False,
-        "message_counted_as_vote": False,
+        "arrival_phase": ARRIVAL_PHASES[case.arrival - VOTE + 1],
+        "issue_type": ISSUE_TYPES[int(not case.reversible)],
+        "access_pattern": ACCESS_PATTERNS[int(not case.recurring)],
+        "rule": case.rule,
+        "precedence": PRECEDENCE_ORDERS[int(not case.visits_first)],
+        "fast_label": labels[0],
+        "slow_label": labels[1],
+        "elapsed_ticks": baseline.close - OPEN,
+        "safety_hold_auto_expired_before_decision": baseline.hold_expired,
+        "slow_could_object_counterfactual": "visitor" not in excluded,
+        "worst_served_seats": excluded,
+        "earliest_objections": joint.objections,
+        "reversible_undone": visitor.reversible_undone,
+        "unresolved": joint.state == "unresolved",
+        "stranded_challenge_after_departure": not case.recurring
+        and "visitor" in excluded,
+        "baseline": asdict(baseline),
+        "all_object": asdict(joint),
+        "visitor_only": asdict(visitor),
     }
 
 
 def simulate_288_traces() -> dict[str, object]:
-    """Run all 288 cross-product traces plus reversed-label symmetry check."""
-    traces: list[dict[str, object]] = []
-    swapped_mismatches = 0
-    tid = 0
-    for ratio, phase, issue, access, rule, prec in itertools.product(
-        SPEED_RATIOS, ARRIVAL_PHASES, ISSUE_TYPES, ACCESS_PATTERNS, DECISION_RULES, PRECEDENCE_ORDERS
-    ):
-        tid += 1
-        base = _trace_one(tid, ratio, phase, issue, access, rule, prec, swapped_labels=False)
-        swap = _trace_one(tid, ratio, phase, issue, access, rule, prec, swapped_labels=True)
-        for key in (
-            "slow_could_object_counterfactual",
-            "elapsed_ticks",
-            "reversible_undone",
-            "permanent_deadlock",
-            "stranded_challenge_after_departure",
-        ):
-            if base[key] != swap[key]:
-                swapped_mismatches += 1
-        traces.append(base)
-
-    assert len(traces) == 288
-
-    # Group trade-off summary by rule.
-    by_rule: dict[str, dict[str, int]] = {}
-    for t in traces:
-        r = str(t["rule"])
-        grp = by_rule.setdefault(
-            r,
-            {
-                "total": 0,
-                "slow_could_object": 0,
-                "slow_excluded": 0,
-                "reversible_undone": 0,
-                "stranded_challenges": 0,
-                "deadlocks": 0,
-            },
-        )
-        grp["total"] += 1
-        if t["slow_could_object_counterfactual"]:
-            grp["slow_could_object"] += 1
-        else:
-            grp["slow_excluded"] += 1
-        if t["reversible_undone"]:
-            grp["reversible_undone"] += 1
-        if t["stranded_challenge_after_departure"]:
-            grp["stranded_challenges"] += 1
-        if t["permanent_deadlock"]:
-            grp["deadlocks"] += 1
-
-    # Shortest witness where fixed_deadline looks like a unanimous majority only because slow couldn't object.
-    minimal_exclusion_witness = next(
-        (
-            t
-            for t in traces
-            if t["rule"] == "fixed_deadline"
-            and t["speed_ratio"] == 100
-            and not t["slow_could_object_counterfactual"]
-        ),
-        None,
+    grid = itertools.product(
+        SPEED_RATIOS,
+        (499, 500, 501),
+        (True, False),
+        (True, False),
+        DECISION_RULES,
+        (True, False),
     )
-
+    rows: list[dict[str, object]] = []
+    mismatches = 0
+    by_rule: dict[str, dict[str, int]] = {}
+    witnesses: list[tuple[int, int, int, dict[str, object]]] = []
+    for tid, values in enumerate(grid, 1):
+        case = Schedule(*values)
+        row = _trace_one(tid, case)
+        swap = _trace_one(tid, replace(case, swapped=True))
+        rows.append(row)
+        if any(row[k] != swap[k] for k in row if k not in ("fast_label", "slow_label")):
+            mismatches += 1
+        group = by_rule.setdefault(
+            case.rule,
+            dict.fromkeys(
+                (
+                    "total",
+                    "slow_could_object",
+                    "slow_excluded",
+                    "reversible_undone",
+                    "stranded_challenges",
+                    "unresolved",
+                    "ticks",
+                    "proposer_missed",
+                    "reader_missed",
+                ),
+                0,
+            ),
+        )
+        group["total"] += 1
+        group[
+            "slow_could_object"
+            if row["slow_could_object_counterfactual"]
+            else "slow_excluded"
+        ] += 1
+        group["reversible_undone"] += int(bool(row["reversible_undone"]))
+        group["stranded_challenges"] += int(
+            bool(row["stranded_challenge_after_departure"])
+        )
+        group["unresolved"] += int(bool(row["unresolved"]))
+        excluded = row["worst_served_seats"]
+        assert isinstance(excluded, list)
+        for seat in ("proposer", "reader"):
+            group[seat + "_missed"] += int(seat in excluded)
+        baseline = replay(case, frozenset())
+        group["ticks"] += baseline.close - OPEN
+        if baseline.ballots.count("yes") > len(SEATS) // 2 and "visitor" in excluded:
+            witnesses.append((baseline.close - OPEN, len(baseline.history), tid, row))
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "issue": "#619",
-        "total_traces": len(traces),
-        "label_swap_invariance_mismatches": swapped_mismatches,
+        "total_traces": len(rows),
+        "label_swap_invariance_mismatches": mismatches,
         "tradeoff_by_rule": by_rule,
-        "shortest_exclusion_witness": minimal_exclusion_witness,
-        "traces": traces,
+        "shortest_exclusion_witness": min(witnesses)[3] if witnesses else None,
+        "traces": rows,
     }

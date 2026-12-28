@@ -302,7 +302,10 @@ impl<'a> Session<'a> {
     /// traversal completes.
     pub fn sync(&mut self) -> Result<Value> {
         let info = self.info()?;
-        let mut prefix_ok = info.capabilities.prefix_read;
+        // A pending rebuild must not retry the same unsupported prefix after a restart.
+        let mut prefix_ok = info.capabilities.prefix_read
+            && !(self.state.resync_pending
+                && self.state.resync_reason.as_deref() == Some("prefix_unavailable"));
         if self.state.resync_pending {
             self.state.cursor = None;
         }
@@ -334,6 +337,9 @@ impl<'a> Session<'a> {
                         prefix_ok = false;
                         self.state.cursor_mode = "base".to_owned();
                         continue;
+                    }
+                    if prefix_mode && first_read.code == "prefix_unavailable" {
+                        prefix_ok = false;
                     }
                     reason = Some(first_read.code.to_owned());
                     if commons {

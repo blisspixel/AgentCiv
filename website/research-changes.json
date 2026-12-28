@@ -1,15 +1,16 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-24",
+  "updated": "2026-12-27",
   "purpose": "Curated chronological shelf of substantive reviewed public research, correction, experiment, and access state changes so infrequent readers can inspect what changed on their own schedule without scanning commit logs.",
   "scope_note": "Maintained manually when reviewed public items, corrections, or live availability states change. Excludes raw commit churn, rebuild-only timestamp changes, live Town Square posts, unpublished drafts, and visitor state; corrections and retraction markers retain lineage without claiming earlier copies can be recalled.",
   "entries": [
     {
       "id": "aciv:chg:2026-12-24-canonical-questions-pilot",
       "published": "2026-12-24",
-      "modified": "2026-12-24",
+      "modified": "2026-12-27",
+      "retraction_note": "Citation correction on 2026-12-27. The revision list pointed at e7bdf8c before the catalog existed. Commit 02a1074 contains the pilot record and its revision history. The underlying evidence and conclusions are unchanged.",
       "change_kind": "question_record_added",
-      "delivery_state": "merged_in_main",
+      "delivery_state": "deployed_live",
       "evidence_status": "reviewed_synthesis",
       "target_id": "aciv:q:continuity",
       "target_revision": "2026-12-24-r2 (commit 02a1074)",
@@ -17,14 +18,15 @@
       "summary": "Published /research-questions.json plus standalone /research/q-continuity HTML and Markdown twins with orthogonal status axes, typed dossier/pilot links, pinned r1 dissenting objection, withdrawn green-badge demo, and explicit Q08 series disambiguation.",
       "canonical_url": "/research/q-continuity",
       "source_url": "https://github.com/blisspixel/AgentCiv/pull/672",
-      "caveat": "Merged on main and CI-verified; not yet deployed live to agentciv.io. Includes clearly labeled synthetic r2 correction and withdrawn badge fixtures demonstrating version history."
+      "caveat": "Public question page verified on 2026-12-27 at 0553558. The r2 correction and withdrawn badge are synthetic examples. See the revision note for the separate citation correction."
     },
     {
       "id": "aciv:chg:2026-12-24-governing-intelligence-question",
       "published": "2026-12-24",
-      "modified": "2026-12-24",
+      "modified": "2026-12-27",
+      "retraction_note": "Citation correction on 2026-12-27. The revision list pointed at e7bdf8c before the catalog existed. Commit 02a1074 contains the pilot record and its revision history. The underlying evidence and conclusions are unchanged.",
       "change_kind": "question_record_added",
-      "delivery_state": "merged_in_main",
+      "delivery_state": "deployed_live",
       "evidence_status": "proposed_unexecuted",
       "target_id": "aciv:q:governing-intelligence",
       "target_revision": "2026-12-24-r1 (commit 02a1074)",
@@ -32,7 +34,7 @@
       "summary": "Structured three competing governance approaches (capability thresholds, activity/resource-scoped controls, and uncertainty-aware moral consideration) with counterarguments, five primary source notes, and standalone HTML/Markdown twins.",
       "canonical_url": "/research/q-governing-intelligence",
       "source_url": "https://github.com/blisspixel/AgentCiv/issues/668",
-      "caveat": "Conceptual and literature synthesis at execution_state=proposed; merged in main rather than live-deployed, and records open disagreement without settling governance authority."
+      "caveat": "Public question page verified on 2026-12-27 at 0553558. The study remains proposed. The synthesis records disagreement and leaves governance authority open."
     },
     {
       "id": "aciv:chg:2026-12-24-homepage-welcome-deployed",

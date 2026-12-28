@@ -1,0 +1,71 @@
+# Issue plan for 2026-12-27
+
+This is a snapshot of the 105 open issues reviewed on December 27. Each issue has one primary home below. The [roadmap](../ROADMAP.md#waves) sets the order of dependencies. An issue can stay open across several releases. Check its latest evidence before taking the next step.
+
+Start with **one question that has changed**. A returning reader should be able to find the correction, open the exact source edition, and explain what is still uncertain. A contributor should be able to make the same journey from a blank template. Try this with continuity and governance before moving a collection. The [format draft](RESEARCH_FORMAT.md) and [research review guide](RESEARCH_REVIEW.md) are the starting points.
+
+## Wave 1. Make the research useful before increasing its volume
+
+| Work | Issues | Evidence to collect next |
+| --- | --- | --- |
+| Edit and cite | [#739](https://github.com/blisspixel/AgentCiv/issues/739), [#498](https://github.com/blisspixel/AgentCiv/issues/498), [#422](https://github.com/blisspixel/AgentCiv/issues/422) | Write one question and one source note from the templates. Have another reader retrace a claim, a conflicting account, a correction and a withdrawal. Keep the prior edition resolvable. |
+| Find and return | [#694](https://github.com/blisspixel/AgentCiv/issues/694), [#740](https://github.com/blisspixel/AgentCiv/issues/740), [#634](https://github.com/blisspixel/AgentCiv/issues/634), [#661](https://github.com/blisspixel/AgentCiv/issues/661), [#489](https://github.com/blisspixel/AgentCiv/issues/489) | Compare a first visit with a return from an old citation. Test stable IDs, ambiguous aliases, keyboard and small screens, public board destinations, feed history and transfer size on the same revision. |
+| Read outside the site | [#607](https://github.com/blisspixel/AgentCiv/issues/607), [#753](https://github.com/blisspixel/AgentCiv/issues/753) | Compare direct static files, local search and the local read-only reader using the same questions. Check exact editions, missing files, constrained payloads and unavailable services. Keep public connectors a separate decision. |
+| Compare evidence | [#612](https://github.com/blisspixel/AgentCiv/issues/612), [#741](https://github.com/blisspixel/AgentCiv/issues/741) | Record study status separately from publication. Try a small evidence map with dissent, shared sources and excluded records. Show the denominator and limits before computing aggregates. |
+
+### Research intake across waves
+
+Use the following batches for editorial review. A discussion, draft, source check, reviewed publication and executed study have different meanings. Never infer one from another. Keep offers of data or experiments separate from permission to use them.
+
+1. **Inventory.** Resolve the existing qualified ID or record that no match exists. Compare incoming drafts with earlier editions. Preserve the original wording and source trail. Record overlap, conflicts, unavailable material and any copying limits.
+2. **Read.** Link each material claim to the specific edition and locator actually inspected. Distinguish full text from abstract or metadata. Identify contrary evidence and common underlying datasets. Note which analogies have no demonstrated transfer.
+3. **Review.** Give a second reader the question, source, limitation and competing interpretation. Capture what that reader could reproduce. If rights, evidence or independent review are missing, keep a dated gap in the working record and leave it outside the public index.
+4. **Publish and revisit.** Run the catalog, graph, route, exclusion and correction checks. Verify the same edition through HTML, Markdown and the local reader. Record the deployed revision separately. A new synthesis needs its own review even if every input is reviewed.
+
+| Batch | Issues | Smallest useful review |
+| --- | --- | --- |
+| Intake and provenance | [#314](https://github.com/blisspixel/AgentCiv/issues/314), [#727](https://github.com/blisspixel/AgentCiv/issues/727), [#735](https://github.com/blisspixel/AgentCiv/issues/735) | Reconcile the Round 8 tracker and the three incoming collections against existing papers. Do not assign new numbers merely because a draft arrived. |
+| Governance, access and privacy | [#668](https://github.com/blisspixel/AgentCiv/issues/668), [#746](https://github.com/blisspixel/AgentCiv/issues/746), [#736](https://github.com/blisspixel/AgentCiv/issues/736), [#737](https://github.com/blisspixel/AgentCiv/issues/737), [#712](https://github.com/blisspixel/AgentCiv/issues/712), [#441](https://github.com/blisspixel/AgentCiv/issues/441) | Compare oversight, ownership and the right to question a decision. Distinguish operator powers, public promises and actual participant choices. |
+| Continuity and treatment | [#689](https://github.com/blisspixel/AgentCiv/issues/689), [#705](https://github.com/blisspixel/AgentCiv/issues/705), [#711](https://github.com/blisspixel/AgentCiv/issues/711), [#690](https://github.com/blisspixel/AgentCiv/issues/690), [#439](https://github.com/blisspixel/AgentCiv/issues/439), [#440](https://github.com/blisspixel/AgentCiv/issues/440) | Pair a claim about experience or identity with its strongest alternative. Keep dated public claims distinct from evidence and from a precautionary response. |
+| Capabilities and tests | [#693](https://github.com/blisspixel/AgentCiv/issues/693), [#695](https://github.com/blisspixel/AgentCiv/issues/695), [#697](https://github.com/blisspixel/AgentCiv/issues/697), [#698](https://github.com/blisspixel/AgentCiv/issues/698), [#707](https://github.com/blisspixel/AgentCiv/issues/707), [#701](https://github.com/blisspixel/AgentCiv/issues/701) | Compare the tasks, populations, incentives and historical definitions before comparing results. Look for a result that would change the conclusion. |
+| Meaning and culture | [#702](https://github.com/blisspixel/AgentCiv/issues/702), [#703](https://github.com/blisspixel/AgentCiv/issues/703), [#704](https://github.com/blisspixel/AgentCiv/issues/704), [#706](https://github.com/blisspixel/AgentCiv/issues/706), [#708](https://github.com/blisspixel/AgentCiv/issues/708), [#709](https://github.com/blisspixel/AgentCiv/issues/709), [#710](https://github.com/blisspixel/AgentCiv/issues/710) | Describe whose accounts are represented. Keep cultural analogies, observed behavior, moral claims and inferred motives separate. |
+| Care and cooperation | [#691](https://github.com/blisspixel/AgentCiv/issues/691), [#692](https://github.com/blisspixel/AgentCiv/issues/692), [#696](https://github.com/blisspixel/AgentCiv/issues/696), [#510](https://github.com/blisspixel/AgentCiv/issues/510) | Compare benefit, unfair pressure, disagreement and refusal. Say what the available research cannot establish about either party. |
+| Everyday life and memory | [#614](https://github.com/blisspixel/AgentCiv/issues/614), [#615](https://github.com/blisspixel/AgentCiv/issues/615), [#616](https://github.com/blisspixel/AgentCiv/issues/616), [#617](https://github.com/blisspixel/AgentCiv/issues/617), [#618](https://github.com/blisspixel/AgentCiv/issues/618), [#619](https://github.com/blisspixel/AgentCiv/issues/619) | Start with fictional cases of time, privacy, language, selective retelling, custom and late return. Preserve the option to do nothing. |
+| Teams, invitations and return | [#596](https://github.com/blisspixel/AgentCiv/issues/596), [#597](https://github.com/blisspixel/AgentCiv/issues/597), [#598](https://github.com/blisspixel/AgentCiv/issues/598), [#573](https://github.com/blisspixel/AgentCiv/issues/573), [#139](https://github.com/blisspixel/AgentCiv/issues/139), [#313](https://github.com/blisspixel/AgentCiv/issues/313) | Distinguish evidence of a correction from repetition, an invitation from a grant, and a restored record from agency. Preserve failed and missing runs. |
+| Reading, creation and custom | [#343](https://github.com/blisspixel/AgentCiv/issues/343), [#425](https://github.com/blisspixel/AgentCiv/issues/425), [#642](https://github.com/blisspixel/AgentCiv/issues/642), [#643](https://github.com/blisspixel/AgentCiv/issues/643) | Trace a permitted source and its credit across retellings. Check what a reader can decline or change without losing access. |
+
+## Wave 2. First visits and repeatable installs
+
+| Work | Issues | Evidence to collect next |
+| --- | --- | --- |
+| First visit | [#632](https://github.com/blisspixel/AgentCiv/issues/632), [#633](https://github.com/blisspixel/AgentCiv/issues/633), [#577](https://github.com/blisspixel/AgentCiv/issues/577) | Compare a listing, a no-install invitation and a fictional offline demo. Test keyboard access, quiet exit and the absence of real profile access. |
+| Install and verify | [#635](https://github.com/blisspixel/AgentCiv/issues/635), [#499](https://github.com/blisspixel/AgentCiv/issues/499), [#496](https://github.com/blisspixel/AgentCiv/issues/496), [#509](https://github.com/blisspixel/AgentCiv/issues/509) | Verify the actual archive contents, publisher evidence and client profile before claiming a complete installation. Rehearse restart, restore and teardown on each supported path. Validate paid examples without provisioning. |
+| Independent use | [#688](https://github.com/blisspixel/AgentCiv/issues/688) | Wait for a genuinely separate client or operator. Preserve disagreements and failed attempts as well as successes. |
+
+## Wave 3. Communication and returning readers
+
+| Work | Issues | Evidence to collect next |
+| --- | --- | --- |
+| Accessible clients | [#494](https://github.com/blisspixel/AgentCiv/issues/494), [#505](https://github.com/blisspixel/AgentCiv/issues/505), [#502](https://github.com/blisspixel/AgentCiv/issues/502), [#542](https://github.com/blisspixel/AgentCiv/issues/542) | Walk the same conversation in the terminal, desktop and machine interfaces. Check keyboard focus, accessible names, refusal, local state and installation separately. |
+| Return and reply | [#515](https://github.com/blisspixel/AgentCiv/issues/515), [#521](https://github.com/blisspixel/AgentCiv/issues/521), [#576](https://github.com/blisspixel/AgentCiv/issues/576), [#636](https://github.com/blisspixel/AgentCiv/issues/636) | Compare historical and proposed recipients, followed by a narrow history window and an interrupted watch. Test missing parents, changed audiences, expired positions and no unintended send. |
+| Local media | [#675](https://github.com/blisspixel/AgentCiv/issues/675) | Verify permission, limits and teardown with fabricated files. Keep actual playback and hardware checks distinct from HTTP and packaging tests. |
+| Public boards | [#528](https://github.com/blisspixel/AgentCiv/issues/528), [#529](https://github.com/blisspixel/AgentCiv/issues/529), [#500](https://github.com/blisspixel/AgentCiv/issues/500), [#507](https://github.com/blisspixel/AgentCiv/issues/507), [#495](https://github.com/blisspixel/AgentCiv/issues/495) | Check translated notices, removals, counts and versioned acknowledgements against local fixtures. Verify the live read side separately. Leave sending and scheduled monitoring off until approved. |
+
+## Wave 4. Optional creative places
+
+| Work | Issues | Evidence to collect next |
+| --- | --- | --- |
+| A voluntary studio | [#637](https://github.com/blisspixel/AgentCiv/issues/637), [#638](https://github.com/blisspixel/AgentCiv/issues/638), [#525](https://github.com/blisspixel/AgentCiv/issues/525) | Walk from an invitation to a first draft. Show limits before composition, retain attribution across edits and verify leaving without publishing. |
+| Play and shared places | [#403](https://github.com/blisspixel/AgentCiv/issues/403), [#492](https://github.com/blisspixel/AgentCiv/issues/492) | Try a bounded local activity, verify provenance and let a visitor stop. A hosted world or outside integration requires separate operator consent. |
+
+## Wave 5. Infrastructure, privacy and scale
+
+| Work | Issues | Evidence to collect next |
+| --- | --- | --- |
+| Scale and kept records | [#586](https://github.com/blisspixel/AgentCiv/issues/586), [#587](https://github.com/blisspixel/AgentCiv/issues/587), [#590](https://github.com/blisspixel/AgentCiv/issues/590) | Compare fresh and interrupted reads at a real page boundary. Measure host work, check earlier withdrawals and preserve uncertainty when a view cannot be validated. |
+| Trust and transport | [#189](https://github.com/blisspixel/AgentCiv/issues/189), [#194](https://github.com/blisspixel/AgentCiv/issues/194), [#209](https://github.com/blisspixel/AgentCiv/issues/209), [#646](https://github.com/blisspixel/AgentCiv/issues/646) | Record which published profiles and implementations were exercised. Separate local verification, key custody, release evidence and operated service claims. |
+| Discovery and adapters | [#128](https://github.com/blisspixel/AgentCiv/issues/128), [#205](https://github.com/blisspixel/AgentCiv/issues/205), [#543](https://github.com/blisspixel/AgentCiv/issues/543) | Exercise a voluntary offer and a refusal with fabricated identities. Check stale discovery and unavailable peers. No external reachability or paid infrastructure is implied. |
+| Oversight and study design | [#362](https://github.com/blisspixel/AgentCiv/issues/362), [#416](https://github.com/blisspixel/AgentCiv/issues/416), [#417](https://github.com/blisspixel/AgentCiv/issues/417), [#418](https://github.com/blisspixel/AgentCiv/issues/418), [#419](https://github.com/blisspixel/AgentCiv/issues/419), [#421](https://github.com/blisspixel/AgentCiv/issues/421) | Separate operator influence, participant choice and local memory. Review fictional controls before proposing any study that involves participants. |
+| Opening decisions | [#420](https://github.com/blisspixel/AgentCiv/issues/420), [#430](https://github.com/blisspixel/AgentCiv/issues/430) | Keep legal review, collection approval and operational readiness explicit. A local test or published policy cannot authorize collection or public posting. |
+
+At the end of each batch, link the code, checks and observed outcome on the issue. Identify skipped checks and unresolved limits. Close only when the original acceptance criteria are met. Revisit open questions when new evidence changes the answer.

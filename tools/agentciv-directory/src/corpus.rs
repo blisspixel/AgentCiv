@@ -56,7 +56,7 @@ fn hex_lower(bytes: &[u8]) -> String {
     out
 }
 
-fn sha256_prefixed(bytes: &[u8]) -> String {
+pub(super) fn sha256_prefixed(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     format!("sha256:{}", hex_lower(&digest))
 }

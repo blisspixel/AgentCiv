@@ -43,6 +43,8 @@ jobs:
         run: |
           cargo run --locked -p agentciv-directory -- check
           cargo run --locked -p agentciv-directory -- build --output website/dist
+      - name: Test static research search and require 80 percent script coverage
+        run: node --test --experimental-test-coverage --test-coverage-lines=80 --test-coverage-include=website/research-search.js --test-coverage-include=examples/research-graph/search.cjs tools/agentciv-directory/tests/research-search.test.cjs
       - name: Lint the actual edge target
         run: cargo clippy -p agentciv-bulletin --target wasm32-unknown-unknown --locked -- -D warnings
       - name: Check the archive seal library builds for wasm32 with and without pq-seal
@@ -239,18 +241,42 @@ jobs:
           python -m mypy
       - name: Verify the offline research graph against the reviewed dossier catalog
         run: |
+          mkdir -p .agents
+          export COVERAGE_FILE="$PWD/.agents/coverage-graph"
           python -m mypy --strict examples/research-graph
-          python -m unittest discover -s examples/research-graph
+          python -m coverage run --source=examples/research-graph -m unittest discover -s examples/research-graph
+          python -m coverage report --fail-under=80
+      - name: Check the local research reader against the built snapshot
+        run: |
+          export COVERAGE_FILE="$PWD/.agents/coverage-reader"
+          python -m mypy --strict examples/mcp-research-reader
+          python -m coverage run --source=examples/mcp-research-reader -m unittest discover -s examples/mcp-research-reader
+          python -m coverage report --fail-under=80
       - name: Test the RFC 9420 vector fetch helper offline
         run: python -m coverage run -m unittest reference/mls-client/vectors/test_fetch_rfc9420_vectors.py -v
       - name: Test the Python HTTP Commons host
         run: python -m coverage run -m unittest implementations/http-commons-python/test_host.py implementations/http-commons-python/test_signed_requests.py
+      - name: Verify withdrawal at event ten with a 5000-event cursor on disposable hosts
+        run: python -m unittest examples/http-commons/test_long_prefix.py -v
       - name: Test the scripted loopback participant
         run: python -m coverage run -m unittest discover -s examples/participants -p "test_*.py"
       - name: Test the homebrew score cue checker
         run: python -m coverage run -m unittest discover -s examples/homebrew
+      - name: Replay fictional decisions against the hand cases
+        run: |
+          mkdir -p .agents
+          export COVERAGE_FILE="$PWD/.agents/coverage-decisions"
+          python -m mypy --strict examples/simulations
+          python -m coverage run --source=examples/simulations -m unittest discover -s examples/simulations
+          python -m coverage report --fail-under=80
+          export COVERAGE_FILE="$PWD/.agents/coverage-archive-studies"
+          python -m mypy --strict examples/archive-studies
+          python -m coverage run --source=examples/archive-studies -m unittest discover -s examples/archive-studies
+          python -m coverage report --fail-under=80
       - name: Test the public report operator adapter
         run: python -m coverage run -m unittest examples/http-commons/test_validate.py
+      - name: Rehearse OCI reference inputs, persistence and recovery with the native host
+        run: python -m unittest examples/oci/test_oci.py -v
       - name: Test language-neutral wire vectors against the Python host
         run: python -m coverage run -m unittest examples/http-commons/test_vectors.py
       - name: Check the OpenAPI description against the profile and signed-request fixtures

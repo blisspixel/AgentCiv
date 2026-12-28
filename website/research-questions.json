@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-24",
+  "updated": "2026-12-27",
   "purpose": "Pilot catalog of canonical AgentCiv research question records (issue #498 and #668). Projects reviewed metadata, typed links, perspectives, source notes, corrections, and ambiguous legacy alias disambiguation while keeping repository drafts off the public site.",
   "id_policy": "Canonical IDs use aciv:q:<slug>. Legacy series aliases are always series-qualified (for example methods:Q08 or working-paper:q08); bare Q numbers that collide across series require clarification rather than silent resolution. Formal citations pin an edition plus Git commit.",
   "questions": [
@@ -130,7 +130,7 @@
         {
           "edition": "2026-12-24-r1",
           "date": "2026-12-24",
-          "git_commit": "e7bdf8c",
+          "git_commit": "02a1074bb6bf76958eeeb62520799a081053a724",
           "kind": "initial_edition",
           "summary": "Initial canonical pilot edition pairing the continuity question card with Replay 4, q05 working paper, and the 2026-12-02 missing-grant pilot.",
           "affected_conclusions": [
@@ -141,7 +141,7 @@
         {
           "edition": "2026-12-24-r2",
           "date": "2026-12-24",
-          "git_commit": "e7bdf8c",
+          "git_commit": "02a1074bb6bf76958eeeb62520799a081053a724",
           "kind": "synthetic_correction_demo",
           "supersedes_edition": "2026-12-24-r1",
           "summary": "Synthetic correction narrowing claims around study:missing-grant-pilot-0.3 after the pinned r1 objection: surfaces mixed outcomes (boundary held, orientation_no_effect met under contention) separately from Replay 4 synthetic mechanics.",
@@ -323,7 +323,7 @@
         {
           "edition": "2026-12-24-r1",
           "date": "2026-12-24",
-          "git_commit": "e7bdf8c",
+          "git_commit": "02a1074bb6bf76958eeeb62520799a081053a724",
           "kind": "initial_edition",
           "summary": "Initial canonical question record for #668 mapping three competing governance approaches and five primary sources into the #498 schema.",
           "affected_conclusions": [

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -292,6 +293,98 @@ def collect_gaps(graph: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def collect_landscape(graph: dict[str, Any], sources: dict[str, Any]) -> dict[str, Any]:
+    """Describe a verified graph and its source register without pooling studies."""
+    entries = sources.get("sources")
+    if type(sources.get("schema_version")) is not int or sources["schema_version"] != 1 or not isinstance(entries, list):
+        raise GraphVerificationError("expected version 1 research-sources.json")
+    nodes = {node["id"]: node for node in graph["nodes"]}
+    source_ids = {key for key, node in nodes.items() if node["node_kind"] == "source"}
+    groups: dict[str, dict[str, list[str]]] = {}
+    arxiv: dict[str, dict[str, list[str]]] = {}
+    seen: set[str] = set()
+
+    def add(field: str, value: object, key: str) -> None:
+        if not isinstance(value, str) or not value.strip():
+            raise GraphVerificationError(f"{key}: missing {field}")
+        groups.setdefault(field, {}).setdefault(value, []).append(key)
+
+    for key, node in sorted(nodes.items()):
+        kind = node["node_kind"]
+        add("node_kind", kind, key)
+        if kind == "study":
+            add("execution_state", node.get("execution_state"), key)
+            add("authorization_state", node.get("authorization_state"), key)
+        if kind == "artifact":
+            add("artifact_kind", node.get("artifact_kind"), key)
+        if kind == "question":
+            if node.get("editorial_status") not in ("reviewed", "published"):
+                raise GraphVerificationError(f"{key}: question outside public review scope")
+            add("question_edition", node.get("edition"), key)
+        if kind in ("study", "question", "source", "dossier"):
+            lenses = node.get("lenses")
+            if not isinstance(lenses, list) or not all(isinstance(lens, str) for lens in lenses):
+                raise GraphVerificationError(f"{key}: invalid lenses")
+            for lens in sorted(set(lenses)):
+                if nodes.get(lens, {}).get("node_kind") != "lens":
+                    raise GraphVerificationError(f"{key}: unresolved lens")
+                add("lens_membership", lens, key)
+
+    for source in entries:
+        if not isinstance(source, dict):
+            raise GraphVerificationError("invalid source note")
+        key = source.get("id")
+        if not isinstance(key, str) or key not in source_ids or key in seen:
+            raise GraphVerificationError("duplicate or unmatched source note")
+        seen.add(key)
+        node = nodes[key]
+        state = source.get("review_state")
+        depth = source.get("read_depth")
+        if (state not in ("cited", "checked") or state != node.get("editorial_status")
+                or source.get("title") != node.get("title")
+                or node.get("evidence_state") != f"{depth} ({source.get('link_retraction_state')})"):
+            raise GraphVerificationError(f"{key}: source register and graph disagree")
+        add("source_review", state, key)
+        add("read_depth", depth, key)
+        add("source_type", source.get("source_type"), key)
+        identifier = source.get("identifier")
+        add("identifier", identifier, key)
+        # Normalize only the modern arXiv IDs we recognize. Preserve all other labels.
+        match = re.fullmatch(r"arXiv:([0-9]{4}\.[0-9]{4,5})(v[1-9][0-9]*)?", str(identifier))
+        if match:
+            family, version = match.groups()
+            arxiv.setdefault(family, {}).setdefault(version or "unspecified", []).append(key)
+        else:
+            add("unresolved_work_identifiers", identifier, key)
+
+    if seen != source_ids:
+        raise GraphVerificationError("source register omits a graph source")
+
+    def fingerprint(doc: dict[str, Any]) -> str:
+        data = json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+        return hashlib.sha256(data.encode("ascii")).hexdigest()
+
+    return {
+        "schema_version": 1,
+        "graph_updated": graph["updated"],
+        "graph_json_sha256": fingerprint(graph),
+        "sources_json_sha256": fingerprint(sources),
+        "scope": "One public graph. Lens memberships overlap. Group members are record IDs.",
+        "limits": (
+            "An identifier family can span editions. Distinct families can share data. "
+            "Independent reviews, replications and approval to run new studies cannot be inferred."
+        ),
+        "groups": {
+            field: {label: {"count": len(ids), "ids": sorted(ids)} for label, ids in sorted(rows.items())}
+            for field, rows in sorted(groups.items())
+        },
+        "arxiv_families": {
+            family: {version: sorted(ids) for version, ids in sorted(versions.items())}
+            for family, versions in sorted(arxiv.items())
+        },
+    }
+
+
 def _emit(payload: object, as_json: bool) -> None:
     if as_json:
         print(json.dumps(payload, indent=2))
@@ -324,7 +417,10 @@ def main(argv: list[str] | None = None) -> int:
 
     p_gaps = sub.add_parser("gaps", help="Show unindexed source links, open proposals, and derived collapses")
 
-    for command in (p_verify, p_lenses, p_node, p_cite, p_gaps):
+    p_landscape = sub.add_parser("landscape", help="Count records by status and source family")
+    p_landscape.add_argument("--sources", type=Path, required=True, help="Matching research-sources.json")
+
+    for command in (p_verify, p_lenses, p_node, p_cite, p_gaps, p_landscape):
         command.add_argument("--graph", type=Path, required=True)
         command.add_argument("--allowlist", type=Path, default=DEFAULT_ALLOWLIST,
                              help="Trusted research-library.json for this edition (default: checkout)")
@@ -334,6 +430,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         graph = load_graph(args.graph)
         summary = verify_graph(graph, args.allowlist)
+        if args.command == "landscape":
+            _emit(collect_landscape(graph, load_graph(args.sources)), args.json)
+            return 0
     except (OSError, UnicodeError, json.JSONDecodeError, GraphVerificationError) as err:
         _emit({"error": str(err)}, getattr(args, "json", False))
         return 1
