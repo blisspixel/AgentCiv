@@ -1139,7 +1139,18 @@ class EdgeTests(EdgeRuntime):
         self.assertEqual(q_status, 200)
         self.assertEqual(q_headers.get("Cache-Control"), "public, max-age=300")
         self.assertEqual(q_headers.get("Access-Control-Allow-Origin"), "*")
-        self.assertEqual([q["id"] for q in q_catalog["questions"]], ["aciv:q:continuity", "aciv:q:governing-intelligence"])
+        self.assertEqual(
+            [(q["id"], q["editorial_status"], q["execution_state"]) for q in q_catalog["questions"]],
+            [
+                ("aciv:q:continuity", "reviewed", "partial_local_pilot"),
+                ("aciv:q:governing-intelligence", "reviewed", "proposed"),
+                ("aciv:q:swarm-independent-sources", "published", "proposed"),
+                ("aciv:q:growing-room-connectivity", "published", "proposed"),
+            ],
+        )
+        for q in q_catalog["questions"][2:]:
+            self.assertEqual(q["question_state"], "open")
+            self.assertEqual(q["availability"], "public_static_record")
         self.assertEqual([c["qualified_id"] for c in q_catalog["ambiguous_aliases"][0]["candidates"]], ["methods:Q08", "working-paper:q08"])
         qs_status, qs_headers, _ = self.request("GET", "/research-questions.schema.json")
         self.assertEqual(qs_status, 200)
@@ -1185,7 +1196,11 @@ class EdgeTests(EdgeRuntime):
         self.assertIn("aciv:chg:2026-12-24-canonical-questions-pilot", cm_body)
         rm_status, _, r_md = self.request("GET", "/research.md")
         self.assertEqual(rm_status, 200)
-        for token in ("aciv:q:continuity", "aciv:q:governing-intelligence", "methods:Q08", "working-paper:q08"):
+        for token in (
+            "aciv:q:continuity", "aciv:q:governing-intelligence",
+            "aciv:q:swarm-independent-sources", "aciv:q:growing-room-connectivity",
+            "Showing 4 of 4 canonical questions", "methods:Q08", "working-paper:q08",
+        ):
             self.assertIn(token, r_html)
             self.assertIn(token, r_md)
         _, _, llms_text = self.request("GET", "/llms.txt")
@@ -1265,6 +1280,8 @@ class EdgeTests(EdgeRuntime):
         for route_slug, canonical_id, extra_phrase in [
             ("q-continuity", "aciv:q:continuity", "study:missing-grant-pilot-0.3"),
             ("q-governing-intelligence", "aciv:q:governing-intelligence", "issue:668"),
+            ("q-swarm-independent-sources", "aciv:q:swarm-independent-sources", "QUESTIONS_IN_PRACTICE.md#q08"),
+            ("q-growing-room-connectivity", "aciv:q:growing-room-connectivity", "QUESTIONS_IN_PRACTICE.md#q35"),
         ]:
             with self.subTest(question_route=route_slug):
                 qh_status, qh_headers, qh_body = self.request("GET", f"/research/{route_slug}", accept="text/html")
@@ -1285,6 +1302,11 @@ class EdgeTests(EdgeRuntime):
                 self.assertIn(canonical_id, qm_body)
                 self.assertIn("question=open", qm_body)
                 self.assertIn(extra_phrase, qm_body)
+                if route_slug in ("q-swarm-independent-sources", "q-growing-room-connectivity"):
+                    for page in (qh_body, qm_body):
+                        self.assertIn("editorial=published", page)
+                        self.assertIn("execution=proposed", page)
+                        self.assertIn("Published open proposal (not run)", page)
 
         for json_route, schema_route, key in [
             ("/research-sources.json", "/research-sources.schema.json", "sources"),
