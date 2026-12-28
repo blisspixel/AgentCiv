@@ -935,6 +935,7 @@ class Scripted(board.Transport):
         self.generation = 0
         self.calls: list[str] = []
         self.prefix_limit: int | None = None
+        self.prefix_page_limit: int | None = None
         self.status: int | None = None
 
     def request(
@@ -965,6 +966,8 @@ class Scripted(board.Transport):
                 return 410, json.dumps({"status": 410, "code": "cursor_expired"}).encode()
             start = int(offset)
         chunk = self.events[start:start + 2]
+        if prefix and self.prefix_page_limit is not None and start + len(chunk) > self.prefix_page_limit:
+            return 410, json.dumps({"status": 410, "code": "prefix_unavailable"}).encode()
         page: JsonObject = {
             "protocol_version": "0.1-draft", "type": "event_page", "world": WORLD, "events": chunk,
             "next_cursor": f"{self.generation}-{start + len(chunk)}", "has_more": start + len(chunk) < len(self.events),
@@ -1139,6 +1142,47 @@ class ScriptedCase(unittest.TestCase):
         private = board.build_draft(session, text="private", to=[WRITER], re="event:3")
         self.assertIn("leaves out someone", flat(board.render(board.preview(self.session(), private))))
         self.assertFalse(any("/submit" in call for call in self.host.calls))
+
+    def test_later_prefix_unavailable_restarts_once_in_base_mode(self) -> None:
+        self.host.capabilities.extend([board.PREFIX_READ, board.PREFIX_CONDITION])
+        self.host.prefix_page_limit = 2
+        result = board.cmd_new(self.session(), peek=True)
+        self.assertEqual(self.host.calls[1:], [
+            "/events?prefix=validate", "/events?after=0-2&prefix=validate",
+            "/events", "/events?after=0-2", "/events?after=0-4",
+        ])
+        self.assertEqual((result["count"], result["arrived"]), (5, 5))
+        self.assertEqual(result["resync_reason"], "prefix_unavailable")
+        self.assertTrue(result["history_gap_possible"])
+        saved = self.on_disk()
+        self.assertEqual(saved["cursor_mode"], "base")
+        self.assertIsNone(saved["prefix_sha256"])
+        again = board.cmd_new(self.session(), peek=True)
+        self.assertEqual(self.host.calls[-1], "/events?after=0-5")
+        self.assertEqual((again["count"], again["arrived"]), (5, 0))
+        session = self.session()
+        draft = board.build_draft(session, text="x", everyone=True, if_unchanged=True)
+        with self.assertRaises(board.BoardError) as caught:
+            board.preview(session, draft)
+        self.assertEqual(caught.exception.code, "no_reading_basis")
+        self.assertNotIn("/submit", self.host.calls)
+
+    def test_interrupted_base_rebuild_remembers_prefix_unavailable(self) -> None:
+        self.host.capabilities.append(board.PREFIX_READ)
+        self.host.prefix_page_limit = 2
+        self.host.events = self.events[:2]
+        board.cmd_new(self.session())
+        self.host.events = self.events
+        with patch.object(board, "MAX_READ_REQUESTS", 2), self.assertRaises(board.BoardError) as caught:
+            self.session().sync()
+        self.assertEqual(caught.exception.code, "board_too_large")
+        self.assertTrue(self.on_disk()["resync_pending"])
+        self.host.calls.clear()
+        result = board.cmd_new(self.session(), peek=True)
+        self.assertEqual(self.host.calls[1:], ["/events", "/events?after=0-2", "/events?after=0-4"])
+        self.assertEqual(result["resync_reason"], "prefix_unavailable")
+        self.assertEqual((result["count"], result["arrived"]), (3, 3))
+        self.assertFalse(self.on_disk()["resync_pending"])
 
     def test_prefix_reading_falls_back_and_bounds_are_enforced(self) -> None:
         self.host.capabilities = ["events.read", "messages.submit", board.PREFIX_READ]

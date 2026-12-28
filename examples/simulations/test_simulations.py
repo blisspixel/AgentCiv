@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import sys
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import embodied_privacy_fsm as sim615  # noqa: E402
-import fast_slow_voice_sim as sim619  # noqa: E402
-import schedule_no_deliverable as sim614  # noqa: E402
+import embodied_privacy_fsm as sim615
+import fast_slow_voice_sim as sim619
+import schedule_no_deliverable as sim614
 
 
 class AgencySimulationsTests(unittest.TestCase):
@@ -20,7 +20,9 @@ class AgencySimulationsTests(unittest.TestCase):
         # Label alone causes zero change when deliverable output is held constant!
         self.assertEqual(report["label_only_admission_changes"], 0)
         # Requiring a deliverable shifts admission for output="none" exercises under deliverable_first.
-        self.assertGreater(report["declared_output_none_admission_changes"], 0)  # type: ignore[arg-type]
+        changes = report["declared_output_none_admission_changes"]
+        assert isinstance(changes, int)
+        self.assertGreater(changes, 0)
         rot = report["rotation_misses_single_visit_example"]
         assert isinstance(rot, dict)
         self.assertEqual(rot["policy"], "rotating_equal_turns")
@@ -51,7 +53,7 @@ class AgencySimulationsTests(unittest.TestCase):
         canceled = sim615.evaluate_embodied_privacy_144(cancel_after_preview=True)
         traces = canceled["traces"]
         assert isinstance(traces, list)
-        self.assertTrue(all(t["decision"] == "cancel" for t in traces))  # type: ignore[index]
+        self.assertTrue(all(t["decision"] == "cancel" for t in traces))
 
     def test_fast_slow_voice_288_traces_and_label_swap_invariance(self) -> None:
         res = sim619.simulate_288_traces()
@@ -65,8 +67,8 @@ class AgencySimulationsTests(unittest.TestCase):
         assert isinstance(by_rule, dict)
         # Full notice interval serves more slow seats than fixed_deadline across equal schedules.
         self.assertGreater(
-            by_rule["full_notice_interval"]["slow_could_object"],  # type: ignore[index]
-            by_rule["fixed_deadline"]["slow_could_object"],  # type: ignore[index]
+            by_rule["full_notice_interval"]["slow_could_object"],
+            by_rule["fixed_deadline"]["slow_could_object"],
         )
 
 

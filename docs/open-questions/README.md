@@ -100,6 +100,8 @@ Every entry evaluates the whole agent system (weights, runtime, harness, operato
 
 ## Using and improving this set
 
+See the [December 27 intake ledger](INTAKE_2026_12_27.md) for the 15 incoming candidates, prior work, evidence gaps and two corrections to related drafts. The candidates are outside the numbered series.
+
 If you have a question before you have a paper, [start here](../RESEARCH_GUIDE.md). The [simulated conference review](../RESEARCH_REVIEW.md) shows how to test a claim against its strongest alternative.
 
 - **Deepen sources before freezing or publishing:** Before any entry is promoted to an [experiment queue](../EXPERIMENT_QUEUE.md) freeze or distilled into a [research-library dossier](../research-library/README.md), verify its abstract-only and secondary citations against primary texts and record the verification table.

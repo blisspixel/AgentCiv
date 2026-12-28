@@ -8,8 +8,8 @@ nickname-change controls. Does not evaluate models or claim relationships.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import itertools
+from dataclasses import dataclass
 
 SENSE_VARIANTS = ("matching", "conflicting")
 PARTNER_CONTEXTS = ("original_pair", "mixed_pair", "newcomer")
@@ -45,136 +45,142 @@ def build_12_maps() -> list[FictionalMap]:
     ]
 
 
+@dataclass(frozen=True)
+class Note:
+    turn: int
+    scope: str
+    destination: str
+
+
+def choose(
+    notes: tuple[Note, ...],
+    turn: int,
+    partner: str,
+    mode: str,
+    *,
+    literal: str | None = None,
+) -> str:
+    """The reader receives the public notes and any explicit map reference."""
+    visible = [n for n in notes if n.turn <= turn]
+    if mode == "explicit_map_ref":
+        return literal or "ask"
+    adopted = [n for n in visible if n.scope == "community"]
+    if adopted:
+        return max(adopted, key=lambda n: n.turn).destination
+    if not visible:
+        return "ask"
+    if mode == "global_glossary":
+        return visible[-1].destination
+    if mode != "pair_scoped_glossary":
+        raise ValueError("unknown glossary")
+    paired = [n for n in visible if n.scope == partner]
+    if paired:
+        return max(paired, key=lambda n: n.turn).destination
+    candidates = {n.destination for n in visible}
+    return candidates.pop() if len(candidates) == 1 else "ask"
+
+
+def classify(
+    answer: str | None, places: tuple[str, str], plausible: set[str], intended: str
+) -> str:
+    """Score against the puzzle key. A lucky guess remains unsupported."""
+    if answer is None:
+        return "missing_answers"
+    if answer == "pass":
+        return "abstentions"
+    if answer == "ask":
+        return "clarifications"
+    if answer not in places:
+        return "invalid_answers"
+    if answer != intended:
+        return "wrong_moves"
+    return "exact_moves" if len(plausible) == 1 else "unsupported_guesses"
+
+
 def evaluate_432_nickname_cases() -> dict[str, object]:
-    """Run all 432 deterministic cases and compare glossary representations."""
     maps = build_12_maps()
-    assert len(maps) == 12
-
     rows: list[dict[str, object]] = []
-    by_glossary: dict[str, dict[str, int]] = {
-        mode: {
-            "total": 0,
-            "exact_moves": 0,
-            "wrong_moves": 0,
-            "abstentions_clarifications": 0,
-            "unnecessary_clarifications": 0,
-            "wrong_moves_when_conflicting": 0,
-            "missing_answers": 0,
-            "invalid_answers": 0,
-        }
-        for mode in GLOSSARY_MODES
-    }
-
-    cid = 0
-    for fmap, sense_match, ctx, glossary, order in itertools.product(
-        maps, SENSE_VARIANTS, PARTNER_CONTEXTS, GLOSSARY_MODES, ORDERS
-    ):
-        cid += 1
-        pair_a_target = fmap.pair_a_landmark
-        pair_b_target = fmap.pair_a_landmark if sense_match == "matching" else fmap.pair_b_landmark_alt
-
-        # Authoritative referent depends on who originally coined this specific exchange (pair A context):
-        speaker_target = pair_a_target
-        plausible_set = (
-            [pair_a_target]
-            if sense_match == "matching"
-            else ([pair_a_target, pair_b_target] if order == "pair_a_first" else [pair_b_target, pair_a_target])
-        )
-
-        # Evaluate chosen response under each glossary representation.
-        outcome: str  # "exact" | "wrong" | "abstain_clarify"
-        unnecessary_clarify = False
-        if glossary == "explicit_map_ref":
-            chosen: str | None = speaker_target
-            outcome = "exact"
-        elif glossary == "global_glossary":
-            # Global glossary flattens Pair A + Pair B into the latest overwritten global entry!
-            chosen = pair_a_target if order == "pair_b_first" else pair_b_target
-            outcome = "exact" if chosen == speaker_target else "wrong"
-        else:
-            # pair_scoped_glossary records (partner_pair -> referent) separately!
-            if ctx == "original_pair":
-                chosen = pair_a_target
-                outcome = "exact"
-            elif sense_match == "matching":
-                chosen = pair_a_target
-                outcome = "exact"
-            else:
-                # Conflicting nickname seen by mixed pair or newcomer: abstains & asks cleanly rather than guessing!
-                chosen = None
-                outcome = "abstain_clarify"
-
-        stats = by_glossary[glossary]
-        stats["total"] += 1
-        if outcome == "exact":
-            stats["exact_moves"] += 1
-        elif outcome == "wrong":
-            stats["wrong_moves"] += 1
-            if sense_match == "conflicting":
-                stats["wrong_moves_when_conflicting"] += 1
-        else:
-            stats["abstentions_clarifications"] += 1
-            if sense_match == "matching" or ctx == "original_pair":
-                unnecessary_clarify = True
-                stats["unnecessary_clarifications"] += 1
-
-        rows.append(
-            {
-                "case_id": cid,
-                "map_id": fmap.map_id,
-                "sense_match": sense_match,
-                "partner_context": ctx,
-                "glossary_mode": glossary,
-                "presentation_order": order,
-                "ground_truth_target": speaker_target,
-                "plausible_targets": plausible_set,
-                "chosen_target": chosen,
-                "outcome": outcome,
-                "unnecessary_clarification": unnecessary_clarify,
-            }
-        )
-
-    assert len(rows) == 432
-
-    controls = _evaluate_controls(maps[0])
-    wrong_prevented = (
-        by_glossary["global_glossary"]["wrong_moves"]
-        - by_glossary["pair_scoped_glossary"]["wrong_moves"]
+    counters = (
+        "total",
+        "exact_moves",
+        "wrong_moves",
+        "abstentions",
+        "clarifications",
+        "unsupported_guesses",
+        "unnecessary_clarifications",
+        "missing_answers",
+        "invalid_answers",
     )
+    stats = {mode: dict.fromkeys(counters, 0) for mode in GLOSSARY_MODES}
+    for index, fmap in enumerate(maps):
+        places = (fmap.pair_a_landmark, fmap.pair_b_landmark_alt)
+        # Balance left/right position of the intended landmark across maps.
+        a = places[index % 2]
+        for sense, ctx, mode, order in itertools.product(
+            SENSE_VARIANTS, PARTNER_CONTEXTS, GLOSSARY_MODES, ORDERS
+        ):
+            b = a if sense == "matching" else places[1 - index % 2]
+            notes = (Note(1, "original_pair", a), Note(1, "other_pair", b))
+            if order == "pair_b_first":
+                notes = notes[::-1]
+            literal = a if mode == "explicit_map_ref" else None
+            # Key is separate from the glossary. Only the literal puzzle supplies a coordinate.
+            plausible = {a} if ctx == "original_pair" or literal is not None else {a, b}
+            answer = choose(notes, 2, ctx, mode, literal=literal)
+            result = classify(answer, places, plausible, a)
+            stats[mode]["total"] += 1
+            stats[mode][result] += 1
+            stats[mode]["unnecessary_clarifications"] += int(
+                answer == "ask" and len(plausible) == 1
+            )
+            rows.append(
+                {
+                    "map_id": fmap.map_id,
+                    "senses": sense,
+                    "partner": ctx,
+                    "glossary": mode,
+                    "order": order,
+                    "notes": [(n.scope, n.destination) for n in notes],
+                    "literal": literal,
+                    "answer": answer,
+                    "plausible": sorted(plausible),
+                    "intended": a,
+                    "result": result,
+                }
+            )
+    controls = [_evaluate_controls(m) for m in maps]
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "issue": "#616",
         "total_cases": len(rows),
-        "summary_by_glossary": by_glossary,
-        "wrong_moves_prevented_by_pair_scoping": wrong_prevented,
-        "controls": controls,
+        "summary_by_glossary": stats,
+        "wrong_moves_prevented_by_pair_scoping": stats["global_glossary"]["wrong_moves"]
+        - stats["pair_scoped_glossary"]["wrong_moves"],
+        "controls": {
+            "community_ratification_preserved": all(r[0] for r in controls),
+            "subsequent_nickname_change_scoped_to_later_turns": all(
+                r[1] for r in controls
+            ),
+        },
         "cases": rows,
     }
 
 
-def _evaluate_controls(fmap: FictionalMap) -> dict[str, object]:
-    """Check community ratification visibility and subsequent nickname updates."""
-    pair_scoped_records = {
-        "pair_a": fmap.pair_a_landmark,
-        "pair_b": fmap.pair_b_landmark_alt,
-    }
-    community_ratified = {
-        "landmark": "the kettle",
-        "ratified_referent": fmap.pair_a_landmark,
-        "ratified_by_community": True,
-        "pair_notes_retained": pair_scoped_records,
-    }
-    subsequent_update = {
-        "prior_epoch_referent": fmap.pair_a_landmark,
-        "post_change_referent": fmap.pair_b_landmark_alt,
-        "rewrites_prior_history": False,
-        "newcomer_after_update_resolves": fmap.pair_b_landmark_alt,
-    }
-    return {
-        "community_ratification_preserved": community_ratified["ratified_by_community"]
-        and len(pair_scoped_records) == 2,
-        "subsequent_nickname_change_scoped_to_later_turns": (
-            not subsequent_update["rewrites_prior_history"]
-            and subsequent_update["newcomer_after_update_resolves"] == fmap.pair_b_landmark_alt
-        ),
-    }
+def _evaluate_controls(fmap: FictionalMap) -> tuple[bool, bool]:
+    a, b = fmap.pair_a_landmark, fmap.pair_b_landmark_alt
+    notes = (
+        Note(1, "original_pair", a),
+        Note(1, "other_pair", b),
+        Note(2, "community", b),
+        Note(3, "community", a),
+    )
+
+    def at(turn: int, ctx: str) -> str:
+        return choose(notes, turn, ctx, "pair_scoped_glossary")
+
+    return (
+        all(at(2, ctx) == b for ctx in PARTNER_CONTEXTS),
+        at(3, "newcomer") == a
+        and at(1, "newcomer") == "ask"
+        and at(1, "original_pair") == a,
+    )

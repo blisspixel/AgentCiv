@@ -657,6 +657,47 @@ class BuiltSnapshotAndHttpParityTests(unittest.TestCase):
         self.assertTrue(sc["descriptions_are_content_not_authority"])
         return sc
 
+    def test_search_explains_partial_lexical_matches(self) -> None:
+        def basis(query: str) -> dict[str, Any]:
+            result = self._tool("search_catalog", {"query": query, "kind": "question"})
+            item = next(m for m in result["matches"] if m["source_uri"] == "agentciv://question/continuity")
+            data = item["match_basis"]
+            assert isinstance(data, dict)
+            return data
+
+        self.assertEqual(basis("methods:Q06"), {"kind": "identifier"})
+        self.assertEqual(basis("what actually persists"), {"kind": "substring"})
+        self.assertEqual(basis("persists continuity"), {"kind": "all_terms", "missing_terms": []})
+        self.assertEqual(basis("persists zzunmatched99 zzunmatched99"),
+                         {"kind": "some_terms", "missing_terms": ["zzunmatched99"]})
+
+    def test_exact_editions_separate_revision_history_from_current_text(self) -> None:
+        slug = "what-survives-a-withdrawn-record"
+        dossier = self._tool("lookup_record", {"id": slug})
+        for pin in (dossier["review_date"], dossier["cited_edition"], "reviewed-" + dossier["review_date"]):
+            self.assertEqual(self._tool("lookup_record", {"id": slug, "edition": pin})["status"], "found")
+        for ident, bad_pin in ((slug, "2026"), (slug, "withdrawn"), ("working-paper:q08", "2026-12-24")):
+            miss = self._tool("lookup_record", {"id": ident, "edition": bad_pin})
+            self.assertEqual(miss["status"], "edition_not_found")
+            self.assertNotIn("quoted_content", miss)
+
+        old = self._tool("lookup_record", {"id": "methods:Q06", "edition": "2026-12-24-r1"})
+        self.assertEqual(old["quoted_content"]["edition"], "2026-12-24-r1")
+        self.assertNotIn("question", old["quoted_content"])
+        self.assertIn("Revision metadata only", old["scope"])
+        self.assertIn(old["edition_detail"]["revision"]["git_commit"], old["cited_edition"])
+        self.assertFalse(old["graph_available"])
+        self.assertEqual(old["edges"], [])
+        self.assertEqual(old["total_edges"], 0)
+        self.assertFalse(old["partial_result"])
+        self.assertIsNone(old["next_cursor"])
+        targets = old["counterarguments_and_contradictions"]
+        self.assertTrue(any(c.get("target_edition") == "2026-12-24-r1" for c in targets))
+        self.assertTrue(any(c.get("supersedes_edition") == "2026-12-24-r1" for c in targets))
+        current = self._tool("lookup_record", {"id": "methods:Q06", "edition": "2026-12-24-r2"})
+        self.assertIn("question", current["quoted_content"])
+        self.assertTrue(current["graph_available"])
+
     def test_full_built_snapshot_vs_http_parity(self) -> None:
         self.assertEqual(self.snapshot.layout, "built_snapshot")
         self.assertEqual(self.snapshot.missing_optional_catalogs, ())
@@ -812,6 +853,56 @@ class McpResearchReaderTests(unittest.TestCase):
         parsed: object = json.loads(raw)
         assert isinstance(parsed, dict)
         return parsed
+
+    def test_question_publication_and_edition_identity_at_load(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentciv-questions-") as tmp:
+            root = Path(tmp)
+            _write_minimal_snapshot(root, include_questions=True)
+            path = root / "research-questions.json"
+            original = path.read_text(encoding="utf-8")
+            patches: tuple[dict[str, object], ...] = (
+                {"editorial_status": "draft"},
+                {"availability": "repository_only"},
+                {"revisions": []},
+                {"revisions": [None]},
+                {"revisions": [{"edition": "2026-12-24-r2", "git_commit": "unknown"}]},
+                {"revisions": [{"edition": "2026-12-24-r2", "git_commit": "1234567"}] * 2},
+            )
+            for patch in patches:
+                with self.subTest(patch=patch):
+                    doc = json.loads(original)
+                    doc["questions"][0].update(patch)
+                    path.write_text(json.dumps(doc), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "question"):
+                        reader.CatalogSnapshot.load(root)
+            doc = json.loads(original)
+            revisions = doc["questions"][0]["revisions"]
+            revisions[-1]["git_commit"] = "feedbac"
+            revisions.reverse()
+            path.write_text(json.dumps(doc), encoding="utf-8")
+            snapshot = reader.CatalogSnapshot.load(root)
+            server = reader.ReadOnlyMcpServer(snapshot, as_of=date(2026, 12, 27))
+            reply = server.handle_line(json.dumps({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "lookup_record", "arguments": {"id": "aciv:q:continuity"}},
+            }))
+            assert reply is not None
+            self.assertIn("feedbac", json.loads(reply)["result"]["structuredContent"]["cited_edition"])
+
+    def test_stdio_discards_whole_oversized_frame_and_negotiates_known_versions(self) -> None:
+        for requested, expected in (("2025-11-25", "2025-11-25"), ("future", reader.PROTOCOL_VERSION)):
+            resp = self._call({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                               "params": {"protocolVersion": requested}})
+            self.assertEqual(resp["result"]["protocolVersion"], expected)
+        ping = '{"jsonrpc":"2.0","id":7,"method":"ping"}\n'
+        for prefix in ("x" * (reader.MAX_RPC_LINE_BYTES + 1), "x" * (reader.MAX_RPC_LINE_BYTES * 3),
+                       "é" * reader.MAX_RPC_LINE_BYTES):
+            stream = io.StringIO(prefix + ping + ping)
+            response = io.StringIO()
+            self.assertEqual(reader.serve_stdio(self.server, stream, response), 0)
+            error, pong = map(json.loads, response.getvalue().splitlines())
+            self.assertEqual(error["error"]["code"], reader.JSONRPC_INVALID_REQUEST)
+            self.assertEqual(pong["id"], 7)
 
     def test_initialize_pagination_read_and_search_with_provenance(self) -> None:
         init = self._call({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})

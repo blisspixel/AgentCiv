@@ -46,6 +46,8 @@ Default retention and explicit duration:
 
 See [the local room guide](LOCAL_ENCOUNTER.md) for Windows PowerShell commands, `read`, `show`, `say`, `submit`, `sync`, and full operational caveats.
 
+For a container on an operator-owned Linux host, the [OCI rehearsal](../examples/oci/README.md) compares the verified release target with direct execution and covers named state, restricted credentials and restore to fresh storage. Container loopback is local to its network namespace.
+
 ## 2. Private allowlisted HTTPS room
 
 For a full rehearsal with two fictional accounts, a Linux VM template, sizing, game isolation, client profiles and a two-person review, follow [Host a board for your team](TEAM_SERVER.md).
