@@ -297,7 +297,7 @@ MAX_JSON_DEPTH = 127
 # were recorded before and made every later page holding them unreadable to such a reader.
 MAX_RECORD_DEPTH = 64
 MAX_CHUNK_LINE = 1024
-DISCOVERY_REFUSAL_DRAIN_FLOOR = 8192
+SMALL_REFUSAL_BYTES = 8192
 
 REASONS = {
     200: "OK",
@@ -7106,7 +7106,11 @@ class Handler(BaseHTTPRequestHandler):
             # The submission limit can be smaller than one buffered read. Leaving
             # a small refused body on the socket can reset the connection before
             # the client sees 405. These bytes never enter the submission path.
-            limit = max(self._commons().config.max_payload_bytes, DISCOVERY_REFUSAL_DRAIN_FLOOR)
+            limit = self._commons().config.max_payload_bytes
+            # Preserve the existing chunk decoder. Fixed lengths above the
+            # configured limit use the same timed discard as other refusals.
+            if self.headers.get("Transfer-Encoding") is not None:
+                limit = max(limit, SMALL_REFUSAL_BYTES)
             self._read_limited(limit)
         except MalformedJson:
             pass
@@ -7885,10 +7889,11 @@ class Handler(BaseHTTPRequestHandler):
             pass
         self._problem(status, code, title)
 
-    def _discard_small_overflow(self, length: int) -> None:
+    def _discard_small_overflow(self, length: int) -> int:
         """Best effort only. Never parse, retain or admit these refused bytes."""
-        if length > 8192 or not isinstance(self.rfile, io.BufferedIOBase):
-            return
+        if length > SMALL_REFUSAL_BYTES or not isinstance(self.rfile, io.BufferedIOBase):
+            return 0
+        declared = length
         previous = self.connection.gettimeout()
         deadline = time.monotonic() + 0.1
         try:
@@ -7906,6 +7911,7 @@ class Handler(BaseHTTPRequestHandler):
             pass
         finally:
             self.connection.settimeout(previous)
+        return declared - length
 
     def _read_limited(self, limit: int) -> tuple[bytes | None, bool]:
         if self._preread is not None:

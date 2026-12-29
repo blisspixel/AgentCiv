@@ -1711,17 +1711,17 @@ class PeerListHttpTests(unittest.TestCase):
     def test_discovery_refusal_consumes_a_small_over_limit_body(self) -> None:
         server = self.start(replace(config(self.directory), room_keys=(self.room_key(),)))
         self.assertEqual(server.config.max_payload_bytes, 4096)
-        original = host.Handler._read_limited
-        consumed: list[tuple[int, bool]] = []
+        original = host.Handler._discard_small_overflow
+        consumed: list[tuple[int, int]] = []
 
-        def observe(handler: host.Handler, limit: int) -> tuple[bytes | None, bool]:
-            body, exceeded = original(handler, limit)
-            consumed.append((len(body or b""), exceeded))
-            return body, exceeded
+        def observe(handler: host.Handler, length: int) -> int:
+            discarded = original(handler, length)
+            consumed.append((length, discarded))
+            return discarded
 
         # A loopback client can receive 405 despite unread bytes on some systems.
         # Check the actual body consumption as well as the response.
-        with mock.patch.object(host.Handler, "_read_limited", observe):
+        with mock.patch.object(host.Handler, "_discard_small_overflow", observe):
             for size in (5000, 8192):
                 status, headers, data = raw_request(server, "PUT", self.PATH, [], b"x" * size)
                 self.assertEqual((status, headers["allow"], data), (405, "GET, HEAD", b""))
@@ -1729,7 +1729,7 @@ class PeerListHttpTests(unittest.TestCase):
             # waiting for the missing bytes. The client half-closes its write end.
             wire = f"PUT {self.PATH} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 8193\r\n\r\n"
             self.assertTrue(raw_exchange(server, wire.encode("ascii")).startswith(b"HTTP/1.1 405 "))
-        self.assertEqual(consumed, [(5000, False), (8192, False), (0, True)])
+        self.assertEqual(consumed, [(5000, 5000), (8192, 8192), (8193, 0)])
         self.assertEqual(server.config.max_payload_bytes, 4096)
 
     def test_a_host_without_a_list_answers_404_and_405(self) -> None:
