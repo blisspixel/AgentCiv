@@ -880,6 +880,26 @@ class StoreTests(unittest.TestCase):
 
 
 class AttachmentTests(HostDirectoryCase):
+    def transfer(
+        self,
+        server: host.CommonsServer,
+        method: str,
+        url: str,
+        token: str | None = None,
+        body: bytes | None = None,
+        content_type: str | None = "application/json",
+        extra_headers: list[tuple[str, str]] | None = None,
+    ) -> tuple[int, dict[str, str], bytes]:
+        result = request(method, url, token, body, content_type, extra_headers)
+        # Reading the response can finish before the handler releases its gate.
+        # Serialize this fixture's transfers without retrying a failed request.
+        files = server.store.files
+        if files is None:
+            self.fail("expected an active attachment store")
+        self.assertTrue(files.gate.acquire(timeout=REQUEST_TIMEOUT_SECONDS))
+        files.gate.release()
+        return result
+
     def test_optional_files(self) -> None:
         with self.storage() as temporary:
             base = Path(temporary)
@@ -907,39 +927,47 @@ class AttachmentTests(HostDirectoryCase):
             target = server.origin + "/attachments/" + key
             binary = "application/octet-stream"
             data = target + "/data"
-            self.assertEqual(request("GET", target)[0], 401)
-            self.assertEqual(request("GET", data, reader)[0], 404)
-            self.assertEqual(request("POST", target, reader, b"# notes", binary)[0], 404)
+            files = server.store.files
+            if files is None:
+                self.fail("expected an active attachment store")
+            with files.gate:
+                status, _, reply = request("GET", target, reader)
+                self.assertEqual(status, 503)
+                self.assertEqual(json_body(reply)["code"], "attachment_unavailable")
+
+            self.assertEqual(self.transfer(server, "GET", target)[0], 401)
+            self.assertEqual(self.transfer(server, "GET", data, reader)[0], 404)
+            self.assertEqual(self.transfer(server, "POST", target, reader, b"# notes", binary)[0], 404)
             cut = raw_post("/attachments/" + key, ["Content-Length: 7"], b"# n")
             raw_exchange(server, cut.replace(b"application/json", binary.encode()))
-            self.assertEqual(request("POST", target, writer, b"# other", binary)[0], 422)
+            self.assertEqual(self.transfer(server, "POST", target, writer, b"# other", binary)[0], 422)
             self.assertEqual([p.name for p in root.iterdir()], [".writer"])
-            self.assertFalse(json_body(request("GET", target, reader)[2])["ready"])
+            self.assertFalse(json_body(self.transfer(server, "GET", target, reader)[2])["ready"])
             for _ in range(2):
-                self.assertEqual(request("POST", target, writer, b"# notes", binary)[0], 200)
+                self.assertEqual(self.transfer(server, "POST", target, writer, b"# notes", binary)[0], 200)
             self.assertEqual((root / key).read_bytes(), b"# notes")
-            absent = request("GET", server.origin + "/attachments/" + "0" * 32, other)
+            absent = self.transfer(server, "GET", server.origin + "/attachments/" + "0" * 32, other)
             for url in [target, data]:
-                status, _, reply = request("GET", url, other, extra_headers=[("Range", "bytes=1-2")])
+                status, _, reply = self.transfer(server, "GET", url, other, extra_headers=[("Range", "bytes=1-2")])
                 self.assertEqual((status, reply), (404, absent[2]))
-            self.assertEqual(request("GET", data, reader)[2], b"# notes")
+            self.assertEqual(self.transfer(server, "GET", data, reader)[2], b"# notes")
             for span, want in [("2-4", b"not"), ("-2", b"es"), ("6-", b"s")]:
-                status, headers, reply = request("GET", data, reader, extra_headers=[("Range", "bytes=" + span)])
+                status, headers, reply = self.transfer(server, "GET", data, reader, extra_headers=[("Range", "bytes=" + span)])
                 self.assertEqual((status, reply), (206, want))
                 self.assertIn("no-store", headers["cache-control"])
             for bad in ["-0", "7-", "2-1", "4-5,6-", "-"]:
-                status, headers, _ = request("GET", data, reader, extra_headers=[("Range", "bytes=" + bad)])
+                status, headers, _ = self.transfer(server, "GET", data, reader, extra_headers=[("Range", "bytes=" + bad)])
                 self.assertEqual((status, headers.get("content-range")), (416, "bytes */7"))
             second = server.origin + "/attachments/" + submit("second", offer)
-            self.assertEqual(request("POST", second, writer, b"# notes", binary)[0], 507)
+            self.assertEqual(self.transfer(server, "POST", second, writer, b"# notes", binary)[0], 507)
             submit("after", "chat still works")
             stop_server(server)
 
             revoked = replace(cfg, credentials=tuple(c for c in cfg.credentials if c.principal != "agent:reader"))
             restarted = self.track(host.start_server(revoked))
             reopened = restarted.origin + "/attachments/" + key
-            self.assertEqual(request("GET", reopened, reader)[0], 401)
-            self.assertEqual(request("GET", reopened + "/data", writer)[2], b"# notes")
+            self.assertEqual(self.transfer(restarted, "GET", reopened, reader)[0], 401)
+            self.assertEqual(self.transfer(restarted, "GET", reopened + "/data", writer)[2], b"# notes")
             stop_server(restarted)
             (root / key).write_bytes(b"# wrong")
             broken = self.track(host.start_server(cfg))
@@ -954,7 +982,7 @@ class AttachmentTests(HostDirectoryCase):
             self.assertIsNotNone(recovered.store.files)
             self.assertEqual(recovered.store.expire(4_000_000_000), 3)
             self.assertFalse((root / key).exists())
-            self.assertEqual(request("GET", recovered.origin + "/attachments/" + key, writer)[0], 404)
+            self.assertEqual(self.transfer(recovered, "GET", recovered.origin + "/attachments/" + key, writer)[0], 404)
 
 
 class HttpTests(unittest.TestCase):
