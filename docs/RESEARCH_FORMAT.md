@@ -18,7 +18,7 @@ Pick the smallest profile that fits the evidence. Reading requires no account. C
 | --- | --- | --- | --- |
 | `question` | A short question or perspective. | `website/research-questions.json` | Reviewer checks ID, aliases, scope, and the strongest counterclaim. |
 | `source_note` | One external work, edition, or lawfully quoted excerpt. | `website/research-sources.json` | An independent reviewer reads the original at the stated read depth. |
-| `working_paper` | A literature or conceptual argument. | `docs/research-library/*.md`, allowlisted in `website/research-library.json` | Citation check against exact editions, counterargument present. |
+| `working_paper` | A literature or conceptual argument; unreviewed drafts are not findings. | `docs/open-questions/*.md` as repository-only working drafts | Exact-edition citation and strongest counterargument review before any independently reviewed, separately allowlisted dossier is published. |
 | `study` | A proposed or frozen study, or a study plan. | `website/research-studies.json` | Methods, authorization, and predeclared discriminating predictions. |
 | `result` | An observed outcome, including a negative or failed run. | Study record plus a dated entry in `website/research-changes.json` | Units, uncertainty, exploratory changes, and failed runs stated. |
 | `dossier` | A reviewed synthesis. | `docs/research-library/*.md`, allowlisted | Independent source check plus a review record. |
@@ -82,8 +82,9 @@ For a new record choose a unique `id` and `anchor`. Put the question in `questio
 Work identity: <author(s) and title>
 Exact edition: <DOI, arXiv vN, publisher edition, or archive snapshot>
 Official location: <lawful publisher or repository URL>
-Read depth: abstract only | partial | full
-Source type: primary study | review | opinion | dataset | standard | other
+Read depth (catalog): abstract | selected_sections | full | page | timestamped_segment
+Source type (catalog): peer_reviewed | preprint | company | law | news | video | formal_artifact | standard
+Work design (prose, as applicable): primary study | review | opinion | dataset | formal model; not a substitute for the catalog source type
 Independence root: <the primary work this derives from, or "self">
 Relevant locator(s): <page, section, or timestamp for each statement relied on>
 What it supports: <statement>   What it does not: <limit>
@@ -112,8 +113,10 @@ A dossier adds a dated review record naming who checked the original sources and
 ```markdown
 # Study: <title>
 
-State: proposed | frozen | authorized | not_run | partial_local_pilot | completed | interrupted
-Question IDs: <aciv:q:...>
+Execution state (study register): proposed | offline_step_built | observed_local_pilot
+Authorization state (study register): offline_no_participants | unauthorized_proposal | owner_authorized_completed
+Frozen design receipt, if any: <exact source edition, commit and date; not proof the study ran>
+Question IDs: <aciv:q:... or existing qualified tracker/reference>
 Predeclared predictions that would distinguish the explanations: <list>
 Independent controls: <list>
 Units and unit of analysis: <what counts as one trial>
@@ -163,7 +166,7 @@ A result is recorded only when it was actually observed. A negative or null resu
 
 - Follow `methods:Q06` to `aciv:q:continuity@2026-12-24-r2` in the [earlier catalog](https://github.com/blisspixel/AgentCiv/blob/02a1074bb6bf76958eeeb62520799a081053a724/website/research-questions.json). Compare the initial revision and the objection targeting r1. The correction and the withdrawn badge proposal are marked synthetic. Both revision entries first appeared together. There is no separate archived r1 paper.
 - From `aciv:q:governing-intelligence` compare the three views and follow `cites_source` to `aciv:src:nist-ai-rmf-1-0-core`. Check the locator and read depth in the [source shelf](../website/research-sources.json) before relying on the claim. A different source example is `arXiv:2509.07961v2`. The edition matters even when a publisher URL defaults to its latest version.
-- Compare `aciv:study:recreation-time-614` (unauthorized proposal) with `aciv:study:missing-grant-pilot-0-3` (completed pilot with timeouts) in the [register](../website/research-studies.json). Retain the pilot's failures. For a paper with a concrete correction example, read [What survives a withdrawn record?](research-library/what-survives-a-withdrawn-record.md).
+- Compare `aciv:study:recreation-time-614` (`offline_step_built`, `offline_no_participants`; a built offline step, not a participant study) with `aciv:study:missing-grant-pilot-0-3` (`observed_local_pilot`, `owner_authorized_completed`; bounded pilot with timeouts) in the [register](../website/research-studies.json). Retain the pilot's failures. For a paper with a concrete correction example, read [What survives a withdrawn record?](research-library/what-survives-a-withdrawn-record.md).
 - The [changes shelf](../website/research-changes.json) records the 2026-12-27 fix to both pilot citation pins. The earlier value `e7bdf8c` remains a valid source for the missing-grant evidence, but predates the question catalog.
 
 ## 7. Deterministic rebuild
@@ -192,6 +195,12 @@ Search covers allowlisted dossier text and selected fields from public questions
 The browser and offline reader use the same lexical matcher. Exact IDs and aliases take priority, followed by titles, contiguous phrases and all-term matches. Ties use canonical ID. Use at most 16 terms and 256 characters. Each page has at most 25 results. Only opening a related record requests the links file. Each record lists at most 25 incoming and outgoing links combined, with an omitted count. Follow a neighbor for another step. A relation describes the recorded connection and may carry a locator or independence warning.
 
 The current build downloads one search index. The synthetic tests cover skewed tags, hub links and 100, 1,000 and 10,000 records. They bound rendered lists and neighbors but do not model a library of 10,000 long papers. Measure a sharded alternative such as Pagefind against the same tasks before scaling up. No external search service or model is required.
+
+### Coverage ledger and landscape denominators
+
+A generated coverage ledger should enumerate all 35 original `methods:QNN` with exact source commit, qualified link, field, open proposal scope, and distinct canonical alias or published method-section navigation. A related dossier, source note, study, working draft or issue is not automatically evidence for a method. Keep direct recorded relations apart from editorially suggested related leads. For a method with no direct record, state the evidence and long-form publication gap rather than fabricating a study or promoting a draft. The same canonical record or source may be related to several methods; counts must deduplicate stable IDs and show field overlap.
+
+Keep the compact discovery entry and bounded probe separate from complete long-form records. A reader should be able to open full HTML and Markdown with exact source locations and limitations, and fetch the complete versioned machine-readable data. An indexed proposal is not an additional reviewed paper. Exact editions, source work identity, independent review and independent trials require separate denominators; unresolved work and shared-source dependencies remain explicit. A descriptive landscape is reproducible, not an automatic synthesis or truth ranking. No private or unapproved material enters public counts or search.
 
 ## 9. Versioning and compatibility
 
