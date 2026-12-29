@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import http.client
+import io
 import json
 import os
 import shutil
@@ -1206,6 +1207,45 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(event["kind"], "message.recorded")
         self.assertEqual(at(event, "body", "message", "conformance_probe"), {"preserve": True})
         self.assertNotEqual(page["next_cursor"], str(event["sequence"]))
+
+    def test_small_oversize_body_is_discarded_without_admission(self) -> None:
+        # Receiving 413 alone cannot show whether the socket was left unread.
+        for length, consumed in ((1025, 1025), (8192, 8192), (8193, 0)):
+            with self.subTest(length=length), socket.socket() as connection:
+                connection.settimeout(10)
+                handler = object.__new__(host.Handler)
+                handler.connection = connection
+                handler.headers = http.client.HTTPMessage()
+                handler.headers["Content-Length"] = str(length)
+                body = io.BytesIO(b"x" * length + b"sentinel")
+                handler.rfile = body
+                self.assertEqual(handler._read_limited(1024), (None, True))
+                self.assertEqual(body.tell(), consumed)
+                self.assertEqual(connection.gettimeout(), 10)
+
+    def test_discard_deadline_does_not_restart_on_each_read(self) -> None:
+        class Trickle(io.BytesIO):
+            def read1(self, size: int | None = -1) -> bytes:
+                return super().read1(1)
+
+        with socket.socket() as connection:
+            handler = object.__new__(host.Handler)
+            handler.connection = connection
+            body = Trickle(b"x" * 1025)
+            handler.rfile = body
+            with mock.patch.object(time, "monotonic", side_effect=[1.0, 1.05, 1.11]):
+                handler._discard_small_overflow(1025)
+            self.assertEqual(body.tell(), 1)
+            self.assertIsNone(connection.gettimeout())
+
+    def test_small_oversize_claim_without_body_does_not_stall(self) -> None:
+        server = self.start(max_payload_bytes=1024)
+        with socket.create_connection(("127.0.0.1", int(server.server_address[1])), timeout=2) as connection:
+            connection.sendall(raw_post("/submit", ["Content-Length: 1025"], b""))
+            response = http.client.HTTPResponse(connection)
+            response.begin()
+            self.assertEqual(response.status, 413)
+            self.assertEqual(json_body(response.read())["code"], "payload_too_large")
 
     def test_refusal_record_errors_and_cursors(self) -> None:
         server = self.start(max_payload_bytes=1024)

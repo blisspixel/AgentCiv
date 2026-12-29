@@ -16,6 +16,7 @@ import binascii
 import datetime
 import hashlib
 import hmac
+import io
 import ipaddress
 import json
 import math
@@ -7869,14 +7870,36 @@ class Handler(BaseHTTPRequestHandler):
 
         The connection closes after every POST. Closing with request bytes still
         unread lets the operating system reset the connection, which can discard
-        the refusal before the caller reads it (seen on Windows). A body over the
-        limit is not read; that caller can see a reset instead of the refusal.
+        the refusal before the caller reads it (seen on Windows). Only small,
+        fixed-length overflows get a bounded discard before closing.
         """
         try:
             self._read_limited(server.config.max_payload_bytes)
         except MalformedJson:
             pass
         self._problem(status, code, title)
+
+    def _discard_small_overflow(self, length: int) -> None:
+        """Best effort only. Never parse, retain or admit these refused bytes."""
+        if length > 8192 or not isinstance(self.rfile, io.BufferedIOBase):
+            return
+        previous = self.connection.gettimeout()
+        deadline = time.monotonic() + 0.1
+        try:
+            while length:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self.connection.settimeout(remaining)
+                # One raw read at most, so trickled bytes cannot renew the deadline.
+                part = self.rfile.read1(length)
+                if not part:
+                    break
+                length -= len(part)
+        except OSError:
+            pass
+        finally:
+            self.connection.settimeout(previous)
 
     def _read_limited(self, limit: int) -> tuple[bytes | None, bool]:
         if self._preread is not None:
@@ -7902,6 +7925,7 @@ class Handler(BaseHTTPRequestHandler):
             return None, True
         length = int(digits or "0")
         if length > limit:
+            self._discard_small_overflow(length)
             return None, True
         data = self.rfile.read(length)
         if len(data) != length:
