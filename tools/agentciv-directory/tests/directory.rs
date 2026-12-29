@@ -1971,7 +1971,7 @@ fn canonical_question_pilot_renders_matching_html_markdown_json_and_disambiguati
     assert!(headers.contains("/research-questions.schema.json"));
 
     let catalog = agentciv_directory::parse_research_questions(questions_json.as_bytes()).unwrap();
-    assert_eq!(catalog.questions.len(), 2);
+    assert_eq!(catalog.questions.len(), 4);
     assert!(!llms.contains("Use the Q numbers to cite a question"));
     for required in [
         "methods:Q08",
@@ -1984,6 +1984,15 @@ fn canonical_question_pilot_renders_matching_html_markdown_json_and_disambiguati
     // Check /research compact cards, Q08 disambiguation, links, and sitemap entries.
     assert!(research_html.contains("id=\"record-continuity\""));
     assert!(research_html.contains("id=\"record-governing-intelligence\""));
+    assert!(research_html.contains("id=\"record-swarm-independent-sources\""));
+    assert!(research_html.contains("id=\"record-growing-room-connectivity\""));
+    assert!(research_html.contains("Showing 4 of 4 canonical questions"));
+    assert!(research_html.contains("href=\"/research-search\""));
+    let q08_alias = "href=\"/research/q-swarm-independent-sources\"><code>methods:Q08</code>";
+    assert!(research_html.contains(q08_alias));
+    for page in [&research_html, &research_md] {
+        assert!(page.contains("Unreviewed repository-only working paper"));
+    }
     for index_token in [
         "aciv:q:continuity",
         "aciv:q:governing-intelligence",
@@ -1994,6 +2003,13 @@ fn canonical_question_pilot_renders_matching_html_markdown_json_and_disambiguati
         "/research/q-continuity.md",
         "/research/q-governing-intelligence",
         "/research/q-governing-intelligence.md",
+        "/research/q-swarm-independent-sources",
+        "/research/q-swarm-independent-sources.md",
+        "/research/q-growing-room-connectivity",
+        "/research/q-growing-room-connectivity.md",
+        "editorial=published",
+        "Showing 4 of 4 canonical questions",
+        "/research-search",
         "methods:Q08",
         "working-paper:q08",
     ] {
@@ -2007,7 +2023,7 @@ fn canonical_question_pilot_renders_matching_html_markdown_json_and_disambiguati
         );
     }
 
-    // Verify full standalone HTML and Markdown twins for both pilot questions.
+    // Verify full standalone HTML and Markdown twins for the four pilot questions.
     let q_cont_html = fs::read_to_string(temp.path().join("research/q-continuity.html")).unwrap();
     let q_cont_md = fs::read_to_string(temp.path().join("research/q-continuity.md")).unwrap();
     let q_gov_html =
@@ -2015,9 +2031,20 @@ fn canonical_question_pilot_renders_matching_html_markdown_json_and_disambiguati
     let q_gov_md =
         fs::read_to_string(temp.path().join("research/q-governing-intelligence.md")).unwrap();
 
+    let read_question = |name: &str| fs::read_to_string(temp.path().join(name)).unwrap();
+    let q_swarm_html = read_question("research/q-swarm-independent-sources.html");
+    let q_swarm_md = read_question("research/q-swarm-independent-sources.md");
+    let q_connect_html = read_question("research/q-growing-room-connectivity.html");
+    let q_connect_md = read_question("research/q-growing-room-connectivity.md");
     for (slug, html, md) in [
         ("q-continuity", &q_cont_html, &q_cont_md),
         ("q-governing-intelligence", &q_gov_html, &q_gov_md),
+        ("q-swarm-independent-sources", &q_swarm_html, &q_swarm_md),
+        (
+            "q-growing-room-connectivity",
+            &q_connect_html,
+            &q_connect_md,
+        ),
     ] {
         assert!(sitemap.contains(&format!("https://agentciv.io/research/{slug}</loc>")));
         agentciv_directory::verify_unique_html_ids(html).unwrap();
@@ -2029,6 +2056,20 @@ fn canonical_question_pilot_renders_matching_html_markdown_json_and_disambiguati
             "Canonical HTML: https://agentciv.io/research/{slug}"
         )));
     }
+
+    for proposal in [&q_swarm_html, &q_swarm_md, &q_connect_html, &q_connect_md] {
+        assert!(proposal.contains("editorial=published"));
+        assert!(proposal.contains("execution=proposed"));
+        assert!(proposal.contains("Published open proposal (not run)"));
+    }
+    assert!(q_swarm_html.contains("href=\"/research/q-growing-room-connectivity\""));
+    assert!(q_swarm_md.contains("](/research/q-growing-room-connectivity)"));
+    assert!(q_swarm_html.contains("related_question"));
+    assert!(q_swarm_md.contains("related_question"));
+    assert!(q_swarm_html.contains("QUESTIONS_IN_PRACTICE.md#q08"));
+    assert!(q_swarm_md.contains("QUESTIONS_IN_PRACTICE.md#q08"));
+    assert!(q_connect_html.contains("QUESTIONS_IN_PRACTICE.md#q35"));
+    assert!(q_connect_md.contains("QUESTIONS_IN_PRACTICE.md#q35"));
 
     for phrase in [
         "aciv:q:continuity",

@@ -773,6 +773,19 @@ class BuiltSnapshotAndHttpParityTests(unittest.TestCase):
         cand_ids = [c["qualified_id"] for c in ambig["candidates"]]
         self.assertEqual(cand_ids, ["methods:Q08", "working-paper:q08"])
 
+        for alias, canonical, evidence in (
+            ("methods:Q08", "aciv:q:swarm-independent-sources", "synthetic_and_mechanics"),
+            ("methods:Q35", "aciv:q:growing-room-connectivity", "none_yet"),
+        ):
+            proposal = self._tool("lookup_record", {"id": alias})
+            self.assertEqual(proposal["status"], "found")
+            record = proposal["quoted_content"]
+            self.assertEqual(record["id"], canonical)
+            self.assertEqual(record["question_state"], "open")
+            self.assertEqual(record["editorial_status"], "published")
+            self.assertEqual(record["evidence_type"], evidence)
+            self.assertEqual(record["execution_state"], "proposed")
+
         qual = self._tool("lookup_record", {"id": "working-paper:q08"})
         self.assertEqual(qual["status"], "qualified_external_reference")
         self.assertIn("unreviewed", qual["limitations"].lower())

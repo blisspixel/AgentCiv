@@ -520,9 +520,51 @@ pub(crate) fn question_route_slug(anchor: &str) -> String {
     format!("q-{anchor}")
 }
 
-/// Confirm every `/research/<slug>` or `docs/research-library/...` URL in the
-/// question catalog points only to allowlisted `published` dossiers, and confirm
-/// generated question route slugs (`q-<anchor>`) never collide with dossier slugs.
+/// Validate a typed canonical question link without treating a question as a dossier.
+/// All other link types retain the existing dossier and draft-path allowlist.
+pub(crate) fn check_question_typed_link(
+    source: &QuestionRecord,
+    link: &TypedLink,
+    catalog: &ResearchQuestionsCatalog,
+    allowed_sources: &BTreeSet<&str>,
+) -> Result<(), String> {
+    if !link.target_id.starts_with("aciv:q:") {
+        return check_url_against_allowlist(&link.url, allowed_sources);
+    }
+    let Some(target) = catalog.questions.iter().find(|q| q.id == link.target_id) else {
+        return Err(format!(
+            "typed_link references unknown question `{}`",
+            link.target_id
+        ));
+    };
+    if link.relation != "related_question"
+        || link.publication_scope != "public_site"
+        || !matches!(link.editorial_status.as_str(), "reviewed" | "published")
+        || source.availability != "public_static_record"
+        || !matches!(source.editorial_status.as_str(), "reviewed" | "published")
+        || target.availability != "public_static_record"
+        || !matches!(target.editorial_status.as_str(), "reviewed" | "published")
+    {
+        return Err(format!(
+            "typed_link to `{}` requires a public related_question between public question records",
+            link.target_id
+        ));
+    }
+    let slug = question_route_slug(&target.anchor);
+    if link.url != format!("/research/{slug}")
+        || allowed_sources.contains(format!("{slug}.md").as_str())
+    {
+        return Err(format!(
+            "typed_link to `{}` must use its exact canonical question route: {}",
+            link.target_id, link.url
+        ));
+    }
+    validate_record_url(&link.url)
+}
+
+/// Confirm question catalog URLs point only to allowlisted published dossiers or
+/// strictly verified related canonical question routes; generated question route
+/// slugs (`q-<anchor>`) must never collide with dossier slugs.
 pub fn verify_questions_against_allowlist(
     catalog: &ResearchQuestionsCatalog,
     library: &ResearchLibrary,
@@ -543,7 +585,7 @@ pub fn verify_questions_against_allowlist(
         }
         check_url_against_allowlist(&q.discussion.url, &allowed)?;
         for link in &q.typed_links {
-            check_url_against_allowlist(&link.url, &allowed)?;
+            check_question_typed_link(q, link, catalog, &allowed)?;
         }
         for p in &q.perspectives {
             if let Some(url) = &p.source_url {
@@ -617,26 +659,46 @@ fn render_disambiguation_html(
     for entry in &catalog.ambiguous_aliases {
         let mut items = String::new();
         for c in &entry.candidates {
-            let raw_href = if for_research_index {
-                candidate_display_href(&c.url)
-            } else {
-                &c.url
-            };
+            if for_research_index {
+                let resolution = resolve_reference(catalog, &c.qualified_id);
+                if let ReferenceResolution::Exact(question) = resolution {
+                    items.push_str(&format!(
+                        "<li><a href=\"/research/{}\"><code>{}</code></a>: canonical question record.</li>",
+                        escape(&question_route_slug(&question.anchor)),
+                        escape(&c.qualified_id),
+                    ));
+                } else {
+                    items.push_str(&format!(
+                        "<li><a href=\"{}\"><code>{}</code></a>: {}</li>",
+                        escape(candidate_display_href(&c.url)),
+                        escape(&c.qualified_id),
+                        escape(&c.summary),
+                    ));
+                }
+                continue;
+            }
             items.push_str(&format!(
                 "<li><code>{}</code> ({}) : <a href=\"{}\">{}</a>. {}</li>",
                 escape(&c.qualified_id),
                 escape(&c.series),
-                escape(raw_href),
+                escape(&c.url),
                 escape(&c.title),
                 escape(&c.summary),
             ));
         }
-        disambiguation.push_str(&format!(
-            "<p><strong>Disambiguating <code>{}</code> ({}):</strong> {}</p><ul>{items}</ul>",
-            escape(&entry.alias),
-            escape(&entry.resolution),
-            escape(&entry.note),
-        ));
+        if for_research_index {
+            disambiguation.push_str(&format!(
+                "<p><strong><code>{}</code> is ambiguous; qualify its series.</strong></p><ul>{items}</ul>",
+                escape(&entry.alias),
+            ));
+        } else {
+            disambiguation.push_str(&format!(
+                "<p><strong>Disambiguating <code>{}</code> ({}):</strong> {}</p><ul>{items}</ul>",
+                escape(&entry.alias),
+                escape(&entry.resolution),
+                escape(&entry.note),
+            ));
+        }
     }
     disambiguation
 }
@@ -680,37 +742,30 @@ fn perspective_tags(p: &Perspective) -> Vec<String> {
     tags
 }
 
-/// Render compact canonical question pilot cards and Q08 alias disambiguation
-/// for `/research` (converted into `/research.md` via `markdown::article`).
-/// Full question records live at `/research/q-<anchor>` and `/research/q-<anchor>.md`.
+/// Render a bounded preview of canonical question records for `/research`
+/// (converted into `/research.md` via `markdown::article`).
+/// Full records and source navigation live on their separate HTML/Markdown twins,
+/// in the complete search/graph indexes, and in the question catalog.
 pub fn render_questions_section(catalog: &ResearchQuestionsCatalog) -> String {
+    const PREVIEW_LIMIT: usize = 4;
     let disambiguation = render_disambiguation_html(catalog, true);
-
-    let mut cards = String::new();
-    for q in &catalog.questions {
+    let total = catalog.questions.len();
+    let shown = total.min(PREVIEW_LIMIT);
+    let mut rows = String::new();
+    for q in catalog.questions.iter().take(PREVIEW_LIMIT) {
         let route_slug = question_route_slug(&q.anchor);
-        cards.push_str(&format!(
-            "<article class=\"guide-card\" id=\"record-{anchor}\" aria-labelledby=\"record-{anchor}-title\">\
-             <p class=\"eyebrow\">CANONICAL QUESTION / {id} / EDITION {edition}</p>\
-             <h3 id=\"record-{anchor}-title\"><a href=\"/research/{route_slug}\">{title}</a></h3>\
-             <p class=\"guide-summary\">{question}</p>\
-             <p class=\"world-note\">Status: <code>question={q_state}</code> | <code>editorial={ed_state}</code> | <code>evidence={ev_type}</code> | <code>execution={ex_state}</code> | <code>availability={avail}</code>. Primary discipline: {primary}. Checked {checked}.</p>\
-             <div class=\"action-links\"><a href=\"/research/{route_slug}\">Read record (HTML)</a><a href=\"/research/{route_slug}.md\">Markdown twin</a><a href=\"{disc_url}\">Open discussion</a></div>\
-             </article>",
+        rows.push_str(&format!(
+            "<li id=\"record-{anchor}\"><a href=\"/research/{route_slug}\">{title}</a> (<a href=\"/research/{route_slug}.md\">Markdown</a>) <code>{id}@{edition}; question={q_state}; editorial={ed_state}; evidence={ev_type}; execution={ex_state}; availability={avail}</code></li>",
             anchor = escape(&q.anchor),
             route_slug = escape(&route_slug),
             id = escape(&q.id),
             edition = escape(&q.edition),
             title = escape(&q.title),
-            question = escape(&q.question),
             q_state = escape(&q.question_state),
             ed_state = escape(&q.editorial_status),
             ev_type = escape(&q.evidence_type),
             ex_state = escape(&q.execution_state),
             avail = escape(&q.availability),
-            primary = escape(&q.disciplines.primary),
-            checked = escape(&q.last_source_check),
-            disc_url = escape(&q.discussion.url),
         ));
     }
 
@@ -718,11 +773,10 @@ pub fn render_questions_section(catalog: &ResearchQuestionsCatalog) -> String {
         "<section class=\"connection-step\" id=\"question-records\" aria-labelledby=\"question-records-title\">\
          <div class=\"section-heading\"><h2 id=\"question-records-title\">01b / Canonical question records (pilot)</h2><a class=\"small-link\" href=\"/research-questions.json\">Questions JSON</a></div>\
          <p>{}</p>\
-         <aside class=\"notice\" id=\"citation-and-disambiguation\"><h3>Citation rules and alias disambiguation</h3><p>{}</p>{disambiguation}</aside>\
-         <div class=\"guide-grid\">{cards}</div>\
-         </section>",
+         <aside class=\"notice\" id=\"citation-and-disambiguation\"><h3>Citation rules and alias disambiguation</h3><p>Pin canonical ID, edition and Git commit for citations. Qualify colliding legacy IDs.</p>{disambiguation}</aside>\
+         <p>Showing {shown} of {total} canonical questions, in catalog order. <a href=\"/research-search\">Search all records</a>. Full question text, sources and discussion are on each record.</p>\
+         <ul>{rows}</ul></section>",
         escape(&catalog.purpose),
-        escape(&catalog.id_policy),
     )
 }
 
@@ -1257,6 +1311,48 @@ mod tests {
                 ]
             }]
         })
+    }
+
+    #[test]
+    fn landing_preview_stays_bounded_as_the_catalog_grows() {
+        let mut sample = sample_questions();
+        let mut template = sample["questions"][0].clone();
+        for field in [
+            "typed_links",
+            "perspectives",
+            "source_notes",
+            "withdrawn_contributions",
+        ] {
+            template[field] = json!([]);
+        }
+        let mut questions = Vec::new();
+        for i in 0..35 {
+            let mut record = template.clone();
+            record["id"] = json!(format!("aciv:q:sample-{i}"));
+            record["anchor"] = json!(format!("sample-{i}"));
+            record["legacy_aliases"] = json!([]);
+            questions.push(record);
+        }
+        sample["questions"] = json!(questions);
+        let bytes = serde_json::to_vec(&sample).unwrap();
+        let catalog = parse_research_questions(&bytes).unwrap();
+        let landing = render_questions_section(&catalog);
+        assert!(landing.contains("Showing 4 of 35 canonical questions"));
+        assert_eq!(landing.matches("id=\"record-").count(), 4);
+        assert!(landing.len() <= 4096);
+        assert!(landing.contains("href=\"/research-search\""));
+        assert!(landing.contains("href=\"/research-questions.json\""));
+        assert!(!landing.contains("aciv:q:sample-34"));
+        let resolution = resolve_reference(&catalog, "aciv:q:sample-34");
+        let ReferenceResolution::Exact(last) = resolution else {
+            panic!("a record outside the preview must remain resolvable");
+        };
+        let html = render_question_html(last, &catalog).unwrap();
+        let md = render_question_markdown(last, &catalog);
+        assert!(html.contains("aciv:q:sample-34"));
+        assert!(md.contains("aciv:q:sample-34"));
+        assert!(html.contains(&escape(&last.discussion.url)));
+        assert!(md.contains(&md_url(&last.discussion.url)));
     }
 
     #[test]

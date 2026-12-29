@@ -15,8 +15,9 @@ use url::Url;
 
 use crate::library_pages::{BRAND_MARK, PRACTICE_STRIP, ResearchLibrary, allowed_sources_set};
 use crate::questions::{
-    AmbiguousAlias, ResearchQuestionsCatalog, check_research_site_url, check_url_against_allowlist,
-    md_inline, md_url, question_route_slug, validate_record_url, verify_unique_html_ids,
+    AmbiguousAlias, ResearchQuestionsCatalog, check_question_typed_link, check_research_site_url,
+    check_url_against_allowlist, md_inline, md_url, question_route_slug, validate_record_url,
+    verify_unique_html_ids,
 };
 use crate::sources::{ResearchSourcesCatalog, derives_from_roots};
 use crate::studies::ResearchStudiesCatalog;
@@ -96,6 +97,10 @@ const RAW_LABEL_CROSSWALK: &[(&str, &[&str])] = &[
         ],
     ),
     ("Cognitive science", &["aciv:lens:cognitive-and-behavioral"]),
+    (
+        "Network mathematics",
+        &["aciv:lens:computer-and-information-science"],
+    ),
     (
         "Computer science",
         &["aciv:lens:computer-and-information-science"],
@@ -676,7 +681,7 @@ pub fn build_research_graph(
         );
 
         for link in &q.typed_links {
-            check_url_against_allowlist(&link.url, &allowed_sources)?;
+            check_question_typed_link(q, link, questions, &allowed_sources)?;
             validate_record_url(&link.url)?;
             let target_id = if link.target_id.starts_with("study:") {
                 return Err(format!(
@@ -1717,12 +1722,44 @@ mod tests {
         let g1 = build_research_graph(&lib, &qs, &srcs, &sts).unwrap();
         let g2 = build_research_graph(&lib, &qs, &srcs, &sts).unwrap();
         assert_eq!(g1, g2);
-        assert_eq!(g1.counts.questions, 2);
+        assert_eq!(g1.counts.questions, 4);
         assert_eq!(g1.counts.dossiers, 5);
         assert_eq!(g1.counts.sources, 5);
         assert_eq!(g1.counts.studies, 11);
         assert_eq!(g1.counts.lenses, 6);
         assert_eq!(g1.counts.distinct_primary_sources, 5);
+
+        // Public methods proposals are open questions, never reviewed findings.
+        for (id, alias, evidence) in [
+            (
+                "aciv:q:swarm-independent-sources",
+                "methods:q08",
+                "synthetic_and_mechanics",
+            ),
+            (
+                "aciv:q:growing-room-connectivity",
+                "methods:q35",
+                "none_yet",
+            ),
+        ] {
+            let node = g1.nodes.iter().find(|n| n.id == id).unwrap();
+            assert_eq!(node.node_kind, "question");
+            assert_eq!(node.publication_scope, "public_site");
+            assert_eq!(node.editorial_status, "published");
+            assert_eq!(node.execution_state.as_deref(), Some("proposed"));
+            assert_eq!(node.evidence_state, evidence);
+            assert!(
+                g1.verified_aliases
+                    .iter()
+                    .any(|a| { a.alias == alias && a.canonical_id == id })
+            );
+        }
+        assert!(g1.edges.iter().any(|e| {
+            e.from == "aciv:q:swarm-independent-sources"
+                && e.to == "aciv:q:growing-room-connectivity"
+                && e.relation == "related_question"
+                && e.provenance_catalog == "research-questions.json"
+        }));
 
         // Study alias reconciled and present.
         assert!(g1.verified_aliases.iter().any(|a| {
@@ -1780,6 +1817,70 @@ mod tests {
         let md2 = render_graph_markdown(&g2);
         assert_eq!(md1, md2);
         assert!(md1.contains("Verified and ambiguous aliases"));
+    }
+
+    #[test]
+    fn related_question_routes_require_exact_public_canonical_targets() {
+        let (lib, qs, srcs, sts) = load_real_inputs();
+        crate::questions::verify_questions_against_allowlist(&qs, &lib).unwrap();
+        build_research_graph(&lib, &qs, &srcs, &sts).unwrap();
+
+        for (field, bad) in [
+            ("target_id", "aciv:q:unknown"),
+            ("target_id", "aciv:q:continuity"),
+            ("url", "/research/q-continuity"),
+            ("url", "/research/unlisted-draft"),
+            ("url", "/research/q-growing-room-connectivity#invented"),
+            ("relation", "reviewed_synthesis"),
+            ("publication_scope", "repository_only"),
+            ("editorial_status", "draft"),
+            ("target_status", "draft"),
+            ("target_availability", "repository_only"),
+            ("source_status", "draft"),
+            ("source_availability", "repository_only"),
+        ] {
+            let (_, mut invalid, _, _) = load_real_inputs();
+            let endpoint = field.starts_with("source_")
+                || (field.starts_with("target_") && field != "target_id");
+            if endpoint {
+                let id = if field.starts_with("target_") {
+                    "aciv:q:growing-room-connectivity"
+                } else {
+                    "aciv:q:swarm-independent-sources"
+                };
+                let record = invalid.questions.iter_mut().find(|q| q.id == id).unwrap();
+                match field {
+                    "target_status" | "source_status" => record.editorial_status = bad.into(),
+                    "target_availability" | "source_availability" => {
+                        record.availability = bad.into();
+                    }
+                    _ => unreachable!(),
+                }
+            } else {
+                let link = &mut invalid
+                    .questions
+                    .iter_mut()
+                    .find(|q| q.id == "aciv:q:swarm-independent-sources")
+                    .unwrap()
+                    .typed_links[0];
+                match field {
+                    "target_id" => link.target_id = bad.into(),
+                    "url" => link.url = bad.into(),
+                    "relation" => link.relation = bad.into(),
+                    "publication_scope" => link.publication_scope = bad.into(),
+                    "editorial_status" => link.editorial_status = bad.into(),
+                    _ => unreachable!(),
+                }
+            }
+            assert!(
+                crate::questions::verify_questions_against_allowlist(&invalid, &lib).is_err(),
+                "{field}={bad}"
+            );
+            assert!(
+                build_research_graph(&lib, &invalid, &srcs, &sts).is_err(),
+                "{field}={bad}"
+            );
+        }
     }
 
     #[test]

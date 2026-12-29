@@ -448,10 +448,9 @@ fn project(
         let lens_text: Vec<&str> = lens_ids
             .iter()
             .filter_map(|id| graph.lenses.iter().find(|lens| lens.id == *id))
-            .flat_map(|l| {
-                std::iter::once(l.pref_label.as_str())
-                    .chain(l.alt_labels.iter().map(String::as_str))
-            })
+            // Raw crosswalk labels belong to the records that actually use them.
+            // A shared lens is not evidence that every record covers each subfield.
+            .map(|l| l.pref_label.as_str())
             .collect();
         let text = normalize_text(
             &[
@@ -759,19 +758,31 @@ fn render_entry_points(search: &SearchIndex) -> String {
 
 pub fn render_landing_discovery(search: &SearchIndex) -> String {
     let c = &search.counts;
+    let reviewed_questions = search
+        .records
+        .iter()
+        .filter(|r| r.kind == "question" && r.status == "reviewed")
+        .count();
+    let published_questions = search
+        .records
+        .iter()
+        .filter(|r| r.kind == "question" && r.status == "published")
+        .count();
     let empty = if search.entry_points.is_empty() {
         "<p>No entry points yet.</p>"
     } else {
         ""
     };
     format!(
-        r#"<section class="discover" id="discover" aria-labelledby="discover-title">
+        r##"<section class="discover" id="discover" aria-labelledby="discover-title">
          <div class="section-heading"><h2 id="discover-title">Explore the collection</h2><a class="button" href="/research/search">Search and filter records</a></div>
-         <dl class="collection-stats"><div><dt>Questions</dt><dd>{questions}</dd></div><div><dt>Dossiers</dt><dd>{dossiers}</dd></div><div><dt>Source notes</dt><dd>{sources}</dd></div><div><dt>Studies</dt><dd>{studies}</dd></div></dl>
-         <p class="world-note">Catalog records only. Studies include proposals. Source notes may share evidence.</p>
+         <dl class="collection-stats"><div><dt>Canonical questions</dt><dd>{questions}</dd></div><div><dt>Dossiers</dt><dd>{dossiers}</dd></div><div><dt>Source notes</dt><dd>{sources}</dd></div><div><dt>Studies</dt><dd>{studies}</dd></div></dl>
+         <p class="world-note">Canonical questions: {reviewed_questions} reviewed, {published_questions} published. Published questions include open methods proposals, not additional papers or established findings. The <a href="#methods">separate methods guide</a> contains proposals not all represented in this catalog. Studies include proposals. Source notes may share evidence.</p>
          {empty}
-         </section>"#,
+         </section>"##,
         questions = c.questions,
+        reviewed_questions = reviewed_questions,
+        published_questions = published_questions,
         dossiers = c.dossiers,
         sources = c.sources,
         studies = c.studies,
@@ -1207,6 +1218,32 @@ mod tests {
     }
 
     #[test]
+    fn shared_lens_does_not_copy_unrelated_raw_labels_into_search_text() {
+        let mut graph = synthetic(4, 1);
+        graph.lenses[0].pref_label = "Computer and information science".into();
+        graph.lenses[0].alt_labels = vec!["Network mathematics".into()];
+        let mut extra = BTreeMap::new();
+        extra.insert(
+            "aciv:x:00000".to_owned(),
+            Details {
+                words: "Network mathematics".into(),
+                ..Details::default()
+            },
+        );
+        let result = project(&graph, extra).unwrap();
+        let records = &result.search.records;
+        assert!(records[0].text.contains("network mathematics"));
+        assert!(records[1..].iter().all(|r| !r.text.contains("math")));
+        assert!(
+            records
+                .iter()
+                .all(|r| r.text.contains("computer and information science"))
+        );
+        assert_eq!(result.search.facets.lens[0].count, records.len());
+        assert_eq!(graph.lenses[0].alt_labels, vec!["Network mathematics"]);
+    }
+
+    #[test]
     fn alias_lookup_text_and_markdown_urls_are_present() {
         let discovery = build_discovery(&synthetic(5, 2)).unwrap();
         let zero = discovery
@@ -1414,6 +1451,8 @@ mod tests {
             discovery.search.counts.records
         )));
         assert!(landing.contains(&format!("<dd>{}</dd>", discovery.search.counts.studies)));
+        assert!(landing.contains("Canonical questions: 2 reviewed, 2 published."));
+        assert!(landing.contains("not additional papers or established findings"));
         assert!(
             html.contains("rel=\"alternate\" type=\"text/markdown\" href=\"/research/search.md\"")
         );
