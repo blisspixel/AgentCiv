@@ -2,6 +2,8 @@
 
 This version is in source. Continue using the [v0.1.10 downloads](NATIVE_RELEASE_V0_1_10.md) until the next publication is verified.
 
+The candidate lockfile also updates `keyring-core` from 1.1.0 to 1.1.1. The source notice inventory covers the same lockfile. The Python host changes, studio packs and local research reader remain checkout features.
+
 ## What to check
 
 - Board can resume in base mode when a later page cannot validate a prefix, including after a restart during the rebuild. Test a later refusal separately from a first-page refusal. The bounds on requests and history still apply.
