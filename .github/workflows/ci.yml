@@ -632,23 +632,14 @@ jobs:
           version: ${{ matrix.second }}
 
   # Three macOS jobs share native builds across five blocking Python runs.
-  python-macos:
-    name: Python ${{ matrix.python-version }}${{ matrix.second && format(' + {0}', matrix.second) || '' }} on ${{ matrix.os }}
+  # Fixed job names (no matrix) so a job-level skip still reports the
+  # original check names. A skipped matrix job would emit the unevaluated
+  # template instead of "Python 3.11 + 3.12 on macos-latest" and similar.
+  python-macos-311:
+    name: Python 3.11 + 3.12 on macos-latest
     needs: changes
     if: needs.changes.outputs.macos == 'true'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest
-            python-version: "3.11"
-            second: "3.12"
-          - os: macos-latest
-            python-version: "3.13"
-            second: "3.14"
-          - os: macos-latest
-            python-version: "3.15"
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -659,17 +650,60 @@ jobs:
       - name: Prepare native tools for the Python integration tests
         id: native
         run: cargo build --locked -p agentciv-host -p agentciv-reader -p agentciv-archive
-      - name: Test Python ${{ matrix.python-version }}
+      - name: Test Python 3.11
         uses: ./.github/actions/test-python
         with:
-          version: ${{ matrix.python-version }}
-      # A failure on the first version still fails the job. Run the second
-      # whenever the shared build succeeded so both results stay visible.
-      - name: Test Python ${{ matrix.second }}
-        if: ${{ !cancelled() && steps.native.outcome == 'success' && matrix.second }}
+          version: "3.11"
+      - name: Test Python 3.12
+        if: ${{ !cancelled() && steps.native.outcome == 'success' }}
         uses: ./.github/actions/test-python
         with:
-          version: ${{ matrix.second }}
+          version: "3.12"
+
+  python-macos-313:
+    name: Python 3.13 + 3.14 on macos-latest
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the current stable Rust toolchain
+        shell: bash
+        run: bash .github/scripts/install-rust-toolchain.sh
+      - name: Prepare native tools for the Python integration tests
+        id: native
+        run: cargo build --locked -p agentciv-host -p agentciv-reader -p agentciv-archive
+      - name: Test Python 3.13
+        uses: ./.github/actions/test-python
+        with:
+          version: "3.13"
+      - name: Test Python 3.14
+        if: ${{ !cancelled() && steps.native.outcome == 'success' }}
+        uses: ./.github/actions/test-python
+        with:
+          version: "3.14"
+
+  python-macos-315:
+    name: Python 3.15 on macos-latest
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the current stable Rust toolchain
+        shell: bash
+        run: bash .github/scripts/install-rust-toolchain.sh
+      - name: Prepare native tools for the Python integration tests
+        id: native
+        run: cargo build --locked -p agentciv-host -p agentciv-reader -p agentciv-archive
+      - name: Test Python 3.15
+        uses: ./.github/actions/test-python
+        with:
+          version: "3.15"
 
   # Omarchy is Arch Linux with mise-managed languages and rustup. The job takes the current
   # archlinux:latest image and pacman installs current rolling packages, as an Omarchy machine would. Tests run as an
@@ -1069,7 +1103,13 @@ jobs:
   # that was selected to run fails or is cancelled.
   macos-coverage:
     name: macOS coverage
-    needs: [changes, installer-unix-macos, python-macos, rust-macos]
+    needs:
+      - changes
+      - installer-unix-macos
+      - python-macos-311
+      - python-macos-313
+      - python-macos-315
+      - rust-macos
     if: always() && needs.changes.result == 'success'
     runs-on: ubuntu-24.04
     steps:
@@ -1078,11 +1118,13 @@ jobs:
           set -eu
           macos='${{ needs.changes.outputs.macos }}'
           installer='${{ needs.installer-unix-macos.result }}'
-          python='${{ needs.python-macos.result }}'
+          python311='${{ needs.python-macos-311.result }}'
+          python313='${{ needs.python-macos-313.result }}'
+          python315='${{ needs.python-macos-315.result }}'
           rust='${{ needs.rust-macos.result }}'
-          echo "macos=${macos} installer=${installer} python=${python} rust=${rust}"
+          echo "macos=${macos} installer=${installer} python311=${python311} python313=${python313} python315=${python315} rust=${rust}"
           if [ "$macos" != "true" ]; then
-            for result in "$installer" "$python" "$rust"; do
+            for result in "$installer" "$python311" "$python313" "$python315" "$rust"; do
               if [ "$result" != "skipped" ] && [ "$result" != "success" ]; then
                 echo "macOS was not selected but a macOS job result was ${result}." >&2
                 exit 1
@@ -1090,7 +1132,7 @@ jobs:
             done
             exit 0
           fi
-          for result in "$installer" "$python" "$rust"; do
+          for result in "$installer" "$python311" "$python313" "$python315" "$rust"; do
             if [ "$result" != "success" ]; then
               echo "macOS coverage was required but a macOS job result was ${result}." >&2
               exit 1
