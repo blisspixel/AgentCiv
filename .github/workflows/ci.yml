@@ -147,13 +147,82 @@ jobs:
 
   installer-unix:
     name: Unix installer on ${{ matrix.os }}
-    needs: changes
-    if: needs.changes.outputs.macos == 'true' || matrix.os != 'macos-26'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, macos-26]
+        os: [ubuntu-26.04]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the current stable Rust toolchain
+        shell: bash
+        run: bash .github/scripts/install-rust-toolchain.sh
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15'
+      - name: Check native shell syntax and offline behavior
+        run: |
+          sh -n install.sh
+          bash -n install.sh
+          sh -n installers/test-install.sh
+          sh -n installers/smoke-install.sh
+          bash -n .github/scripts/install-rust-toolchain.sh
+          sh -n .githooks/commit-msg
+          sh installers/test-install.sh
+          python -m unittest discover -s installers -p 'test_release_workflows.py' -v
+      - name: Install Linux coverage and check shell lint
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends kcov shellcheck
+          kcov --version
+          shellcheck --version
+          shellcheck --shell=sh install.sh installers/test-install.sh installers/smoke-install.sh .githooks/commit-msg
+          shellcheck --shell=bash .github/scripts/install-rust-toolchain.sh
+      - name: Install and remove real tools from the clean checkout
+        run: |
+          set -eu
+          sh install.sh --from-source --with-host-tools --prefix "$RUNNER_TEMP/agentciv-source"
+          for tool in agentciv-archive agentciv-reader agentciv-host agentciv-conformance; do
+            "$RUNNER_TEMP/agentciv-source/bin/$tool" --version
+            "$RUNNER_TEMP/agentciv-source/bin/$tool" --help
+          done
+          "$RUNNER_TEMP/agentciv-source/bin/agentciv-archive" demo
+          sh install.sh --uninstall --prefix "$RUNNER_TEMP/agentciv-source"
+          test ! -e "$RUNNER_TEMP/agentciv-source"
+      - name: Require at least 80 percent native installer line coverage
+        if: runner.os == 'Linux'
+        run: |
+          export AGENTCIV_COVERAGE_DIR="$PWD/installer-coverage"
+          sh installers/test-install.sh
+          kcov --merge "$PWD/installer-coverage/merged" "$PWD"/installer-coverage/case-*
+          python - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          lines = {}
+          for report in Path('installer-coverage/merged').rglob('cobertura.xml'):
+              for cls in ET.parse(report).iter('class'):
+                  if Path(cls.attrib.get('filename', '')).name != 'install.sh':
+                      continue
+                  for line in cls.findall('./lines/line'):
+                      number, hits = int(line.attrib['number']), int(line.attrib['hits'])
+                      lines[number] = max(lines.get(number, 0), hits)
+          if not lines:
+              raise SystemExit('installer coverage missing')
+          fraction = sum(hits > 0 for hits in lines.values()) / len(lines)
+          print(f'Installer line coverage: {fraction:.2%}')
+          if fraction < 0.80:
+              raise SystemExit('installer coverage below 80 percent')
+          PY
+
+  # Same checks as installer-unix, gated so required check names still report when skipped.
+  installer-unix-macos:
+    name: Unix installer on macos-26
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -534,15 +603,43 @@ jobs:
 
   python-platforms:
     name: Python ${{ matrix.python-version }}${{ matrix.second && format(' + {0}', matrix.second) || '' }} on ${{ matrix.os }}
-    needs: changes
-    if: needs.changes.outputs.macos == 'true' || matrix.os != 'macos-latest'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-latest]
         python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
-        # Three macOS jobs share native builds across five blocking Python runs.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the current stable Rust toolchain
+        shell: bash
+        run: bash .github/scripts/install-rust-toolchain.sh
+      - name: Prepare native tools for the Python integration tests
+        id: native
+        run: cargo build --locked -p agentciv-host -p agentciv-reader -p agentciv-archive
+      - name: Test Python ${{ matrix.python-version }}
+        uses: ./.github/actions/test-python
+        with:
+          version: ${{ matrix.python-version }}
+      # A failure on the first version still fails the job. Run the second
+      # whenever the shared build succeeded so both results stay visible.
+      - name: Test Python ${{ matrix.second }}
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && matrix.second }}
+        uses: ./.github/actions/test-python
+        with:
+          version: ${{ matrix.second }}
+
+  # Three macOS jobs share native builds across five blocking Python runs.
+  python-macos:
+    name: Python ${{ matrix.python-version }}${{ matrix.second && format(' + {0}', matrix.second) || '' }} on ${{ matrix.os }}
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
         include:
           - os: macos-latest
             python-version: "3.11"
@@ -635,13 +732,11 @@ jobs:
 
   rust-platforms:
     name: Rust on ${{ matrix.os }}
-    needs: changes
-    if: needs.changes.outputs.macos == 'true' || matrix.os != 'macos-latest'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -712,6 +807,92 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reader-repair-evidence-${{ matrix.os }}
+          path: |
+            .agents/repair-python-ci/report.json
+            .agents/repair-python-ci/study-originals.json
+            .agents/repair-python-ci/challenge-originals.json
+            .agents/repair-rust-ci/report.json
+            .agents/repair-rust-ci/study-originals.json
+            .agents/repair-rust-ci/challenge-originals.json
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 7
+
+  rust-macos:
+    name: Rust on macos-latest
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the current stable Rust toolchain
+        shell: bash
+        run: bash .github/scripts/install-rust-toolchain.sh
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - name: Lint Rust
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test Rust
+        run: cargo test --workspace --locked
+      - name: Test the thin Rust SDK examples and pq-seal support
+        run: |
+          cargo test -p agentciv-commons --all-targets --locked
+          cargo test -p agentciv-commons --all-targets --all-features --locked
+      - name: Smoke the standalone Board without a profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo run --quiet --locked -p agentciv-board --features pq-seal -- --version --json | jq -e '.client == "agentciv-board" and .composite_request_signing == true'
+          cargo run --quiet --locked -p agentciv-board --features pq-seal -- commands --json | jq -e '.command == "commands" and any(.commands[]; .name == "digest")'
+      - name: Walk raw HTTP against both loopback hosts
+        run: python examples/http-commons/walk.py
+      - name: Exercise paginated reader plans against both hosts
+        run: |
+          python examples/participants/reader_collaboration.py --host python --output .agents/reader-python-ci
+          python examples/participants/reader_collaboration.py --host rust --output .agents/reader-rust-ci
+      - name: Discover permitted offers and revalidate return after access changes
+        run: |
+          python examples/participants/discovery.py --host python --output .agents/discovery-python-ci
+          python examples/participants/discovery.py --host rust --output .agents/discovery-rust-ci
+      - name: Exercise exact-parent repair and independently inspect its evidence
+        run: |
+          python examples/participants/reader_collaboration.py --host python --condition repair --output .agents/repair-python-ci
+          python examples/participants/reader_evidence.py --package .agents/repair-python-ci
+          python examples/participants/reader_collaboration.py --host rust --condition repair --output .agents/repair-rust-ci
+          python examples/participants/reader_evidence.py --package .agents/repair-rust-ci
+      - name: Reproduce retained repair evidence without a host
+        run: |
+          python examples/participants/reader_evidence.py --package conformance/evidence/reader-repair-2026-10-08/python
+          python examples/participants/reader_evidence.py --package conformance/evidence/reader-repair-2026-10-08/rust
+      - name: Exercise recurring gatherings against both hosts
+        run: |
+          python examples/participants/gathering.py --host python --output .agents/gathering-python-ci
+          python examples/participants/gathering.py --host rust --output .agents/gathering-rust-ci
+      - name: Exercise a scripted offline handoff after host restart
+        run: python examples/inheritance/harness.py --source host --output .agents/inheritance-ci
+      - name: Exercise scripted stock handoffs against both hosts
+        run: |
+          python examples/participants/mock_collaboration.py --host python --output .agents/mock-python-ci
+          python examples/participants/mock_collaboration.py --host rust --output .agents/mock-rust-ci
+      - name: Install the optional cryptography package so the Python host verifies signed requests
+        run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
+      - name: Validate visibility, lifecycle, and signed requests against both hosts
+        run: python examples/http-commons/validate.py --output local-validation.json
+      - name: Preserve public validation reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: local-validation-macos-latest
+          path: local-validation.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve explicitly selected repair evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reader-repair-evidence-macos-latest
           path: |
             .agents/repair-python-ci/report.json
             .agents/repair-python-ci/study-originals.json
@@ -888,7 +1069,7 @@ jobs:
   # that was selected to run fails or is cancelled.
   macos-coverage:
     name: macOS coverage
-    needs: [changes, installer-unix, python-platforms, rust-platforms]
+    needs: [changes, installer-unix-macos, python-macos, rust-macos]
     if: always() && needs.changes.result == 'success'
     runs-on: ubuntu-24.04
     steps:
@@ -896,24 +1077,25 @@ jobs:
         run: |
           set -eu
           macos='${{ needs.changes.outputs.macos }}'
-          installer='${{ needs.installer-unix.result }}'
-          python='${{ needs.python-platforms.result }}'
-          rust='${{ needs.rust-platforms.result }}'
+          installer='${{ needs.installer-unix-macos.result }}'
+          python='${{ needs.python-macos.result }}'
+          rust='${{ needs.rust-macos.result }}'
           echo "macos=${macos} installer=${installer} python=${python} rust=${rust}"
-          for result in "$installer" "$python" "$rust"; do
-            if [ "$result" = "failure" ] || [ "$result" = "cancelled" ]; then
-              echo "A dependent platform job failed or was cancelled." >&2
-              exit 1
-            fi
-          done
-          if [ "$macos" = "true" ]; then
+          if [ "$macos" != "true" ]; then
             for result in "$installer" "$python" "$rust"; do
-              if [ "$result" != "success" ]; then
-                echo "macOS coverage was required but a dependent job result was ${result}." >&2
+              if [ "$result" != "skipped" ] && [ "$result" != "success" ]; then
+                echo "macOS was not selected but a macOS job result was ${result}." >&2
                 exit 1
               fi
             done
+            exit 0
           fi
+          for result in "$installer" "$python" "$rust"; do
+            if [ "$result" != "success" ]; then
+              echo "macOS coverage was required but a macOS job result was ${result}." >&2
+              exit 1
+            fi
+          done
 
   # No Rust and no package install: this job reads commit metadata and the pull
   # request event only. The pull request text reaches the script through
