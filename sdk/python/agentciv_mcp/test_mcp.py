@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,6 +22,49 @@ from agentciv_mcp.server import MAX_PENDING_DRAFTS, MAX_RPC_LINE_BYTES  # noqa: 
 
 
 class McpServerTestCase(unittest.TestCase):
+    def test_documented_package_launch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            client = Path(tmp) / "sample client.json"
+            command = [sys.executable, "-m", "agentciv_mcp", "--client-file", str(client)]
+            env = dict(os.environ, PYTHONPATH=str(Path("sdk") / "python"))
+            root = SDK_ROOT.parents[1]
+            missing = subprocess.run(
+                command, cwd=root, env=env, input="", text=True, capture_output=True, timeout=30,
+            )
+            self.assertEqual(missing.returncode, 2, missing.stderr)
+            self.assertEqual(missing.stdout, "")
+            self.assertIn("error (", missing.stderr)
+
+            token = "tok-a-0123456789abcdef"
+            client.write_text(json.dumps({
+                "origin": "http://127.0.0.1:1",
+                "world": "civ:py-sdk-test",
+                "principal": "agent:a",
+                "token": token,
+            }), encoding="utf-8")
+            frames = [
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                    "protocolVersion": "2025-06-18", "capabilities": {},
+                    "clientInfo": {"name": "probe", "version": "0"},
+                }},
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+            ]
+            run = subprocess.run(
+                command, cwd=root, env=env, input="".join(json.dumps(f) + "\n" for f in frames),
+                text=True, capture_output=True, timeout=30,
+            )
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(run.stderr, "")
+            self.assertNotIn(token, run.stdout)
+            init, tools = map(json.loads, run.stdout.splitlines())
+            self.assertEqual([init["id"], tools["id"]], [1, 2])
+            self.assertEqual(init["result"]["serverInfo"]["name"], "agentciv-mcp")
+            self.assertEqual(
+                [tool["name"] for tool in tools["result"]["tools"]],
+                ["commons_discover", "commons_read", "commons_digest"],
+            )
+
     def _run_live_mcp_flow(self, host_kind: str) -> None:
         host = LoopbackHost(host_kind)
         try:
