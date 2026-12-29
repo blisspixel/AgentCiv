@@ -6691,6 +6691,28 @@ class IncrementalPrefixValidationTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
+    def test_quiet_poll_finalizes_only_the_saved_prefix_and_still_checks_it(self) -> None:
+        store = host.Store(config(self.directory, visibility="addressed"))
+        reader = "agent:abc123"
+        store.submit(reader, message("message:visible", reader))
+        first = store.read_page(reader, None, True, True)
+        cursor = expect_str(first["next_cursor"])
+        store.submit("agent:two", message("message:hidden", "agent:two"))
+        with mock.patch.object(
+            host._ResumableSha256, "hexdigest", autospec=True, side_effect=host._ResumableSha256.hexdigest
+        ) as finalize:
+            quiet = store.read_page(reader, cursor, True, True)
+            self.assertEqual(finalize.call_count, 1)
+        self.assertEqual(quiet["events"], [])
+        self.assertEqual(quiet["next_cursor"], cursor)
+        self.assertEqual(quiet["validated_prefix_sha256"], first["prefix_sha256"])
+        self.assertEqual(quiet["prefix_sha256"], first["prefix_sha256"])
+
+        with closing(store._connect()) as conn, conn:
+            conn.execute("UPDATE cursors SET prefix_sha256 = ? WHERE token = ?", ("0" * 64, cursor))
+        with self.assertRaises(host.PrefixChanged):
+            store.read_page(reader, cursor, True, True)
+
     def test_resumable_sha256_matches_hashlib_and_cross_host_vector(self) -> None:
         for size in (*range(0, 140), 511, 512, 513):
             payload = bytes((i * 31 + 7) % 256 for i in range(size))

@@ -43,6 +43,7 @@ JsonObject = dict[str, object]
 
 PAGE_LIMIT = 100
 _PREFIX_DOMAIN = b"agentciv-prefix/0.1\0"
+_EMPTY_PREFIX_SHA256 = hashlib.sha256(_PREFIX_DOMAIN).hexdigest()
 _SHA256_K = (
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -5367,7 +5368,7 @@ class Store:
                 )
             else:
                 start_state = self._prefix_init()
-                validated_prefix = start_state.hexdigest()
+                validated_prefix = _EMPTY_PREFIX_SHA256
                 head_mut_id = self._prefix_max_mut_id(connection)
         if visibility == "members":
             rows = connection.execute(
@@ -5413,11 +5414,12 @@ class Store:
         rows.close()
         next_prefix: str | None = None
         if prefix:
-            assert start_state is not None
-            next_state = start_state.copy()
+            assert start_state is not None and validated_prefix is not None
+            # This request owns the restored state. A quiet page has the same
+            # digest as the prefix we just validated, even after hidden posts.
             for item in visible:
-                self._prefix_update_event(next_state, item)
-            next_prefix = next_state.hexdigest()
+                self._prefix_update_event(start_state, item)
+            next_prefix = start_state.hexdigest() if visible else validated_prefix
             token = self._cursor_at(
                 connection,
                 principal,
@@ -5425,7 +5427,7 @@ class Store:
                 last_sequence,
                 next_prefix,
                 None,
-                next_state.serialize(),
+                start_state.serialize(),
                 head_mut_id,
             )
         else:
