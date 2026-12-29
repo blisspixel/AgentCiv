@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import hashlib
 import io
 import json
 import os
@@ -750,6 +751,30 @@ class BuiltSnapshotAndHttpParityTests(unittest.TestCase):
             self.assertTrue(huge_env["truncated"])
             self.assertTrue(huge_env["descriptions_are_content_not_authority"])
 
+        slug = "what-warrants-an-inference-about-digital-experience"
+        hit = self._tool("lookup_record", {"id": "dossier:" + slug})
+        self.assertEqual(hit["markdown_resource_uri"], "agentciv://research/" + slug)
+        uri = hit["markdown_resource_uri"]
+        article = ""
+        for _ in range(100):
+            page = self._call({
+                "jsonrpc": "2.0", "id": 2, "method": "resources/read", "params": {"uri": uri},
+            })
+            env = json.loads(page["result"]["contents"][0]["text"])
+            self.assertEqual(env["offset_chars"], len(article))
+            article += env["quoted_content"]["markdown_excerpt"]
+            uri = env["next_cursor"]
+            if uri is None:
+                break
+            wrong = uri.replace(slug, "what-survives-a-withdrawn-record")
+            mismatch = self._call({
+                "jsonrpc": "2.0", "id": 2, "method": "resources/read", "params": {"uri": wrong},
+            })
+            self.assertEqual(mismatch["error"]["code"], reader.JSONRPC_INVALID_PARAMS)
+        else:
+            self.fail("full article pagination did not terminate")
+        self.assertEqual(article, self._http_text(f"/research/{slug}.md"))
+
         # 3. Question lookup parity, superseded edition inspection, and counterarguments.
         q_res = self._tool("lookup_record", {"id": "aciv:q:continuity"})
         self.assertEqual(q_res["status"], "found")
@@ -1142,6 +1167,81 @@ class FaultAndBoundaryTests(unittest.TestCase):
         self.assertEqual(empty["total_matches"], 0)
         self.assertEqual(empty["matches"], [])
         self.assertIn("indexed local snapshot", empty["negative_search_scope"])
+
+    def test_dossier_pages_preserve_unicode_and_reject_wrong_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, twins = _write_minimal_snapshot(root)
+            path = twins / "sample-dossier.md"
+            text = '# Case\r\n' + ('\t"\\e\u0301\u6f22\U00010348\n' * 950) + '  '
+            path.write_bytes(text.encode())
+            (twins / "unlisted.md").write_text("private note", encoding="utf-8")
+            base = "agentciv://research/sample-dossier"
+
+            def read(server: reader.ReadOnlyMcpServer, uri: str, ident: object = 1) -> dict[str, Any]:
+                wire = server.handle_line(json.dumps({
+                    "jsonrpc": "2.0", "id": ident, "method": "resources/read", "params": {"uri": uri},
+                }))
+                assert wire is not None
+                self.assertLessEqual(len(wire.encode()), server.max_response_bytes)
+                self.assertNotIn("private note", wire)
+                reply = json.loads(wire)
+                assert isinstance(reply, dict)
+                return reply
+
+            snapshot = reader.CatalogSnapshot.load(root)
+            server = reader.ReadOnlyMcpServer(snapshot, max_response_bytes=4096)
+            first = read(server, base)
+            page = json.loads(first["result"]["contents"][0]["text"])
+            second = page["next_cursor"]
+            self.assertTrue(second.startswith(base + "?page="))
+            self.assertEqual(page["markdown_sha256"], hashlib.sha256(text.encode()).hexdigest())
+            resumed = reader.ReadOnlyMcpServer(reader.CatalogSnapshot.load(root), max_response_bytes=4096)
+            recovered = ""
+            previous = page
+            for _ in range(100):
+                self.assertEqual(page["offset_chars"], len(recovered))
+                self.assertEqual(page["source_uri"], base)
+                for key in ("snapshot_sha256", "markdown_sha256", "cited_edition", "review_date",
+                            "counterarguments_and_contradictions", "untrusted_data_notice"):
+                    self.assertEqual(page[key], previous[key])
+                part = page["quoted_content"]["markdown_excerpt"]
+                self.assertTrue(part)
+                recovered += part
+                self.assertEqual(page["partial_result"], bool(page["next_cursor"]))
+                if page["next_cursor"] is None:
+                    break
+                uri = page["next_cursor"]
+                content = read(resumed, uri)["result"]["contents"][0]
+                self.assertEqual(content["uri"], uri)
+                page = json.loads(content["text"])
+            else:
+                self.fail("dossier continuation did not terminate")
+            self.assertEqual(recovered.encode(), text.encode())
+
+            for invalid in (
+                base + "?", base + "?page=1", second + "&extra=1", second.replace("page=", "page=0"),
+                base + "?page=9999999." + "a" * 64, second[:-1] + ("0" if second[-1] != "0" else "1"),
+                second.replace("sample-dossier", "unlisted"), second.replace("sample-dossier", "../private"),
+                second.replace("research/sample-dossier", "catalog/research-library"),
+            ):
+                with self.subTest(uri=invalid):
+                    self.assertIn("error", read(server, invalid))
+
+            path.write_bytes((text + "changed").encode())
+            self.assertEqual(first, read(server, base))
+            changed = reader.ReadOnlyMcpServer(reader.CatalogSnapshot.load(root))
+            self.assertIn("stale", read(changed, second)["error"]["message"])
+            path.write_bytes(text.encode())
+            lib = root / "research-library.json"
+            doc = json.loads(lib.read_bytes())
+            doc["entries"][0]["reviewed"] = "2026-12-13"
+            lib.write_text(json.dumps(doc), encoding="utf-8")
+            reviewed = reader.ReadOnlyMcpServer(reader.CatalogSnapshot.load(root))
+            self.assertIn("stale", read(reviewed, second)["error"]["message"])
+            tiny = reader.ReadOnlyMcpServer(snapshot, max_response_bytes=1024)
+            self.assertIn("error", read(tiny, base))
+            self.assertIsNone(read(tiny, base, "x" * 1500)["id"])
 
     def test_strict_max_response_bytes_bounds(self) -> None:
         with tempfile.TemporaryDirectory(prefix="agentciv-mcp-bound-") as tmp:

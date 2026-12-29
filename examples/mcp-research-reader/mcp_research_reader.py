@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 from datetime import date
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -416,6 +417,8 @@ class CatalogItem:
                 _snippet_copy(self.quoted_content) if snippet_only else self.quoted_content
             ),
         }
+        if self.kind == "dossier":
+            envelope["markdown_resource_uri"] = self.uri
         if self.lenses:
             envelope["lenses"] = list(self.lenses)
         if age_days > stale_after_days:
@@ -716,6 +719,13 @@ class CatalogSnapshot:
         changes_source_file: str | None,
         invitations_doc: dict[str, Any] | None,
     ) -> None:
+        # Bind continuations to the entire loaded public view, including review
+        # metadata and all twins. A fresh process on the same view can resume.
+        digest = hashlib.sha256()
+        for item in sorted(items, key=lambda i: i.uri):
+            record = (item.uri, item.source_file, item.quoted_content)
+            digest.update(json.dumps(record, sort_keys=True, separators=(",", ":")).encode())
+        self.snapshot_sha256 = digest.hexdigest()
         self.items: list[CatalogItem] = items
         self.by_uri: dict[str, CatalogItem] = {item.uri: item for item in items}
         self.searchable: list[CatalogItem] = [
@@ -3015,6 +3025,8 @@ class ReadOnlyMcpServer:
             return None
 
         try:
+            if method == "resources/read":
+                return self._read_resource(req_id, (params or {}).get("uri"))
             result, list_offset = self._dispatch(method, params or {})
         except ParamsError as exc:
             return self._error(req_id, JSONRPC_INVALID_PARAMS, str(exc))
@@ -3062,6 +3074,86 @@ class ReadOnlyMcpServer:
             ensure_ascii=True,
             separators=(",", ":"),
         )
+
+    def _read_resource(self, req_id: object, uri: object) -> str:
+        if not isinstance(uri, str) or not uri:
+            raise ParamsError("uri parameter must be a non-empty string")
+        if "\\" in uri or ".." in uri or "\x00" in uri or not uri.startswith("agentciv://"):
+            raise ResourceMissingError("Resource URI is not present in this allowlisted catalog snapshot")
+        base, marker, cursor = uri.partition("?")
+        item = self.snapshot.by_uri.get(base)
+        if item is None or (marker and item.kind != "dossier"):
+            raise ResourceMissingError("Resource URI is not present in this allowlisted catalog snapshot")
+        envelope = self.snapshot.read_resource_envelope(
+            base, as_of=self.as_of, stale_after_days=self.stale_after_days
+        )
+        assert envelope is not None
+        entry: dict[str, str] = {"uri": uri, "mimeType": "application/json"}
+        result = {"contents": [entry]}
+        if item.kind != "dossier":
+            entry["text"] = json.dumps(envelope, ensure_ascii=True, indent=2)
+            return self._encode_bounded_result(req_id, "resources/read", result)
+
+        quoted = envelope["quoted_content"]
+        assert isinstance(quoted, dict)
+        text = quoted["markdown_twin"]
+        assert isinstance(text, str)
+        snapshot = self.snapshot.snapshot_sha256
+
+        def page_cursor(position: int) -> str:
+            # Detect stale snapshots, changed offsets and cross-dossier mixups.
+            # This checksum grants no authority. Only by_uri selects content.
+            tag = hashlib.sha256(f"{snapshot}:{base}:{position}".encode()).hexdigest()
+            return f"page={position}.{tag}"
+
+        start = 0
+        if marker:
+            match = re.fullmatch(r"page=([1-9][0-9]{0,6})[.][a-f0-9]{64}", cursor)
+            if not match or (start := int(match[1])) >= len(text) or cursor != page_cursor(start):
+                raise ParamsError("Invalid or stale dossier continuation. Restart from the base URI.")
+
+        envelope.update(
+            snapshot_sha256=snapshot,
+            markdown_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            offset_chars=start,
+        )
+        # Measure both JSON layers, including escapes, request id and the next
+        # URI. Slice Unicode code points only. Never trim source whitespace.
+        metadata = {key: value for key, value in quoted.items() if key != "markdown_twin"}
+        remaining = len(text) - start
+        count = min(remaining, self.max_response_bytes)
+        while True:
+            end = start + count
+            more = end < len(text)
+            if start or more or not metadata:
+                envelope.update(
+                    partial_result=more,
+                    truncated=more,
+                    next_cursor=f"{base}?{page_cursor(end)}" if more else None,
+                    quoted_content={
+                        **metadata,
+                        ("markdown_excerpt" if start or more else "markdown_twin"): text[start:end],
+                    },
+                )
+            entry["text"] = json.dumps(envelope, ensure_ascii=True, separators=(",", ":"))
+            wire = json.dumps(
+                {"jsonrpc": "2.0", "id": req_id, "result": result},
+                ensure_ascii=True, separators=(",", ":"),
+            )
+            if len(wire) <= self.max_response_bytes:
+                return wire
+            if count <= 1:
+                if metadata:
+                    # Keep the full provenance envelope even under a tight cap.
+                    envelope["catalog_fields_omitted"] = True
+                    metadata = {}
+                    count = min(remaining, self.max_response_bytes)
+                    continue
+                error = self._error(req_id, JSONRPC_INVALID_PARAMS, "Dossier metadata exceeds response budget")
+                return error if len(error) <= self.max_response_bytes else self._error(
+                    None, JSONRPC_INVALID_REQUEST, "Request id exceeds response budget"
+                )
+            count //= 2
 
     def _bound_resource_read(self, req_id: object, result: dict[str, Any]) -> str:
         contents = result["contents"]
@@ -3513,31 +3605,6 @@ class ReadOnlyMcpServer:
             return (
                 self.snapshot.list_resources(cursor=raw_cursor, page_size=self.page_size),
                 _parse_cursor(raw_cursor),
-            )
-        if method == "resources/read":
-            uri = params.get("uri")
-            if not isinstance(uri, str) or not uri:
-                raise ParamsError("uri parameter must be a non-empty string")
-            if "\\" in uri or ".." in uri or "\x00" in uri or not uri.startswith("agentciv://"):
-                raise ResourceMissingError("Resource URI is not present in this allowlisted catalog snapshot")
-            envelope = self.snapshot.read_resource_envelope(
-                uri,
-                as_of=self.as_of,
-                stale_after_days=self.stale_after_days,
-            )
-            if envelope is None:
-                raise ResourceMissingError("Resource URI is not present in this allowlisted catalog snapshot")
-            return (
-                {
-                    "contents": [
-                        {
-                            "uri": uri,
-                            "mimeType": "application/json",
-                            "text": json.dumps(envelope, ensure_ascii=True, indent=2),
-                        }
-                    ]
-                },
-                0,
             )
         if method == "tools/list":
             return {"tools": self._tool_definitions()}, 0
