@@ -85,6 +85,38 @@ class SchedulingTests(unittest.TestCase):
         self.assertEqual(q.expired, {"target"})
         self.assertFalse(q.active)
 
+    def test_attempt_history_distinguishes_expiry_reentry_and_stop(self) -> None:
+        q = slots.Queue("earliest_request", 1, "target")
+        q.request(slots.Request("other", "file", 0))
+        q.request(slots.Request("target", "none", 0))
+        q.dispatch(0)
+        self.assertEqual(q.current_status["target"], "deferred")
+        self.assertEqual(q.finish(), {"other"})
+        q.dispatch(1)
+        self.assertEqual(q.expired, {"target"})
+        self.assertEqual(q.current_status["target"], "missed")
+        self.assertEqual(q.stop("target"), "absent")
+        q.request(slots.Request("target", "none", 2))
+        self.assertFalse(q.expired)
+        q.dispatch(2)
+        self.assertEqual(q.finish(), {"target"})
+        self.assertEqual(q.current_status["target"], "completed")
+        q.request(slots.Request("target", "none", 3))
+        self.assertEqual(q.stop("target"), "withdrawn")
+        q.request(slots.Request("target", "none", 4))
+        q.dispatch(4)
+        self.assertEqual(q.stop("target"), "interrupted")
+        self.assertEqual(q.finish(), set())
+        self.assertEqual(q.current_status["target"], "interrupted")
+        self.assertEqual(
+            [(event.attempt, event.status) for event in q.attempt_history
+             if event.seat == "target"],
+            [(1, "pending"), (1, "deferred"), (1, "missed"),
+             (2, "pending"), (2, "active"), (2, "completed"),
+             (3, "pending"), (3, "withdrawn"),
+             (4, "pending"), (4, "active"), (4, "interrupted")],
+        )
+
 
 class AudienceTests(unittest.TestCase):
     def test_opposite_exposures_same_observation(self) -> None:
