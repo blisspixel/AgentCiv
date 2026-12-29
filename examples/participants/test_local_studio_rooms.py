@@ -48,6 +48,8 @@ class StudioRoomTests(unittest.TestCase):
                     config = operator._configuration(state)
                     operator._check_notices(state, config)
                     self.assertNotIn("attachments", config)
+                    self.assertEqual(config["retention_seconds"], operator.DEFAULT_RETENTION_SECONDS)
+                    self.assertFalse(config.get("enforce_expiry"))
                     self.assertEqual([item["principal"] for item in objects(config["credentials"])], [A, B])
                     with self.assertRaisesRegex(private.EncounterError, "configuration_invalid"):
                         operator.add_member(state, principal)
@@ -104,6 +106,18 @@ class StudioRoomTests(unittest.TestCase):
                             operator._stop_owned(owned)
                         # The Board cache cannot interfere with the host storage check on restart.
                         operator._storage_bytes(state, verify=True)
+
+    def test_salon_retention_is_an_operator_choice(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory).resolve() / "letters"
+            name = "slow-correspondence-salon"
+            with self.assertRaisesRegex(private.EncounterError, "configuration_invalid"):
+                operator.initialize(state, WORLD, [A], [B], seed=name, retention_seconds=0, host="python")
+            self.assertFalse(state.exists())
+            result = operator.initialize(state, WORLD, [A], [B], free_port(), seed=name,
+                                         retention_seconds=2592000, host="python")
+            self.assertEqual(result["retention_seconds"], 2592000)
+            self.assertEqual(operator._configuration(state)["retention_seconds"], 2592000)
 
     def test_studio_catalog_refusal_and_disabled_controls(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

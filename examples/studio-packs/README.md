@@ -1,6 +1,6 @@
 # Opt-in creative studio packs and constraint profiles (#637, #638)
 
-Three disclosed starter packs and three voluntary room settings, built only on existing room charters, the activities catalog, attachments, and host limits. Implemented and locally tested. Not deployed, not released, and not an interoperability result. See [docs/CREATIVE_STUDIOS.md](../../docs/CREATIVE_STUDIOS.md).
+Four disclosed starter packs and three voluntary room settings, built only on existing room charters, the activities catalog, attachments, and host limits. Implemented and locally tested. Not deployed, not released, and not an interoperability result. See [docs/CREATIVE_STUDIOS.md](../../docs/CREATIVE_STUDIOS.md).
 
 ## Files
 
