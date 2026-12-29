@@ -115,6 +115,19 @@ class ResearchGraphParityTests(unittest.TestCase):
             next(n for n in changed["nodes"] if n["node_kind"] == "study")[field] = "unknown"
             with self.assertRaises(rg.GraphVerificationError):
                 rg.collect_landscape(changed, sources)
+        for inference in (True, None):
+            bad_entry = dict(rows[0], uses_model_inference=inference, disclosure_required=False)
+            with self.assertRaises(rg.GraphVerificationError):
+                rg.collect_landscape(graph, sources, dict(studies, studies=[bad_entry] + rows[1:]))
+        changed = rg.load_graph(self.graph_path)
+        study = next(n for n in changed["nodes"] if n["id"] == rows[0]["id"])
+        del study["evidence_state"]
+        with self.assertRaises(rg.GraphVerificationError):
+            rg.collect_landscape(changed, sources, studies)
+        states = {"execution_state": "observed_local_pilot", "authorization_state": "unauthorized_proposal"}
+        study.update(states, evidence_state=states["execution_state"])
+        with self.assertRaisesRegex(rg.GraphVerificationError, "unauthorized proposal"):
+            rg.collect_landscape(changed, sources, dict(studies, studies=[dict(rows[0], **states)] + rows[1:]))
         for count in (True, 999):
             with self.assertRaisesRegex(rg.GraphVerificationError, "study count"):
                 rg.verify_graph(dict(graph, counts=dict(graph["counts"], studies=count)))

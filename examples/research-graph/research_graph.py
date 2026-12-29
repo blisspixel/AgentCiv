@@ -306,6 +306,7 @@ def _check_studies(nodes: dict[str, dict[str, Any]], catalog: dict[str, Any]) ->
     fields = (
         ("title", "title"),
         ("execution_state", "execution_state"),
+        ("execution_state", "evidence_state"),
         ("authorization_state", "authorization_state"),
         ("observed_or_expected_outcome", "summary"),
         ("case_count_note", "independence_note"),
@@ -315,6 +316,10 @@ def _check_studies(nodes: dict[str, dict[str, Any]], catalog: dict[str, Any]) ->
         if not isinstance(key, str) or key not in remaining:
             raise GraphVerificationError("duplicate or unmatched study")
         remaining.remove(key)
+        if type(entry.get("uses_model_inference")) is not bool or type(entry.get("disclosure_required")) is not bool:
+            raise GraphVerificationError(f"{key}: missing inference or disclosure flag")
+        if entry["uses_model_inference"] and not entry["disclosure_required"]:
+            raise GraphVerificationError(f"{key}: inference requires disclosure")
         for field, projected in fields:
             value = entry.get(field)
             if not isinstance(value, str) or not value.strip() or value != nodes[key].get(projected):
@@ -353,6 +358,8 @@ def collect_landscape(
                 "offline_no_participants", "unauthorized_proposal", "owner_authorized_completed",
             ):
                 raise GraphVerificationError(f"{key}: unknown study authorization state")
+            if node["execution_state"] == "observed_local_pilot" and node["authorization_state"] == "unauthorized_proposal":
+                raise GraphVerificationError(f"{key}: unauthorized proposal cannot be an observed pilot")
             if "evidence_state" in node and node["evidence_state"] != node["execution_state"]:
                 raise GraphVerificationError(f"{key}: inconsistent study evidence state")
             add("execution_state", node.get("execution_state"), key)
