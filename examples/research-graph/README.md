@@ -30,7 +30,9 @@ Bare ambiguous identifiers such as `Q08` exit with code `2` and print qualified 
 Use the [dated evidence map](../../docs/RESEARCH_LANDSCAPE_2026_12_27.md) to read the denominators and reproduce the baseline. Supply a graph, source register and library from the same trusted build.
 
 ```sh
-python examples/research-graph/research_graph.py landscape --graph website/dist/research-graph.json --sources website/dist/research-sources.json --allowlist website/dist/research-library.json --json
+python examples/research-graph/research_graph.py landscape --graph website/dist/research-graph.json --sources website/dist/research-sources.json --studies website/dist/research-studies.json --allowlist website/dist/research-library.json --json
 ```
+
+Use `--studies` to compare IDs, titles, execution and authorization states, reported outcomes and sample notes against the public study catalog. A mismatch stops the report. Earlier commands still work without the catalog and return `study_catalog_checked: false` and a null study fingerprint. A match cannot reveal a study omitted from both inputs or a changed outcome repeated in both. That requires an independent register with dated outcomes.
 
 Each group retains its record IDs. Compare the fingerprints before combining reports. The reader checks the graph against the reviewed library and joins source records by ID, title, review status, read depth and link status. Fields absent from the graph, including the external identifier, must still be checked against the trusted source register. Use the version groups to find repeated notes on one arXiv work. A label without a version stays unspecified, and other identifier schemes remain separate.
