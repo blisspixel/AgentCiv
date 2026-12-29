@@ -301,7 +301,9 @@ fn status(frame: &mut Frame, app: &App, board: &BoardView, styles: &Styles, area
         (None, None) => ("not read yet".to_owned(), false),
     };
     let width = usize::from(area.width);
-    let right = if width >= 64 {
+    let right = if board.fictional_demo {
+        " offline ".to_owned()
+    } else if width >= 64 {
         format!(" {facts} | poll {}s ", app.poll_seconds)
     } else if warn || facts.contains("| key ") {
         format!(" {facts}")
@@ -1699,11 +1701,16 @@ fn draw_overlay(
                         }
                     }
                     let code = value["confirm"].as_str().unwrap_or_default();
-                    lines.extend(wrapped_lines(
-                        &format!("To record this exact post, type the code {code} and press Enter. Esc goes back to the text."),
-                        inner,
-                        styles.accent,
-                    ));
+                    let instruction = if board.fictional_demo {
+                        format!(
+                            "Practice code {code}. Confirmation cannot send or save. Esc goes back to the text."
+                        )
+                    } else {
+                        format!(
+                            "To record this exact post, type the code {code} and press Enter. Esc goes back to the text."
+                        )
+                    };
+                    lines.extend(wrapped_lines(&instruction, inner, styles.accent));
                     lines.push(Line::from(Span::styled(
                         format!(
                             "Code: {}_{}",
