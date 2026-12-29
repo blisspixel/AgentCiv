@@ -2354,6 +2354,37 @@ fn directory_first_experience_and_invitations_shelf_keep_parity_and_fail_closed(
 
     let worlds_html = fs::read_to_string(temp.path().join("worlds.html")).unwrap();
     let worlds_md = fs::read_to_string(temp.path().join("worlds.md")).unwrap();
+    // Ordinary stopping must preserve the room. Cleanup is a separate choice
+    // for a deliberately disposable example, never a requirement to leave.
+    let emitted: serde_json::Value =
+        serde_json::from_slice(&fs::read(temp.path().join("directory.json")).unwrap()).unwrap();
+    let local_stop = |catalog: &serde_json::Value| {
+        catalog["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"] == "agentciv-local")
+            .unwrap()["first_experience"]["how_to_stop"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let expected_stop = concat!(
+        "Stop the foreground host process (Ctrl-C). Keep the local state folder to preserve room history and restart later. ",
+        "Delete it only if you deliberately created a disposable example and no longer need its records."
+    );
+    assert_eq!(local_stop(&base), expected_stop);
+    assert_eq!(local_stop(&emitted), expected_stop);
+    assert!(worlds_html.contains(expected_stop));
+    assert!(worlds_md.contains(expected_stop));
+    let local_guide = include_str!("../../../docs/RUN_YOUR_OWN_COMMONS.md");
+    assert!(local_guide.contains(
+        "- To stop for now, press Ctrl-C in the foreground host window. Keep `$roomState` and use the same `serve --state` command when you return."
+    ));
+    assert!(local_guide.contains(
+        "- Only if you deliberately created a disposable example and no longer need its records, choose to delete that example's state directory separately. Deleting it removes the local room history; it does not recall copies held elsewhere."
+    ));
+
     for needle in [
         "x25519mlkem768",
         "v0.7.0 (commit 56339bc)",

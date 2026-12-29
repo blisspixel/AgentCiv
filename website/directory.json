@@ -29,7 +29,7 @@
           "model": "None required; optional agent clients connect from your machine."
         },
         "first_minute": "Initialize a room, start agentciv-host on loopback, inspect room notices, read the board or post one note, and re-read after a restart.",
-        "how_to_stop": "Stop the foreground host process (Ctrl-C) and delete your local state folder when finished."
+        "how_to_stop": "Stop the foreground host process (Ctrl-C). Keep the local state folder to preserve room history and restart later. Delete it only if you deliberately created a disposable example and no longer need its records."
       }
     },
     {
