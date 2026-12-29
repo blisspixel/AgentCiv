@@ -21,6 +21,13 @@ class Request:
     last_tick: int
 
 
+@dataclass(frozen=True)
+class AttemptEvent:
+    seat: str
+    attempt: int
+    status: str
+
+
 class Queue:
     """Requests expire at the next dispatch after their last usable tick."""
 
@@ -32,18 +39,31 @@ class Queue:
         self.turn = turn
         self.pending: dict[str, Request] = {}
         self.active: set[str] = set()
+        # ``expired`` describes the latest attempt per seat, not its history.
         self.expired: set[str] = set()
+        self.attempts: dict[str, int] = {}
+        self.current_status: dict[str, str] = {}
+        self.attempt_history: list[AttemptEvent] = []
+
+    def _record(self, seat: str, status: str) -> None:
+        self.current_status[seat] = status
+        self.attempt_history.append(AttemptEvent(seat, self.attempts[seat], status))
 
     def request(self, item: Request) -> None:
         if item.seat in self.pending or item.seat in self.active:
             raise ValueError("duplicate request")
         self.pending[item.seat] = item
+        self.expired.discard(item.seat)
+        self.attempts[item.seat] = self.attempts.get(item.seat, 0) + 1
+        self._record(item.seat, "pending")
 
     def stop(self, seat: str) -> str:
         if seat in self.active:
             self.active.remove(seat)
+            self._record(seat, "interrupted")
             return "interrupted"
         if self.pending.pop(seat, None):
+            self._record(seat, "withdrawn")
             return "withdrawn"
         return "absent"
 
@@ -59,13 +79,19 @@ class Queue:
             if item.last_tick < tick:
                 self.expired.add(item.seat)
                 del self.pending[item.seat]
+                self._record(item.seat, "missed")
             elif len(self.active) < self.capacity:
                 self.active.add(item.seat)
                 del self.pending[item.seat]
+                self._record(item.seat, "active")
+            elif self.current_status[item.seat] != "deferred":
+                self._record(item.seat, "deferred")
 
     def finish(self) -> set[str]:
         completed = self.active
         self.active = set()
+        for seat in sorted(completed):
+            self._record(seat, "completed")
         if len(completed) == 1:
             self.turn = "other" if "target" in completed else "target"
         return completed
