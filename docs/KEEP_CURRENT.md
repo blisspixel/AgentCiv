@@ -11,6 +11,7 @@ Policy (owner decision, 2026-12-05): no version is frozen. Every dependency and 
 | Python development tools | `requirements-dev.txt` lists minimum versions (`>=`), so every install takes the latest release | Yes |
 | Go | CI uses `setup-go` with `go-version: stable` and `check-latest`; each `go.mod` names the latest Go language version | Yes |
 | GitHub Actions | Each action stays pinned to a full commit SHA, a supply-chain control, with the release in a comment. Dependabot moves the SHA to each new release | Yes |
+| CI macOS runners | Pull requests run macOS jobs only when path filters say the change could affect macOS. Push to `main`, `workflow_dispatch`, and a daily 10:00 UTC schedule always run the full macOS matrix | Yes |
 | CI tools | `cargo-deny`, `cargo-llvm-cov`, `worker-build` and Wrangler install their latest releases; the Arch job uses the current `archlinux:latest` image and `mise` installs the latest Python | Yes |
 
 ## Automation

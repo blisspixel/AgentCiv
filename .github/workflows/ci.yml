@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # Off-peak full macOS coverage; complements path-filtered pull requests.
+    - cron: '0 10 * * *'
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -12,8 +16,71 @@ concurrency:
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
+  # Decide whether pull requests need macOS runners. Push to main, schedule,
+  # and workflow_dispatch always run the full macOS matrix. Job-level skips
+  # still report the required check names as success.
+  changes:
+    name: Detect macOS-relevant changes
+    runs-on: ubuntu-24.04
+    outputs:
+      macos: ${{ steps.macos.outputs.macos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        if: github.event_name == 'pull_request'
+        with:
+          # Conservative: native code, packaging, manifests, workflows, and
+          # anything under a darwin/macos/apple path. Docs and other
+          # platform-neutral trees alone skip macOS on pull requests.
+          filters: |
+            macos:
+              - '.github/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - 'deny.toml'
+              - '**/Cargo.toml'
+              - '**/Cargo.lock'
+              - 'reference/**'
+              - 'tools/**'
+              - 'sdk/**'
+              - 'implementations/**'
+              - 'conformance/**'
+              - 'examples/**'
+              - 'install.sh'
+              - 'install.ps1'
+              - 'installers/**'
+              - 'release/**'
+              - 'pyproject.toml'
+              - 'requirements-dev.txt'
+              - 'services/**'
+              - 'vendor/**'
+              - '**/*darwin*'
+              - '**/*macos*'
+              - '**/*apple*'
+              - '**/*osx*'
+      - name: Publish macOS gate
+        id: macos
+        run: |
+          set -eu
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "macos=true" >> "$GITHUB_OUTPUT"
+            echo "Full macOS coverage for ${{ github.event_name }}."
+          elif [ "${{ steps.filter.outputs.macos }}" = "true" ]; then
+            echo "macos=true" >> "$GITHUB_OUTPUT"
+            echo "Pull request touches macOS-relevant paths."
+          else
+            echo "macos=false" >> "$GITHUB_OUTPUT"
+            echo "Pull request skips macOS jobs; main push and nightly keep full coverage."
+          fi
+
   bulletin-edge:
     name: Agent website and local Cloudflare bulletin
     runs-on: ubuntu-24.04
@@ -80,6 +147,8 @@ jobs:
 
   installer-unix:
     name: Unix installer on ${{ matrix.os }}
+    needs: changes
+    if: needs.changes.outputs.macos == 'true' || matrix.os != 'macos-26'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -465,6 +534,8 @@ jobs:
 
   python-platforms:
     name: Python ${{ matrix.python-version }}${{ matrix.second && format(' + {0}', matrix.second) || '' }} on ${{ matrix.os }}
+    needs: changes
+    if: needs.changes.outputs.macos == 'true' || matrix.os != 'macos-latest'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -564,6 +635,8 @@ jobs:
 
   rust-platforms:
     name: Rust on ${{ matrix.os }}
+    needs: changes
+    if: needs.changes.outputs.macos == 'true' || matrix.os != 'macos-latest'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -809,6 +882,38 @@ jobs:
             exit 1
           fi
           (cd examples/mls-relay/go-smoke && go run . --origin "$MLS_ORIGIN")
+
+  # Stable check name when branch protection requires macOS coverage. Skipped
+  # macOS matrix cells count as success; this job fails only when a macOS job
+  # that was selected to run fails or is cancelled.
+  macos-coverage:
+    name: macOS coverage
+    needs: [changes, installer-unix, python-platforms, rust-platforms]
+    if: always() && needs.changes.result == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Confirm macOS jobs when selected
+        run: |
+          set -eu
+          macos='${{ needs.changes.outputs.macos }}'
+          installer='${{ needs.installer-unix.result }}'
+          python='${{ needs.python-platforms.result }}'
+          rust='${{ needs.rust-platforms.result }}'
+          echo "macos=${macos} installer=${installer} python=${python} rust=${rust}"
+          for result in "$installer" "$python" "$rust"; do
+            if [ "$result" = "failure" ] || [ "$result" = "cancelled" ]; then
+              echo "A dependent platform job failed or was cancelled." >&2
+              exit 1
+            fi
+          done
+          if [ "$macos" = "true" ]; then
+            for result in "$installer" "$python" "$rust"; do
+              if [ "$result" != "success" ]; then
+                echo "macOS coverage was required but a dependent job result was ${result}." >&2
+                exit 1
+              fi
+            done
+          fi
 
   # No Rust and no package install: this job reads commit metadata and the pull
   # request event only. The pull request text reaches the script through
