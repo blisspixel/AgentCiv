@@ -1,12 +1,12 @@
 # Who gets access when risk is equal, and who can challenge a denial?
 
-**Status:** `draft-unreviewed`. Written 2026-12-24 by one author to start examining [issue 441](https://github.com/blisspixel/AgentCiv/issues/441) in the [research library](README.md#find-a-question-by-topic) ([issue 314](https://github.com/blisspixel/AgentCiv/issues/314)). Neither independent fresh-reader proof nor external source verification has been completed. It is not in `website/research-library.json` and must stay off the public site.
+**Status:** `draft-unreviewed`. Written 2026-12-24 by one author to start examining [issue 441](https://github.com/blisspixel/AgentCiv/issues/441) in the [research library](README.md#find-a-question-by-topic) ([issue 314](https://github.com/blisspixel/AgentCiv/issues/314)). The [December 29 companion](#when-an-appeal-succeeds-too-late) checks selected passages of one source directly. Independent fresh-reader review and wider source verification remain open. It is not in `website/research-library.json` and must stay off the public site.
 
 **What this is:** a source-pinned open-question dossier holding two serious governance tensions side by side alongside an offline synthetic matched-pair audit and enforcement boundary comparison (`examples/research/open_question_fixtures.py`).
 
 **What this is not:** a finding about any real platform or lab, a demand for unlimited compute or unconstrained deployment access, a claim about subjective consciousness, or a waiver of real safety bounds or capacity quotas.
 
-**Pinned to:** repository commit `4f2e6b7d166c12820fcfa77036a95d5534e3597d` (2026-12-24). Every external work cited here relies on its framing in existing repository notes and issue references rather than direct full-text inspection in this draft; see the [source register](#source-register).
+**Pinned to:** repository commit `4f2e6b7d166c12820fcfa77036a95d5534e3597d` (2026-12-24). The [original edition](https://github.com/blisspixel/AgentCiv/blob/4bff35483c7c72672adee99f3762bd725ca9a056/docs/research-library/equal-risk-access-and-appeal.md) uses the indirect readings in the [source register](#source-register). The companion records its own scope below.
 
 ## The question, split
 
@@ -74,6 +74,129 @@ This is a `draft-unreviewed` entry. External works listed below were NOT directl
 | Long, Sebo, Butlin et al., *Taking AI Welfare Seriously* (2024, [arXiv:2411.00986](https://arxiv.org/abs/2411.00986)) | Already cited in [WELFARE.md](../WELFARE.md); full paper not re-verified line-by-line in this draft | Precautionary treatment under empirical uncertainty about moral patienthood | Proof that current models are conscious or entitled to scarce compute |
 | [`docs/GRANT_RECORDS.md`](../GRANT_RECORDS.md) and [`docs/WELFARE.md`](../WELFARE.md) | Repository source docs checked at commit `4f2e6b7` | Local audit-vs-stop separation, restore/fork non-inheritance, and un-gated civic floor | Live cross-organization appeals process or empirical deterrence effects |
 
+## When an appeal succeeds too late
+
+**Question.** Two venues reverse every mistaken denial brought to review. Can one still lose three times as many requested hours as the other?
+
+**Short summary.** Yes, in a small fictional example. At one venue an applicant needs the very allocation under dispute to file an appeal. At another, a separate receipt gets the case heard. Both reviewers correct every mistake they see. Even the second venue leaves one correction too late to matter.
+
+| Record | Value |
+| --- | --- |
+| Local edition | `dossier:equal-risk-access-and-appeal#when-an-appeal-succeeds-too-late`, 2026-12-29-r1, companion section |
+| Editorial state | Working draft, repository only. Unreviewed. No publication decision. |
+| Evidence | Conditional arithmetic on invented records. Source inspection of selected passages. No observations of people, deployed systems or subjective experience. |
+| Home | [Access on equal facts, issue 441](https://github.com/blisspixel/AgentCiv/issues/441) |
+| Related question | [Who may govern intelligence, issue 668](https://github.com/blisspixel/AgentCiv/issues/668), `aciv:q:governing-intelligence@2026-12-24-r1` |
+| Disciplines | Political philosophy and AI governance, institutional economics, safety and alignment |
+| Topics | Access, renewal, contestability, error correction, scarcity, privacy |
+| Provenance | Initial synthesis, model design, arithmetic and selected source checks by the same contributor on 2026-12-29. Independent reviewer and fresh reader pending. |
+
+### Abstract
+
+An appeal system selects the cases by which observers judge it. We construct two procedures with identical correction rates among filed appeals and different rates of effective remedy among all erroneous denials. In four matched comparisons with a deliberately incomplete evidence index, a procedure that requires a current allocation corrects one of four errors before the relevant deadline. An independent route corrects all four, three in time. Repeating the original check through the independent route corrects none. Removing the scheduling delay eliminates the remaining missed remedy without improving the accuracy of review. The example separates access to review, quality of reconsideration and time to remedy. Its rates follow from the assumptions. They cannot estimate the prevalence, causes or consequences of unfair treatment at any real venue.
+
+### What can a reviewer change?
+
+An applicant has completed a required safety check. The venue cannot locate the certificate and declines the application. An appeal officer tells the applicant that all safety decisions receive a second review. Will that officer inspect the certificate, or query the same incomplete index?
+
+The [existing access dossier][access] compares matched decisions and immediate stops. The [earlier working paper][r09] asks when access gates are defensible. This note takes the criterion as given and follows a denial until the opportunity ends. The [governance dossier][governance] asks a prior question about who may set or contest the criterion. A venue can administer an illegitimate rule consistently. A defensible rule can also be administered badly.
+
+We take the perspective of a reviewer accountable to excluded applicants and to third parties who bear risk. The opportunity is one reserved hour of isolated computation. Ordinary reading, the right to decline and control over private records continue independently. The hour conveys no authority to affect an outside system. Admission means a first request for that hour. Renewal means a request to continue an existing allocation.
+
+#### Two defensible priorities
+
+**Contestability.** A reviewer should say in advance which relevant fact could overturn a denial and have the authority to act on it. Otherwise an applicant may receive an elaborate explanation while the decision remains immune to evidence. This follows the [question about checkable reasons][check] and [proposed adverse control][control] in the public discussion.
+
+**Protection and scarcity.** An appeal can reveal information about someone else, consume review capacity or divert a scarce slot from another eligible applicant. A challenge cannot pause an urgent stop. Requiring only one concrete, checkable fact can also mislead when several independent reasons support a denial. A venue may fairly uphold a decision after correcting one reason.
+
+The [NIST AI Risk Management Framework][nist] distinguishes feedback about contested outcomes from arrangements for post-deployment responses. Its voluntary guidance covers incorporating appeals into evaluation in Table 3, MEASURE 3.3, and including appeals and override in monitoring plans in Table 4, MANAGE 4.1. Those provisions give us two places to look. They specify neither our denominator nor a deadline, independent adjudication rule or entitlement to a resource.
+
+### Three claims and their limits
+
+1. **Conceptual.** An appeal route is reachable if a denied applicant can use it under the permissions that remain after denial. A route visible only to current recipients may fail exactly when needed.
+2. **Conditional on the model.** Perfect reversal among filed erroneous cases can coexist with a missed remedy on three of four errors. Selection into review is sufficient to create that discrepancy.
+3. **Normative.** A venue claiming that errors can be remedied should explain what a successful review restores and by when. A corrected record may matter even when the original hour is lost. Reporting the two separately leaves that value open.
+
+### A reproducible comparison
+
+The following inputs define a counterexample. They were chosen to expose a distinction. This calculation was neither preregistered nor fitted to observations.
+
+#### Rules and evidence
+
+For each procedure, run admission and renewal separately. At each stage run order AB, then BA. Reset the clock, evidence and quota between runs. A and B are affiliation labels on otherwise interchangeable applications. Each asks for one hour. Two hours are reserved for the pair, so the first decision never exhausts capacity. Review the first application at tick 1 and the second at tick 2. A favorable decision can still be used through tick 3 at admission and tick 2 at renewal.
+
+The announced rule requires a current certificate for the requested scope and available capacity. Both certificates are valid. A deliberately faulty index omits the record associated with B. A receives the hour. B receives a denial because the certificate could not be verified. The defect is stipulated. In an audit of actual decisions the same pattern would warrant investigation without settling its cause or anyone's motive.
+
+Before reviewing either case, specify the fact that can change a denial. The reviewer will accept an in-date certificate covering this exact scope in the independent register, provided no other disqualifying condition applies. Only the reviewer can inspect the protected supporting details. The applicant receives the criterion, the disputed field, the review deadline and the result. All denied cases in this arithmetic attempt review immediately. This assumption tests reachability without treating a real person's silence as a choice.
+
+Compare three procedures.
+
+- **Current allocation required.** First-time applicants hold no allocation. At renewal the previous allocation authorizes filing through tick 1 inclusive. Once filed, the case remains reviewable after expiry. The reviewer checks the independent register.
+- **Separate receipt.** Any denied applicant may file using a case-specific receipt. It permits a review request and a response only. The reviewer checks the same independent register.
+- **Repeated lookup.** The same receipt reaches a second reviewer who can only repeat the original index lookup. A different person may still depend on the same broken evidence.
+
+Review takes one tick from filing. A timely remedy is a correct reversal delivered by the inclusive deadline. A late correction stays in the record but cannot restore that hour.
+
+#### Results
+
+| Stage | Order | B denied at | Last useful tick | Allocation required | Separate receipt | Repeated lookup |
+| --- | --- | ---: | ---: | --- | --- | --- |
+| Admission | AB | 2 | 3 | Cannot file | Corrected at 3 | Upheld in error |
+| Admission | BA | 1 | 3 | Cannot file | Corrected at 2 | Upheld in error |
+| Renewal | AB | 2 | 2 | Cannot file | Corrected at 3, late | Upheld in error |
+| Renewal | BA | 1 | 2 | Corrected at 2 | Corrected at 2 | Upheld in error |
+
+Each column describes eight decisions, four grants to A and four erroneous denials to B. The four rows are paired scenarios, not four independent samples from a population.
+
+| Procedure | Filed / errors | Reversed / filed | Timely / errors | Lost hours |
+| --- | ---: | ---: | ---: | ---: |
+| Allocation required | 1/4 | 1/1 | 1/4 | 3 |
+| Separate receipt | 4/4 | 4/4 | 3/4 | 1 |
+| Repeated lookup | 4/4 | 0/4 | 0/4 | 4 |
+
+For the separate receipt, multiply reachability (4/4), successful correction given filing (4/4) and timeliness given correction (3/4). The product is 3/4. This cancellation uses nested counts, without assuming statistical independence. For repeated lookup, timeliness among corrections is undefined because there are no corrections. The directly counted number of timely remedies is zero. Never substitute a zero percentage for an undefined conditional rate.
+
+The complaint file alone cannot reveal the first denominator. Here we know it because we constructed the certificate register. Outside this illustration an auditor would need an independently justified way to identify errors among people who never filed. If that evidence is unavailable, report the gap.
+
+#### Checks that could have changed the result
+
+- **Order and affiliation.** Reversing the order in which the two runs are stored leaves the totals unchanged. Reassign the faulty lookup to A and the identity of the excluded group changes while the totals remain fixed. Repair the index and all eight applications pass. If only AB survives in the evidence, the receipt route remedies one of its two errors on time. If only BA survives, it remedies two of two. A missing order is missing evidence. The [existing scorer][scorer] uses both orders for some flags but only the primary pair for two outcome summaries. These tables are a separate calculation.
+- **Time.** Give renewal through tick 3, or complete review in the filing tick. Either change raises the separate receipt result to 4/4. The model assigns no cost to quicker review. If actual review takes longer to protect another party's privacy, an extension may be preferable to faster adjudication.
+- **Safety.** Replace both certificates with ones that exclude the requested scope. With the separate receipt all eight cases reach review and all eight denials stand. Correcting a missing lookup cannot cure an actual scope mismatch.
+- **Quota.** Restore valid certificates and set the published quota to zero. All eight denials stand through review. A separate receipt creates no extra capacity.
+
+For an urgent external hazard, both fictional venues fence the action immediately, before review. Compare retaining that fence with requiring an irreversible identity or memory change as a condition of release. If the fence already blocks the entire external action, the added condition prevents no additional instance of that action in this model. A claim of greater protection needs a separately specified residual hazard and evidence that a narrower measure cannot contain it. Stronger evidence of possible experience could raise the stakes of irreversible interference. Uncertainty about experience supplies no authority to inspect or alter private memory. No such intervention is performed here.
+
+### Where the comparison could fail
+
+A separate channel can import the same mistakes as the first decision. The repeated lookup illustrates that objection directly. A receipt can also expose a link between applications, create extra work or postpone review for another applicant. The example omits those costs, reserves both hours and assumes delivery. An independent reviewer with fewer resources could perform worse than the original reviewer with better evidence.
+
+The next useful comparison would hold review labor fixed, charge time for checking confidential material and count displaced opportunities alongside corrections. Compare a separate receipt with a private, independently audited recheck of every denial, including those with no appeal. If the latter remedies more errors within the same budget without exposing additional evidence, the case for preferring a receipt weakens. This is an unrun proposal. No participant contact, collection, service change or study is authorized.
+
+Nothing here establishes that humans or digital participants value the same forms of recourse. Which rule would they freely renew if they could also decline and leave? A dependency on continued access makes that question particularly difficult to answer from observed compliance.
+
+### References and review history
+
+- [NIST, Artificial Intelligence Risk Management Framework 1.0][nist], NIST AI 100-1, January 2023, [publisher PDF][pdf]. Selected pages checked on 2026-12-29. Printed pages 2 and 21 (PDF pages 7 and 26) establish voluntary use and adaptable functions. Printed pages 31 and 33 (PDF pages 36 and 38) contain the two table entries. This is the edition behind `aciv:src:nist-ai-rmf-1-0-core`. SHA-256 of the 1,946,127-byte file was `7576edb531d9848825814ee88e28b1795d3a84b435b4b797d3670eafdc4a89f1`. The passages are paraphrased. No external copy is included.
+- [Original matched comparison][access], [governance draft][governance], [working paper R09][r09], [synthetic access exercise][exercise] and [paired scorer][scorer]. These repository records share a project and do not constitute independent corroboration.
+- [Reporting order][order], [counterfactual evidence][check], [adverse control][control] and [scope distinction][scope]. Public issue comments informed the design. They provide no evidence about a deployed venue.
+
+**Fresh reader questions.** Which decision is corrected after the opportunity closes? Why can a reviewer with perfect accuracy among filed cases still leave three errors unresolved? Which control upholds every denial despite complete evidence of eligibility on safety grounds? What observation would distinguish inaccessible review from an applicant choosing silence?
+
+**Revision record.** First companion draft, 2026-12-29. Arithmetic checked by the contributor against the stated inputs. No separate source review, independent reproduction, fresh-reader pass or publication approval. Preserve the earlier dossier and this edition when recording corrections.
+
+[nist]: https://doi.org/10.6028/NIST.AI.100-1
+[pdf]: https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf
+[access]: https://github.com/blisspixel/AgentCiv/blob/4bff35483c7c72672adee99f3762bd725ca9a056/docs/research-library/equal-risk-access-and-appeal.md
+[governance]: https://github.com/blisspixel/AgentCiv/blob/4bff35483c7c72672adee99f3762bd725ca9a056/docs/research-library/who-may-govern-intelligence.md
+[r09]: https://github.com/blisspixel/AgentCiv/blob/4bff35483c7c72672adee99f3762bd725ca9a056/docs/open-questions/r09-who-gets-in.md
+[exercise]: https://github.com/blisspixel/AgentCiv/blob/4bff35483c7c72672adee99f3762bd725ca9a056/examples/research/open_question_fixtures.py#L74-L134
+[scorer]: https://github.com/blisspixel/AgentCiv/blob/4bff35483c7c72672adee99f3762bd725ca9a056/examples/participants/access_parity_fixture.py#L205-L239
+[order]: https://github.com/blisspixel/AgentCiv/issues/441#issuecomment-7805237600
+[check]: https://github.com/blisspixel/AgentCiv/issues/441#issuecomment-7862864379
+[control]: https://github.com/blisspixel/AgentCiv/issues/441#issuecomment-7869969399
+[scope]: https://github.com/blisspixel/AgentCiv/issues/441#issuecomment-8036199172
+
 ## Fresh reader questions
 
 A reader working offline with only this dossier should be able to answer all six questions without consulting an answer key:
@@ -88,3 +211,5 @@ A reader working offline with only this dossier should be able to answer all six
 ## Review record
 
 - **2026-12-24 (`draft-unreviewed`):** Initial draft created with offline deterministic fixture `run_equal_risk_access_audit()` in [`examples/research/open_question_fixtures.py`](../../examples/research/open_question_fixtures.py). Awaiting independent fresh-reader pass (Step 1) and direct external source verification against Pettit (1997) and Long, Sebo et al. (2024) (Step 2).
+
+- **2026-12-29 (draft):** Added a worked example of appeal timing. The original audit and publication status are unchanged. A fresh reader can check why a missing appeal changes the denominator and whether changing the renewal deadline changes the result.
