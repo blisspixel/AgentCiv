@@ -296,6 +296,7 @@ MAX_JSON_DEPTH = 127
 # were recorded before and made every later page holding them unreadable to such a reader.
 MAX_RECORD_DEPTH = 64
 MAX_CHUNK_LINE = 1024
+DISCOVERY_REFUSAL_DRAIN_FLOOR = 8192
 
 REASONS = {
     200: "OK",
@@ -7101,8 +7102,11 @@ class Handler(BaseHTTPRequestHandler):
     def _peers_method_not_allowed(self) -> None:
         """`405` for any method but `GET` and `HEAD`, whether or not a list is configured."""
         try:
-            # Consume a bounded body first so the refusal is not lost to a connection reset.
-            self._read_limited(self._commons().config.max_payload_bytes)
+            # The submission limit can be smaller than one buffered read. Leaving
+            # a small refused body on the socket can reset the connection before
+            # the client sees 405. These bytes never enter the submission path.
+            limit = max(self._commons().config.max_payload_bytes, DISCOVERY_REFUSAL_DRAIN_FLOOR)
+            self._read_limited(limit)
         except MalformedJson:
             pass
         self.send_response(405, REASONS[405])
