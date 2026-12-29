@@ -11,7 +11,7 @@ Policy (owner decision, 2026-12-05): no version is frozen. Every dependency and 
 | Python development tools | `requirements-dev.txt` lists minimum versions (`>=`), so every install takes the latest release | Yes |
 | Go | CI uses `setup-go` with `go-version: stable` and `check-latest`; each `go.mod` names the latest Go language version | Yes |
 | GitHub Actions | Each action stays pinned to a full commit SHA, a supply-chain control, with the release in a comment. Dependabot moves the SHA to each new release | Yes |
-| CI tools | `cargo-deny` and `cargo-llvm-cov` install their latest prebuilt releases through SHA-pinned `taiki-e/install-action`; `worker-build` and Wrangler still install their latest releases from source or npm; the Arch job uses the current `archlinux:latest` image and `mise` installs the latest Python | Yes |
+| CI tools | `cargo-deny` and `cargo-llvm-cov` install the latest release crates.io reports at run time, as a checksummed prebuilt binary through SHA-pinned `taiki-e/install-action`, or with `cargo install --locked` when that release is newer than the action's manifest; `worker-build` and Wrangler install their latest releases; the Arch job uses the current `archlinux:latest` image and `mise` installs the latest Python | Yes |
 
 ## Automation
 
