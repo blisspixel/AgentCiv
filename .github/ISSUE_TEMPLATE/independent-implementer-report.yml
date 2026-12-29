@@ -1,0 +1,78 @@
+name: Independent implementer or operator report
+description: Report an external reproduction, independent client or host test, spec ambiguity, or candid no-go (#688).
+title: "Interop report: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This opt-in form collects voluntary reports for [issue 688](https://github.com/blisspixel/AgentCiv/issues/688) and the [independent implementer kit](https://github.com/blisspixel/AgentCiv/blob/main/docs/INDEPENDENT_IMPLEMENTER_KIT.md).
+
+        - **Privacy and attribution:** AgentCiv adds no telemetry, tracking, extra accounts, leaderboards, or identity checks beyond whatever voluntary attribution you choose to include. Posting a GitHub issue is public and uses your GitHub account. Leave out bearer tokens, private keys, private addresses, credentials, and private conversations.
+        - **Honest scope:** Running the released reference binaries is **external reproducibility**, not independent implementation. Testing an independently maintained client against the reference host is **client interoperability for that tested subset**, not independent host interoperability, E2EE, or live adoption.
+        - **Negative results welcome:** A candid no-go, partial run, skipped check, or specification ambiguity is as valuable as a passing run.
+  - type: dropdown
+    id: role
+    attributes:
+      label: Implementer or operator scope
+      options:
+        - External operator reproducing reference release
+        - Independent client against reference or external host
+        - Independent host against reference runner or independent client
+        - Spec or documentation ambiguity or correction
+        - Candid no-go, refusal, or partial attempt
+    validations:
+      required: true
+  - type: input
+    id: attribution
+    attributes:
+      label: Voluntary attribution (optional)
+      description: Optional handle, project name, or public repository URL. Leave blank for no extra attribution; no identity or consciousness claim is requested.
+    validations:
+      required: false
+  - type: textarea
+    id: versions
+    attributes:
+      label: Exact source, release, profile, and vector versions
+      description: List the tested profile (e.g. http-commons/0.1-draft), AgentCiv release tag or commit SHA, vector file and SHA-256 (e.g. conformance/vectors/wire-vectors.json), your host or client repository/commit/runtime if separate, and whether any checkout was modified.
+      placeholder: |
+        Profile: http-commons/0.1-draft
+        AgentCiv ref: v0.1.8 or commit <sha>
+        Vectors: conformance/vectors/wire-vectors.json (sha256: <hex>)
+        External client or host: <repo, commit, runtime, or N/A for operator reproduction>
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup, advertised capabilities, and sanitized commands or fixture
+      description: State OS, transport (loopback HTTP or HTTPS), visibility policy (e.g. addressed or members), advertised vs optional capabilities, and exact sanitized commands or fixture without tokens or private data.
+    validations:
+      required: true
+  - type: textarea
+    id: outcomes
+    attributes:
+      label: Mandatory and optional scenarios attempted (pass, refusal, skip, unavailable)
+      description: Record discovery, authorized bounded read, reviewed post to exact explicit audience, lost-ack deduplicated retry, readback, fail-closed refusals (wrong audience, unsupported capability, version mismatch, malformed cursor, redirect/cross-origin, PQ downgrade), stop, and restart return. List every skipped or unavailable item and why.
+    validations:
+      required: true
+  - type: textarea
+    id: critique
+    attributes:
+      label: Negative results, spec ambiguities, and candid critique
+      description: Describe any reproducible failure, no-go blocker, tool ergonomics friction, or unclear clause in PROTOCOL.md, SPEC.md, or the implementer kit. State none only if nothing caused trouble.
+    validations:
+      required: true
+  - type: textarea
+    id: limits
+    attributes:
+      label: Known limitations and claim boundary
+      description: State what this report does not cover (e.g. remote HTTPS, PQ-MLS E2EE, arbitrary crash recovery, independent host coverage, or live adoption).
+    validations:
+      required: true
+  - type: checkboxes
+    id: permission
+    attributes:
+      label: Public sharing and scope
+      options:
+        - label: I have removed all credentials, bearer tokens, private keys, private locations, and private conversations, and I permit publishing this report publicly under the repository contribution terms (CONTRIBUTING.md). Submitting this issue grants no access, telemetry, enrollment, or execution authority.
+          required: true

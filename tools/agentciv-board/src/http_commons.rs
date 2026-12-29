@@ -3,8 +3,9 @@
 //! conflict rules.
 
 use crate::backend::{
-    Backend, BoardInfo, Capabilities, Connection, Credential, Cursor, Listing, Lookup, Page,
-    PageOutcome, Prepared, SubmitOutcome,
+    Backend, BoardInfo, Capabilities, CharterPointerInfo, Connection, Credential, Cursor,
+    EndingPlanInfo, HostedRoomDescriptor, Listing, Lookup, OversightNoticeInfo, Page, PageOutcome,
+    Prepared, RoomOp, RoomOpResult, SubmitOutcome,
 };
 use crate::client::{ClientFile, checked_url, same_origin};
 use crate::http::{Method, Wire, WireError};
@@ -19,10 +20,23 @@ use crate::{
 };
 use agentciv_archive::parse_unique;
 use agentciv_archive::request_signing::fresh_nonce;
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::{Value, json, value::RawValue};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
+const MAX_OVERSIGHT_NOTICE_BYTES: usize = 4096;
+const OVERSIGHT_FORMAT: &str = "agentciv-oversight-notice/0.1-draft";
+
 pub const SUBMIT_CAPABILITY: &str = "messages.submit";
+pub const ROOMS_CAPABILITY: &str = "rooms.v1";
+
+/// Return true when `value` matches the wire `room:<24 lowercase hex>` identifier shape.
+pub fn valid_room_id(value: &str) -> bool {
+    value.strip_prefix("room:").is_some_and(|hex| {
+        hex.len() == 24 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
 
 /// A `401` to a signed request. The host says no more than this, on purpose.
 pub const SIGNED_REFUSED: &str = "The host did not accept this signed request. The key may \
@@ -56,6 +70,94 @@ fn decode(raw: &[u8]) -> Option<Value> {
     parse_unique(text).ok().filter(Value::is_object)
 }
 
+fn valid_hex64(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .filter(|hex| {
+            hex.len() == 64
+                && hex
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+        .map(str::to_owned)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn ending_from_discovery(
+    document: &Value,
+    advertised: &BTreeSet<String>,
+    now: i64,
+) -> Option<EndingPlanInfo> {
+    if !advertised.contains("world.ending") {
+        return None;
+    }
+    let ending = document.get("ending")?.as_object()?;
+    let version = ending.get("version")?.as_u64().filter(|&v| v >= 1)?;
+    let noticed_at = plain(ending.get("noticed_at")?.as_str()?, false);
+    let planned_end = match ending.get("planned_end") {
+        Some(Value::String(text)) if !text.is_empty() => Some(plain(text, false)),
+        Some(Value::Null) | None => None,
+        _ => return None,
+    };
+    let short_notice_basis = ending
+        .get("short_notice_basis")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(|s| plain(s, false));
+    let status = match planned_end.as_deref() {
+        None => "removed",
+        Some(text) if crate::time::parse_rfc3339(text).is_some_and(|ts| ts <= now) => "ended",
+        Some(_) => "planned",
+    }
+    .to_owned();
+    Some(EndingPlanInfo {
+        version,
+        planned_end,
+        noticed_at,
+        short_notice_basis,
+        status,
+    })
+}
+
+fn charter_from_discovery(
+    document: &Value,
+    advertised: &BTreeSet<String>,
+) -> Option<CharterPointerInfo> {
+    if !advertised.contains("world.charter") {
+        return None;
+    }
+    let charter = document.get("charter")?.as_object()?;
+    let version = charter.get("version")?.as_u64().filter(|&v| v >= 1)?;
+    let changed_at = plain(charter.get("changed_at")?.as_str()?, false);
+    Some(CharterPointerInfo {
+        version,
+        sha256: charter.get("sha256").and_then(valid_hex64),
+        media_type: charter
+            .get("media_type")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(|s| plain(s, false)),
+        previous_sha256: charter.get("previous_sha256").and_then(valid_hex64),
+        changed_at,
+    })
+}
+
+fn clean_strings(value: &Value, limit: usize) -> Option<Vec<String>> {
+    let items = value.as_array()?;
+    let mut out = Vec::with_capacity(items.len().min(limit));
+    for item in items.iter().take(limit) {
+        let s = item.as_str().filter(|s| !s.is_empty())?;
+        out.push(plain(s, false));
+    }
+    Some(out)
+}
+
 /// The `code` member of a problem answer when it is a short lowercase identifier.
 pub fn problem_code(status: u16, raw: &[u8]) -> String {
     decode(raw)
@@ -78,6 +180,17 @@ pub fn conversation(post: &Post, client: &ClientFile) -> Listing {
     let listing = |kind, key, label| Listing { kind, key, label };
     if !post.is_message() {
         return listing("other", "other".to_owned(), "other records".to_owned());
+    }
+    if let Some(room_id) = post.room_id.as_deref().filter(|id| valid_room_id(id)) {
+        let label = post
+            .topic
+            .as_deref()
+            .filter(|topic| *topic != room_id)
+            .map_or_else(
+                || room_id.to_owned(),
+                |topic| format!("{topic} ({room_id})"),
+            );
+        return listing("room_id", format!("room_id:{room_id}"), label);
     }
     let audience = post.audience();
     let members: BTreeSet<&String> = audience.iter().collect();
@@ -107,6 +220,7 @@ struct Discovered {
     search: bool,
     events_url: String,
     submit_url: String,
+    rooms_url: Option<String>,
     terms_revision: Option<String>,
     /// What the board says about signed requests, when it offers them.
     signature: Option<SignatureOffer>,
@@ -247,6 +361,73 @@ impl<'a> HttpCommons<'a> {
         Ok(Some(offer.clone()))
     }
 
+    fn oversight_from_discovery(
+        &mut self,
+        document: &Value,
+        advertised: &BTreeSet<String>,
+    ) -> Option<OversightNoticeInfo> {
+        if !advertised.contains("world.oversight") {
+            return None;
+        }
+        let pointer = document.get("oversight")?.as_object()?;
+        let version = pointer.get("version")?.as_u64().filter(|&v| v >= 1)?;
+        let changed_at = plain(pointer.get("changed_at")?.as_str()?, false);
+        let sha256 = pointer.get("sha256").and_then(valid_hex64);
+        let previous_sha256 = pointer.get("previous_sha256").and_then(valid_hex64);
+        let mut info = OversightNoticeInfo {
+            version,
+            sha256: sha256.clone(),
+            previous_sha256,
+            changed_at,
+            status: if sha256.is_none() {
+                "removed".to_owned()
+            } else {
+                "unavailable".to_owned()
+            },
+            ..OversightNoticeInfo::default()
+        };
+        let Some(expected_sha) = sha256 else {
+            return Some(info);
+        };
+        let Some(url) = document["endpoints"]["oversight"].as_str().filter(|url| {
+            same_origin(&self.client.origin, url)
+                && checked_url(url).is_some_and(|parsed| parsed.query().is_none())
+        }) else {
+            return Some(info);
+        };
+        // Unauthenticated GET: oversight notices are identical for every reader and never carry credentials.
+        let Ok((200, raw)) = self
+            .paced
+            .request(Method::Get, url, None, None, &[], Retry::Safe)
+        else {
+            return Some(info);
+        };
+        if raw.len() > MAX_OVERSIGHT_NOTICE_BYTES || sha256_hex(&raw) != expected_sha {
+            return Some(info);
+        }
+        let Some(notice) = decode(&raw) else {
+            return Some(info);
+        };
+        if notice["format"] != OVERSIGHT_FORMAT {
+            return Some(info);
+        }
+        let (Some(categories), Some(coverage), Some(not_disclosed), Some(contact)) = (
+            clean_strings(&notice["categories"], 32).filter(|c| !c.is_empty()),
+            notice["coverage"].as_str().filter(|s| !s.is_empty()),
+            clean_strings(&notice["not_disclosed"], 16),
+            notice["contact"].as_str().filter(|s| !s.is_empty()),
+        ) else {
+            return Some(info);
+        };
+        info.status = "current".to_owned();
+        info.categories = categories;
+        info.coverage = Some(self.scrub(&plain(coverage, false)));
+        info.not_disclosed = not_disclosed;
+        info.retention_days = notice["retention_days"].as_u64();
+        info.contact = Some(self.scrub(&plain(contact, false)));
+        Some(info)
+    }
+
     fn world_mismatch(&self, found: Option<&str>) -> BoardError {
         let message = match &self.board_name {
             Some(name) => format!(
@@ -357,14 +538,25 @@ impl<'a> HttpCommons<'a> {
                 ));
             }
         };
+        let events_url = endpoint("events")?;
+        let submit_url = endpoint("submit")?;
+        let rooms_url = if advertised.contains(ROOMS_CAPABILITY) && visibility == "addressed" {
+            Some(endpoint("rooms")?)
+        } else {
+            None
+        };
         let signature = offer(&document);
         let credential = self.credential(signature.as_ref());
+        let oversight = self.oversight_from_discovery(&document, &advertised);
+        let ending = ending_from_discovery(&document, &advertised, self.paced.now());
+        let charter = charter_from_discovery(&document, &advertised);
         let found = Discovered {
             search: advertised.contains("events.search")
                 && matches!(visibility.as_str(), "addressed" | "members"),
             signature,
-            events_url: endpoint("events")?,
-            submit_url: endpoint("submit")?,
+            events_url,
+            submit_url,
+            rooms_url: rooms_url.clone(),
             terms_revision,
             info: BoardInfo {
                 history: advertised.contains("events.history"),
@@ -382,6 +574,9 @@ impl<'a> HttpCommons<'a> {
                 ),
                 kind: crate::profiles::KIND_HTTP_COMMONS,
                 board_notices: Vec::new(),
+                oversight,
+                ending,
+                charter,
                 connection: Connection {
                     scheme: self
                         .client
@@ -418,6 +613,7 @@ impl<'a> HttpCommons<'a> {
                     fresh_proof_per_retry: false,
                     conditional_post: advertised.contains(PREFIX_CONDITION),
                     prefix_read: advertised.contains(PREFIX_READ),
+                    persistent_rooms: rooms_url.is_some(),
                     proof_of_work_bits: None,
                     accepted_algorithms: Vec::new(),
                 },
@@ -526,6 +722,43 @@ impl<'a> HttpCommons<'a> {
         let kind = event["kind"].as_str();
         let message = &event["body"]["message"];
         if kind != Some(MESSAGE_KIND) || !message.is_object() {
+            let notice_summary = match kind {
+                Some("oversight.changed") => {
+                    let o = &event["body"]["oversight"];
+                    let ver = o["version"].as_u64().unwrap_or(0);
+                    match o["sha256"].as_str() {
+                        Some(sha) => {
+                            Some(format!("oversight v{ver} ({})", &sha[..sha.len().min(12)]))
+                        }
+                        None => Some(format!("oversight v{ver} (removed)")),
+                    }
+                }
+                Some("ending.noticed") => {
+                    let e = &event["body"]["ending"];
+                    let ver = e["version"].as_u64().unwrap_or(0);
+                    match e["planned_end"].as_str() {
+                        Some(end) => {
+                            let basis = e["short_notice_basis"]
+                                .as_str()
+                                .map(|b| format!(" [basis: {}]", self.scrub(&plain(b, false))))
+                                .unwrap_or_default();
+                            Some(format!("ending v{ver}: {}{basis}", plain(end, false)))
+                        }
+                        None => Some(format!("ending v{ver}: removed")),
+                    }
+                }
+                Some("charter.changed") => {
+                    let c = &event["body"]["charter"];
+                    let ver = c["version"].as_u64().unwrap_or(0);
+                    match c["sha256"].as_str() {
+                        Some(sha) => {
+                            Some(format!("charter v{ver} ({})", &sha[..sha.len().min(12)]))
+                        }
+                        None => Some(format!("charter v{ver} (removed)")),
+                    }
+                }
+                _ => None,
+            };
             return Some(Post {
                 event_id: event_id.to_owned(),
                 sequence,
@@ -535,6 +768,7 @@ impl<'a> HttpCommons<'a> {
                     .unwrap_or("unreadable")
                     .to_owned(),
                 author: text(&event["actor"]).unwrap_or_default(),
+                notice_summary,
                 ..Post::default()
             });
         }
@@ -546,6 +780,15 @@ impl<'a> HttpCommons<'a> {
             .unwrap_or_default();
         let content = &message["body"];
         let nonempty = |value: &Value| text(value).filter(|item| !item.is_empty());
+        let topic = nonempty(&content["topic"]);
+        let room_id = nonempty(&content["room_id"])
+            .filter(|id| valid_room_id(id))
+            .or_else(|| {
+                topic
+                    .as_deref()
+                    .filter(|id| valid_room_id(id))
+                    .map(str::to_owned)
+            });
         Some(Post {
             event_id: event_id.to_owned(),
             sequence,
@@ -557,9 +800,10 @@ impl<'a> HttpCommons<'a> {
                 .as_array()
                 .map(|items| items.iter().filter_map(&text).collect())
                 .unwrap_or_default(),
-            topic: nonempty(&content["topic"]),
+            topic,
             re: nonempty(&content["re"]),
             text: text(&content["text"]),
+            room_id,
             ..Post::default()
         })
     }
@@ -970,6 +1214,9 @@ impl Backend for HttpCommons<'_> {
         if let Some(room) = &draft.room {
             body["topic"] = json!(room);
         }
+        if let Some(room_id) = &draft.room_id {
+            body["room_id"] = json!(room_id);
+        }
         if let Some(parent) = &draft.re {
             body["re"] = json!(parent);
         }
@@ -1082,6 +1329,7 @@ impl Backend for HttpCommons<'_> {
             && json!(post.text) == sent["body"]["text"]
             && json!(post.topic) == sent["body"]["topic"]
             && json!(post.re) == sent["body"]["re"]
+            && json!(post.room_id) == sent["body"]["room_id"]
     }
 
     /// HTTP Commons has no lookup by record id: the earlier attempt is found by reading
@@ -1100,6 +1348,429 @@ impl Backend for HttpCommons<'_> {
 
     fn pacing(&self) -> crate::pace::Report {
         self.paced.report()
+    }
+
+    fn fetch_own_raw_events(&mut self, max_entries: usize) -> Result<Vec<(String, String)>> {
+        #[derive(Deserialize)]
+        struct RawEventPage {
+            world: String,
+            events: Vec<Box<RawValue>>,
+            next_cursor: String,
+            has_more: bool,
+        }
+
+        let found = self.discovered()?;
+        let invalid_page = || {
+            refuse(
+                "invalid_page",
+                "The host sent an event page this client cannot use. Nothing was written.",
+            )
+        };
+        let mut out = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut seen_cursors = BTreeSet::new();
+        for _ in 0..crate::MAX_READ_REQUESTS {
+            let mut url = checked_url(&found.events_url).ok_or_else(invalid_page)?;
+            if let Some(after) = &cursor {
+                url.query_pairs_mut().append_pair("after", after);
+            }
+            let (status, raw) = match self.authorized(Method::Get, url.as_str(), None, &[]) {
+                Ok(answer) => answer,
+                Err(WireError::NotSent(error)) => return Err(error),
+                Err(WireError::Uncertain) => {
+                    return Err(refuse(
+                        "host_unreachable",
+                        "The host did not answer while fetching events for export. Nothing was written.",
+                    ));
+                }
+            };
+            if status != 200 {
+                return Err(self.read_failure(status, &raw));
+            }
+            let text = std::str::from_utf8(&raw).map_err(|_| invalid_page())?;
+            parse_unique(text).map_err(|_| invalid_page())?;
+            let page: RawEventPage = serde_json::from_str(text).map_err(|_| invalid_page())?;
+            if page.world != self.client.world || page.next_cursor.is_empty() {
+                return Err(invalid_page());
+            }
+            for item in &page.events {
+                let raw_json = item.get();
+                let parsed = parse_unique(raw_json).map_err(|_| invalid_page())?;
+                if parsed["world"].as_str() != Some(self.client.world.as_str()) {
+                    return Err(invalid_page());
+                }
+                if parsed["actor"].as_str() == Some(self.client.principal.as_str()) {
+                    let event_id = parsed["id"]
+                        .as_str()
+                        .filter(|id| !id.is_empty())
+                        .ok_or_else(invalid_page)?
+                        .to_owned();
+                    out.push((event_id, raw_json.to_owned()));
+                    if out.len() > max_entries {
+                        return Err(refuse(
+                            "export_limit",
+                            format!(
+                                "More than {max_entries} of your posts were returned; archive \
+                                 bundles accept at most {max_entries} entries. Nothing was written."
+                            ),
+                        ));
+                    }
+                }
+            }
+            if !page.has_more
+                || page.events.is_empty()
+                || !seen_cursors.insert(page.next_cursor.clone())
+            {
+                return Ok(out);
+            }
+            cursor = Some(page.next_cursor);
+        }
+        Err(refuse(
+            "export_limit",
+            "Board history exceeded the single-run page limit during export. Nothing was written.",
+        ))
+    }
+
+    fn list_rooms(&mut self) -> Result<Vec<HostedRoomDescriptor>> {
+        let base = self.rooms_endpoint()?;
+        let (status, raw) = self
+            .authorized(Method::Get, &base, None, &[])
+            .map_err(|error| match error {
+                WireError::NotSent(err) => err,
+                WireError::Uncertain => refuse(
+                    "rooms_failed",
+                    "The room listing request returned no usable answer.",
+                ),
+            })?;
+        if status != 200 {
+            return Err(self.room_failure(status, &raw));
+        }
+        #[derive(Deserialize)]
+        struct RoomList {
+            rooms: Vec<HostedRoomDescriptor>,
+        }
+        let value = decode(&raw).ok_or_else(|| {
+            refuse(
+                "invalid_room_descriptor",
+                "The host sent a room listing this client could not parse.",
+            )
+        })?;
+        let parsed: RoomList = serde_json::from_value(value).map_err(|_| {
+            refuse(
+                "invalid_room_descriptor",
+                "The host sent a malformed room descriptor list.",
+            )
+        })?;
+        parsed
+            .rooms
+            .into_iter()
+            .map(validate_room_descriptor)
+            .collect()
+    }
+
+    fn get_room(&mut self, room_id: &str) -> Result<HostedRoomDescriptor> {
+        if !valid_room_id(room_id) {
+            return Err(refuse(
+                "invalid_room_id",
+                "Room id must match room:<24 lowercase hex digits>.",
+            ));
+        }
+        let base = self.rooms_endpoint()?;
+        let url = format!("{}/{}", base.trim_end_matches('/'), room_id);
+        let (status, raw) = self
+            .authorized(Method::Get, &url, None, &[])
+            .map_err(|error| match error {
+                WireError::NotSent(err) => err,
+                WireError::Uncertain => refuse(
+                    "rooms_failed",
+                    "The room lookup request returned no usable answer.",
+                ),
+            })?;
+        if status != 200 {
+            return Err(self.room_failure(status, &raw));
+        }
+        self.parse_room_value(decode(&raw))
+    }
+
+    fn room_operation(&mut self, op: RoomOp<'_>) -> Result<RoomOpResult> {
+        let base = self.rooms_endpoint()?;
+        let nonce = fresh_nonce().map_err(|_| {
+            refuse(
+                "randomness_unavailable",
+                "No room operation id could be chosen. Nothing was sent.",
+            )
+        })?;
+        let op_id = format!("op:board-{nonce}");
+        let check_id = |room_id: &str| {
+            if !valid_room_id(room_id) {
+                Err(refuse(
+                    "invalid_room_id",
+                    "Room id must match room:<24 lowercase hex digits>.",
+                ))
+            } else {
+                Ok(())
+            }
+        };
+        let mut payload = match op {
+            RoomOp::Create {
+                name,
+                description,
+                history_visibility,
+            } => {
+                let mut body = json!({
+                    "version": "0.1-draft",
+                    "type": "room.create",
+                    "id": op_id,
+                    "name": name,
+                });
+                if let Some(desc) = description {
+                    body["description"] = json!(desc);
+                }
+                if let Some(vis) = history_visibility {
+                    body["history_visibility"] = json!(vis);
+                }
+                body
+            }
+            RoomOp::Invite {
+                room_id,
+                target_principal,
+            } => {
+                check_id(room_id)?;
+                json!({
+                    "version": "0.1-draft",
+                    "type": "room.invite",
+                    "id": op_id,
+                    "room_id": room_id,
+                    "target_principal": target_principal,
+                })
+            }
+            RoomOp::Decline { room_id } => {
+                check_id(room_id)?;
+                json!({
+                    "version": "0.1-draft",
+                    "type": "room.decline",
+                    "id": op_id,
+                    "room_id": room_id,
+                })
+            }
+            RoomOp::Leave { room_id } => {
+                check_id(room_id)?;
+                json!({
+                    "version": "0.1-draft",
+                    "type": "room.leave",
+                    "id": op_id,
+                    "room_id": room_id,
+                })
+            }
+            RoomOp::Join { room_id } => {
+                check_id(room_id)?;
+                json!({
+                    "version": "0.1-draft",
+                    "type": "room.member_state",
+                    "id": op_id,
+                    "room_id": room_id,
+                    "state": "joined",
+                })
+            }
+            RoomOp::Remove {
+                room_id,
+                target_principal,
+            } => {
+                check_id(room_id)?;
+                json!({
+                    "version": "0.1-draft",
+                    "type": "room.member_state",
+                    "id": op_id,
+                    "room_id": room_id,
+                    "state": "removed",
+                    "target_principal": target_principal,
+                })
+            }
+            RoomOp::Role {
+                room_id,
+                target_principal,
+                role,
+            } => {
+                check_id(room_id)?;
+                json!({
+                    "version": "0.1-draft",
+                    "type": "room.member_state",
+                    "id": op_id,
+                    "room_id": room_id,
+                    "state": "role_updated",
+                    "target_principal": target_principal,
+                    "role": role,
+                })
+            }
+            RoomOp::Rename { room_id, name } => {
+                check_id(room_id)?;
+                json!({
+                    "version": "0.1-draft",
+                    "type": "room.rename",
+                    "id": op_id,
+                    "room_id": room_id,
+                    "name": name,
+                })
+            }
+            RoomOp::Archive { room_id } => {
+                check_id(room_id)?;
+                json!({
+                    "version": "0.1-draft",
+                    "type": "room.archive",
+                    "id": op_id,
+                    "room_id": room_id,
+                })
+            }
+        };
+        let bytes = serde_json::to_vec(&payload)
+            .map_err(|_| refuse("invalid_room_operation", "Could not encode room operation."))?;
+        let (status, raw) = self
+            .authorized(Method::Post, &base, Some(&bytes), &[])
+            .map_err(|error| match error {
+                WireError::NotSent(err) => err,
+                WireError::Uncertain => refuse(
+                    "room_operation_uncertain",
+                    "The room operation returned no usable answer.",
+                ),
+            })?;
+        if !matches!(status, 200 | 201) {
+            return Err(self.room_failure(status, &raw));
+        }
+        let body = decode(&raw).ok_or_else(|| {
+            refuse(
+                "invalid_room_descriptor",
+                "The host sent a room operation answer this client could not parse.",
+            )
+        })?;
+        let op_type = payload["type"].take();
+        if op_type == "room.decline" && body["declined"] == true {
+            let room_id = checked_room_id(&body)?;
+            return Ok(RoomOpResult::Declined { room_id });
+        }
+        if op_type == "room.leave" && body["left"] == true {
+            let room_id = checked_room_id(&body)?;
+            return Ok(RoomOpResult::Left { room_id });
+        }
+        let room = self.parse_room_value(body.get("room").cloned())?;
+        Ok(RoomOpResult::Room(Box::new(room)))
+    }
+}
+
+fn checked_room_id(body: &Value) -> Result<String> {
+    body["room_id"]
+        .as_str()
+        .filter(|id| valid_room_id(id))
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            refuse(
+                "invalid_room_descriptor",
+                "The host returned a room with an invalid room_id.",
+            )
+        })
+}
+
+fn validate_room_descriptor(room: HostedRoomDescriptor) -> Result<HostedRoomDescriptor> {
+    if !valid_room_id(&room.room_id) {
+        return Err(refuse(
+            "invalid_room_descriptor",
+            "The host returned a room with an invalid room_id.",
+        ));
+    }
+    if !matches!(
+        room.history_visibility.as_str(),
+        "addressed_at_send_time" | "shared_from_join"
+    ) {
+        return Err(refuse(
+            "invalid_room_descriptor",
+            "The host returned a room with an invalid history_visibility.",
+        ));
+    }
+    if room.revision == 0 {
+        return Err(refuse(
+            "invalid_room_descriptor",
+            "The host returned a room with an invalid revision.",
+        ));
+    }
+    if room
+        .members
+        .iter()
+        .any(|member| !matches!(member.role.as_str(), "steward" | "member"))
+    {
+        return Err(refuse(
+            "invalid_room_descriptor",
+            "The host returned a room member with an invalid role.",
+        ));
+    }
+    Ok(room)
+}
+
+impl HttpCommons<'_> {
+    fn rooms_endpoint(&mut self) -> Result<String> {
+        let found = self.discovered()?;
+        found.rooms_url.ok_or_else(|| {
+            refuse(
+                "rooms_unavailable",
+                "This board does not advertise persistent rooms (rooms.v1).",
+            )
+        })
+    }
+
+    fn parse_room_value(&self, value: Option<Value>) -> Result<HostedRoomDescriptor> {
+        let raw_room = value.ok_or_else(|| {
+            refuse(
+                "invalid_room_descriptor",
+                "The host response did not contain a valid room descriptor.",
+            )
+        })?;
+        let parsed: HostedRoomDescriptor = serde_json::from_value(raw_room).map_err(|_| {
+            refuse(
+                "invalid_room_descriptor",
+                "The host returned a malformed room descriptor.",
+            )
+        })?;
+        validate_room_descriptor(parsed)
+    }
+
+    fn room_failure(&self, status: u16, raw: &[u8]) -> BoardError {
+        let code = problem_code(status, raw);
+        let detail = decode(raw)
+            .and_then(|val| val["title"].as_str().map(|s| plain(s, false)))
+            .unwrap_or_else(|| format!("HTTP status {status} ({code})"));
+        match (status, code.as_str()) {
+            (401, _) => self.read_failure(status, raw),
+            (403, _) => refuse("forbidden", format!("Room operation refused: {detail}")),
+            (404, _) => refuse(
+                "room_not_found",
+                "The persistent room was not found or is not visible to you.",
+            ),
+            (409, "room_archived") => refuse(
+                "room_archived",
+                "This room is archived and refuses membership or rename updates.",
+            ),
+            (409, "already_member") => {
+                refuse("already_member", "The principal is already a room member.")
+            }
+            (409, "not_invited") => refuse(
+                "not_invited",
+                "You have no pending invitation to this room.",
+            ),
+            (409, "not_a_member") => refuse(
+                "not_a_member",
+                "That principal is not currently a member of this room.",
+            ),
+            (409, "id_conflict") => refuse(
+                "id_conflict",
+                "The host rejected this room operation id due to a conflicting payload.",
+            ),
+            (400, _) => refuse(
+                "invalid_room_operation",
+                format!("Invalid room request: {detail}"),
+            ),
+            _ => refuse(
+                "rooms_failed",
+                format!("Room request failed with HTTP {status} ({code})."),
+            ),
+        }
     }
 }
 
@@ -1273,5 +1944,97 @@ mod tests {
             error.message
         );
         assert!(!error.message.contains("civ:"), "{}", error.message);
+    }
+
+    fn rooms_discovery_body(visibility: &str) -> (u16, String) {
+        (
+            200,
+            json!({
+                "type": "world",
+                "profile": PROFILE,
+                "id": "civ:x",
+                "title": "Rooms",
+                "capabilities": ["events.read", "messages.submit", ROOMS_CAPABILITY],
+                "endpoints": {
+                    "events": "https://board.example/events",
+                    "submit": "https://board.example/submit",
+                    "rooms": "https://board.example/rooms"
+                },
+                "history": {"visibility": visibility},
+                "limits": {}
+            })
+            .to_string(),
+        )
+    }
+
+    fn sample_room_json(history_visibility: &str, role: &str, revision: u64) -> Value {
+        json!({
+            "room_id": "room:00112233445566778899aabb",
+            "world": "civ:x",
+            "name": "Room One",
+            "description": null,
+            "history_visibility": history_visibility,
+            "archived": false,
+            "members": [{"principal": "agent:a", "role": role}],
+            "invited": [],
+            "created_by": "agent:a",
+            "created_at": "2026-12-20T00:00:00Z",
+            "updated_at": "2026-12-20T00:00:00Z",
+            "revision": revision
+        })
+    }
+
+    #[test]
+    fn room_descriptor_rejects_invalid_history_visibility_role_and_zero_revision() {
+        let valid_rid = "room:00112233445566778899aabb";
+        let cases = [
+            sample_room_json("\x1b[31mretroactive", "steward", 1),
+            sample_room_json("retroactive", "steward", 1),
+            sample_room_json("addressed_at_send_time", "\x1b[31madmin", 1),
+            sample_room_json("addressed_at_send_time", "owner", 1),
+            sample_room_json("shared_from_join", "member", 0),
+        ];
+        for bad in cases {
+            let wire_get = Answers(RefCell::new(vec![
+                rooms_discovery_body("addressed"),
+                (200, bad.to_string()),
+            ]));
+            let mut backend_get = HttpCommons::new(client(), None, &wire_get);
+            let err_get = backend_get.get_room(valid_rid).unwrap_err();
+            assert_eq!(err_get.code, "invalid_room_descriptor", "{bad}");
+
+            let wire_list = Answers(RefCell::new(vec![
+                rooms_discovery_body("addressed"),
+                (200, json!({"rooms": [bad]}).to_string()),
+            ]));
+            let mut backend_list = HttpCommons::new(client(), None, &wire_list);
+            let err_list = backend_list.list_rooms().unwrap_err();
+            assert_eq!(err_list.code, "invalid_room_descriptor");
+        }
+
+        let bad_decline = Answers(RefCell::new(vec![
+            rooms_discovery_body("addressed"),
+            (
+                200,
+                json!({"declined": true, "room_id": "\x1b[31mbad"}).to_string(),
+            ),
+        ]));
+        let mut backend_dec = HttpCommons::new(client(), None, &bad_decline);
+        assert_eq!(
+            backend_dec
+                .room_operation(RoomOp::Decline { room_id: valid_rid })
+                .unwrap_err()
+                .code,
+            "invalid_room_descriptor"
+        );
+    }
+
+    #[test]
+    fn non_addressed_visibility_keeps_rooms_v1_disabled_even_when_advertised() {
+        let wire = Answers(RefCell::new(vec![rooms_discovery_body("members")]));
+        let mut backend = HttpCommons::new(client(), None, &wire);
+        let info = backend.discover().unwrap();
+        assert!(!info.capabilities.persistent_rooms);
+        assert_eq!(backend.list_rooms().unwrap_err().code, "rooms_unavailable");
     }
 }

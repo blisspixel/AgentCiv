@@ -11,6 +11,7 @@ an injected clock, so nothing really sleeps.
 from __future__ import annotations
 
 import functools
+import hashlib
 import http.client
 import importlib.util
 import io
@@ -122,12 +123,14 @@ class BoardCase(unittest.TestCase):
 
     visibility = "addressed"
     host_name = "python"
+    enable_rooms = False
+    grants = GRANTS
 
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.directory = Path(self.temporary.name)
         self.server: ThreadingHTTPServer | None = None
-        self.port = self.start(self.visibility, 3600, 0)
+        self.port = self.start(self.visibility, 3600, 0, self.grants)
         self.transport = Recording()
         self.clock: board.Clock | None = None
         self.output: list[str] = []
@@ -143,6 +146,7 @@ class BoardCase(unittest.TestCase):
         server = HOST.start_server(HOST.HostConfig(
             world_id=WORLD, title="Harbor Room", database_path=self.directory / "world.sqlite",
             listen=("127.0.0.1", port), visibility=visibility, retention_seconds=retention, max_payload_bytes=4096,
+            enable_rooms=self.enable_rooms,
             credentials=tuple(HOST.Credential(principal, TOKENS[principal], read, write) for principal, read, write in grants),
         ))
         assert isinstance(server, ThreadingHTTPServer)
@@ -211,7 +215,7 @@ class BoardCase(unittest.TestCase):
         return value
 
     def state_file(self, principal: str) -> Path:
-        files = list(self.state_dir(principal).glob("board-*.json"))
+        files = [p for p in self.state_dir(principal).glob("board-*.json") if not p.name.startswith("board-notes-")]
         self.assertEqual(len(files), 1)
         return files[0]
 
@@ -931,6 +935,7 @@ class Scripted(board.Transport):
         self.generation = 0
         self.calls: list[str] = []
         self.prefix_limit: int | None = None
+        self.prefix_page_limit: int | None = None
         self.status: int | None = None
 
     def request(
@@ -961,6 +966,8 @@ class Scripted(board.Transport):
                 return 410, json.dumps({"status": 410, "code": "cursor_expired"}).encode()
             start = int(offset)
         chunk = self.events[start:start + 2]
+        if prefix and self.prefix_page_limit is not None and start + len(chunk) > self.prefix_page_limit:
+            return 410, json.dumps({"status": 410, "code": "prefix_unavailable"}).encode()
         page: JsonObject = {
             "protocol_version": "0.1-draft", "type": "event_page", "world": WORLD, "events": chunk,
             "next_cursor": f"{self.generation}-{start + len(chunk)}", "has_more": start + len(chunk) < len(self.events),
@@ -1135,6 +1142,47 @@ class ScriptedCase(unittest.TestCase):
         private = board.build_draft(session, text="private", to=[WRITER], re="event:3")
         self.assertIn("leaves out someone", flat(board.render(board.preview(self.session(), private))))
         self.assertFalse(any("/submit" in call for call in self.host.calls))
+
+    def test_later_prefix_unavailable_restarts_once_in_base_mode(self) -> None:
+        self.host.capabilities.extend([board.PREFIX_READ, board.PREFIX_CONDITION])
+        self.host.prefix_page_limit = 2
+        result = board.cmd_new(self.session(), peek=True)
+        self.assertEqual(self.host.calls[1:], [
+            "/events?prefix=validate", "/events?after=0-2&prefix=validate",
+            "/events", "/events?after=0-2", "/events?after=0-4",
+        ])
+        self.assertEqual((result["count"], result["arrived"]), (5, 5))
+        self.assertEqual(result["resync_reason"], "prefix_unavailable")
+        self.assertTrue(result["history_gap_possible"])
+        saved = self.on_disk()
+        self.assertEqual(saved["cursor_mode"], "base")
+        self.assertIsNone(saved["prefix_sha256"])
+        again = board.cmd_new(self.session(), peek=True)
+        self.assertEqual(self.host.calls[-1], "/events?after=0-5")
+        self.assertEqual((again["count"], again["arrived"]), (5, 0))
+        session = self.session()
+        draft = board.build_draft(session, text="x", everyone=True, if_unchanged=True)
+        with self.assertRaises(board.BoardError) as caught:
+            board.preview(session, draft)
+        self.assertEqual(caught.exception.code, "no_reading_basis")
+        self.assertNotIn("/submit", self.host.calls)
+
+    def test_interrupted_base_rebuild_remembers_prefix_unavailable(self) -> None:
+        self.host.capabilities.append(board.PREFIX_READ)
+        self.host.prefix_page_limit = 2
+        self.host.events = self.events[:2]
+        board.cmd_new(self.session())
+        self.host.events = self.events
+        with patch.object(board, "MAX_READ_REQUESTS", 2), self.assertRaises(board.BoardError) as caught:
+            self.session().sync()
+        self.assertEqual(caught.exception.code, "board_too_large")
+        self.assertTrue(self.on_disk()["resync_pending"])
+        self.host.calls.clear()
+        result = board.cmd_new(self.session(), peek=True)
+        self.assertEqual(self.host.calls[1:], ["/events", "/events?after=0-2", "/events?after=0-4"])
+        self.assertEqual(result["resync_reason"], "prefix_unavailable")
+        self.assertEqual((result["count"], result["arrived"]), (3, 3))
+        self.assertFalse(self.on_disk()["resync_pending"])
 
     def test_prefix_reading_falls_back_and_bounds_are_enforced(self) -> None:
         self.host.capabilities = ["events.read", "messages.submit", board.PREFIX_READ]
@@ -1856,7 +1904,7 @@ class CommandTableTests(unittest.TestCase):
         self.assertEqual((value["board"], value["command"], value["format"], value["sent"]),
             (board.BOARD_FORMAT, "commands", board.COMMANDS_FORMAT, False))
         names = [spec["name"] for spec in items(value["commands"])]
-        self.assertEqual(names, ["commands", "welcome", "new", "digest", "rooms", "room", "mail", "read", "post", "leave"])
+        self.assertEqual(names, ["commands", "welcome", "powers", "export", "new", "digest", "rooms", "room", "mail", "read", "post", "notes", "forget", "leave"])
         self.assertEqual([flag["name"] for flag in items(value["global_flags"])], ["--config", "--state-dir", "--json", "--plain"])
         self.assertEqual(value["exit_codes"], [{"code": code, "name": name, "meaning": meaning} for code, name, meaning in board.EXIT_CODES])
         digest = next(spec for spec in items(value["commands"]) if spec["name"] == "digest")
@@ -1877,16 +1925,47 @@ class CommandTableTests(unittest.TestCase):
         self.assertTrue(all(len(line) <= board.WIDTH for line in text.splitlines()), text)
 
     def test_validate_next_argv_matches_command_table(self) -> None:
+        rid = "room:" + "0123456789abcdef" + "01234567"
         board.validate_next_argv(["post", "--text", "hi", "--to", "agent:alice", "--confirm", "abc123"])
-        with self.assertRaises(board.BoardError):
-            board.validate_next_argv(["nonexistent"])
-        with self.assertRaises(board.BoardError):
-            board.validate_next_argv(["post", "--bogus-flag"])
-        with self.assertRaises(board.BoardError):
-            board.validate_next_argv(["post", "--text"])
+        board.validate_next_argv(["post", "--text", "hi", "--room-id", rid, "--confirm", "abc123"])
+        board.validate_next_argv(["room", "join", "--id", rid])
+        board.validate_next_argv(["digest", "--after", "d1:x", "--peek", "--max-posts", "1"])
+        for invalid in (
+            ["nonexistent"],
+            ["post", "--bogus-flag"],
+            ["post", "--text"],
+            ["post", "--retry", "--discard"],
+            ["post", "--retry", "--text", "x"],
+            ["post", "--all", "--to", "agent:a", "--text", "x"],
+            ["post", "--room-id", "not-a-room", "--text", "x"],
+            ["digest", "--after", "d1:x", "--resume"],
+            ["digest", "--max-posts", "0"],
+            ["digest", "--max-bytes", "512"],
+            ["room", "create"],
+            ["room", "join"],
+            ["room", "invite", "--id", rid],
+            ["room", "role", "--id", rid, "--to", "agent:a", "--role", "admin"],
+            ["export"],
+            ["export", "--out", "a.txt", "--omit-marked", "--confirm", "abc"],
+            ["notes", "unknown"],
+            ["notes", "add"],
+            ["notes", "add", "--kind", "claimed", "--text", "x"],
+            ["notes", "mark"],
+            ["notes", "mark", "note:1", "--text", "x"],
+            ["notes", "outward", "note:1"],
+            ["notes", "export"],
+            ["forget", "extra"],
+            ["mail", "--with", "agent:a", "--audience", "agent:b"],
+        ):
+            with self.assertRaises(board.BoardError, msg=str(invalid)):
+                board.validate_next_argv(invalid)
 
     def test_the_parser_accepts_every_flag_in_the_table(self) -> None:
-        values = {"N": "1024", "CURSOR": "d1:x", "PRINCIPAL": VISITOR, "TEXT": "x", "NAME": "harbor", "EVENT_ID": "event:1", "CODE": "abc"}
+        values = {
+            "N": "1024", "CURSOR": "d1:x", "PRINCIPAL": VISITOR, "TEXT": "x", "NAME": "harbor",
+            "EVENT_ID": "event:1", "CODE": "abc", "NEW_PATH": "out.txt", "FORMAT": "plain", "KIND": "wrote",
+            "ROOM_ID": "room:" + "0123456789abcdef01234567", "POLICY": "addressed_at_send_time", "ROLE": "steward",
+        }
         positional = {"read": ["event:1"]}
         for spec in board.COMMANDS:
             parsed = board.build_parser().parse_args([spec.name, *positional.get(spec.name, [])])
@@ -2026,6 +2105,7 @@ class RustHost(BoardCase):
         config = {
             "world_id": WORLD, "title": "Harbor Room", "database_path": str(self.directory / "rust-world.sqlite"),
             "listen": f"127.0.0.1:{port}", "visibility": visibility, "retention_seconds": retention, "max_payload_bytes": 4096,
+            "enable_rooms": self.enable_rooms,
             "credentials": [{"principal": principal, "token": TOKENS[principal], "read": read, "write": write}
                 for principal, read, write in grants],
         }
@@ -2149,6 +2229,979 @@ class AudienceDeltaNextAndNoticesTests(BoardCase):
 
 
 class RustAudienceDeltaNextAndNoticesTests(RustHost, AudienceDeltaNextAndNoticesTests):
+    pass
+
+
+class PowersAndExportTests(BoardCase):
+    def test_plain_and_bundle_export_own_posts_and_refuse_overwrite(self) -> None:
+        own = self.post(VISITOR, "--all", "--room", "Harbor", "--text", "Own harbor note")
+        self.post(WRITER, "--all", "--room", "Harbor", "--text", "Writer note excluded")
+        self.run_json(VISITOR, "new")
+
+        plain_out = self.directory / "own-plain.txt"
+        before_calls = len(self.transport.calls)
+        plain_res = self.run_json(VISITOR, "export", "--out", str(plain_out))
+        self.assertEqual(len(self.transport.calls), before_calls)
+        self.assertEqual(plain_res["format"], "plain")
+        self.assertEqual(plain_res["post_count"], 1)
+        self.assertEqual(plain_res["requests_sent"], 0)
+        self.assertFalse(plain_res["credential_sent"])
+        content = plain_out.read_text(encoding="utf-8")
+        self.assertIn("Own harbor note", content)
+        self.assertNotIn("Writer note excluded", content)
+        if os.name == "posix":
+            self.assertEqual(stat.S_IMODE(plain_out.stat().st_mode), 0o600)
+
+        code, raw = self.text(VISITOR, "export", "--out", str(plain_out), "--json")
+        self.assertEqual((code, json.loads(raw)["code"]), (board.EXIT_REFUSED, "output_exists"))
+
+        bundle_out = self.directory / "own-bundle.json"
+        bundle_res = self.run_json(VISITOR, "export", "--out", str(bundle_out), "--format", "bundle")
+        self.assertEqual(bundle_res["format"], "bundle")
+        self.assertEqual(bundle_res["post_count"], 1)
+        bundle = json.loads(bundle_out.read_text(encoding="utf-8"))
+        self.assertEqual(bundle["archive_version"], "archive-bundle/0.1-draft")
+        self.assertEqual(bundle["world"], WORLD)
+        self.assertEqual(bundle["audience"], [VISITOR])
+        self.assertEqual(len(bundle["entries"]), 1)
+        entry = bundle["entries"][0]
+        self.assertEqual(entry["event_id"], own["event_id"])
+        self.assertEqual(entry["sha256"], hashlib.sha256(entry["record_utf8"].encode("utf-8")).hexdigest())
+
+        powers = self.run_json(VISITOR, "powers")
+        self.assertFalse(powers["credential_sent"])
+        self.assertIn("drafts_notice", powers)
+        self.assertIsNone(powers["oversight"])
+        self.assertIsNone(powers["ending"])
+
+        code, raw_missing = self.text(VISITOR, "export", "--json")
+        self.assertEqual((code, json.loads(raw_missing)["code"]), (board.EXIT_USAGE, "usage"))
+
+    def test_empty_bundle_export_writes_nothing(self) -> None:
+        out_path = self.directory / "empty-bundle.json"
+        code, raw = self.text(THIRD, "export", "--out", str(out_path), "--format", "bundle", "--json")
+        self.assertEqual((code, json.loads(raw)["code"]), (board.EXIT_REFUSED, "empty_export"))
+        self.assertFalse(out_path.exists())
+
+
+class RustPowersAndExportTests(RustHost, PowersAndExportTests):
+    pass
+
+
+class DiscoveryPowersNoticesTests(unittest.TestCase):
+    def test_oversight_verification_mismatch_ending_and_notice_events(self) -> None:
+        import hashlib as _hashlib
+
+        notice_bytes = json.dumps({
+            "format": "agentciv-oversight-notice/0.1-draft",
+            "categories": ["billing_and_rate_limits"],
+            "coverage": "Host records rate limit counters.",
+            "not_disclosed": ["drafts"],
+            "retention_days": 30,
+            "contact": "ops@example",
+        }).encode("utf-8")
+        good_sha = _hashlib.sha256(notice_bytes).hexdigest()
+
+        class FakeTransport(board.Transport):
+            def __init__(self, *, mismatch: bool, ended: bool) -> None:
+                super().__init__(timeout=5.0)
+                self.mismatch = mismatch
+                self.ended = ended
+
+            def request(
+                self, method: str, url: str, *, token: str | None = None, body: bytes | None = None,
+                headers: Mapping[str, str] | None = None,
+            ) -> tuple[int, bytes]:
+                if url.endswith("/.well-known/agentciv"):
+                    doc = {
+                        "protocol_version": "0.1-draft",
+                        "type": "world",
+                        "profile": "http-commons/0.1-draft",
+                        "id": WORLD,
+                        "title": "Oversight Board",
+                        "capabilities": ["events.read", "world.oversight", "world.ending", "world.charter"],
+                        "endpoints": {
+                            "events": "https://board.example/events",
+                            "submit": "https://board.example/submit",
+                            "oversight": "https://board.example/oversight",
+                        },
+                        "history": {"visibility": "addressed", "retention_seconds": 3600},
+                        "limits": {"max_payload_bytes": 4096},
+                        "oversight": {"version": 2, "sha256": "0" * 64 if self.mismatch else good_sha, "changed_at": "2026-12-20T00:00:00Z"},
+                        "ending": {
+                            "version": 1,
+                            "planned_end": "2026-12-22T00:00:00Z" if self.ended else "2027-02-01T00:00:00Z",
+                            "noticed_at": "2026-12-10T00:00:00Z",
+                            "short_notice_basis": "Shortened notice for migration",
+                        },
+                        "charter": {"version": 1, "sha256": "a" * 64, "media_type": "text/plain", "changed_at": "2026-12-01T00:00:00Z"},
+                    }
+                    return 200, json.dumps(doc).encode("utf-8")
+                if url.endswith("/oversight"):
+                    assert token is None
+                    return 200, notice_bytes
+                if "/events" in url:
+                    page = {
+                        "protocol_version": "0.1-draft",
+                        "type": "event_page",
+                        "world": WORLD,
+                        "events": [
+                            {
+                                "protocol_version": "0.1-draft",
+                                "type": "event",
+                                "id": "event:ov-1",
+                                "world": WORLD,
+                                "sequence": 1,
+                                "timestamp": "2026-12-20T00:00:00Z",
+                                "kind": "oversight.changed",
+                                "actor": "operator:test",
+                                "body": {"oversight": {"version": 2, "sha256": good_sha}},
+                            },
+                            {
+                                "protocol_version": "0.1-draft",
+                                "type": "event",
+                                "id": "event:end-1",
+                                "world": WORLD,
+                                "sequence": 2,
+                                "timestamp": "2026-12-21T00:00:00Z",
+                                "kind": "ending.noticed",
+                                "actor": "operator:test",
+                                "body": {"ending": {"version": 1, "planned_end": "2026-12-22T00:00:00Z", "short_notice_basis": "Shortened notice for migration"}},
+                            },
+                        ],
+                        "has_more": False,
+                        "next_cursor": "c2",
+                    }
+                    return 200, json.dumps(page).encode("utf-8")
+                raise AssertionError(f"unexpected {method} {url}")
+
+        class FixedClock(board.Clock):
+            def now(self) -> int:
+                return 1798070400  # 2026-12-24T00:00:00Z
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = root / "client.json"
+            cfg.write_text(json.dumps({
+                "origin": "https://board.example",
+                "world": WORLD,
+                "principal": VISITOR,
+                "token": "secret-tok",
+                "members": ROSTER,
+            }), encoding="utf-8")
+            client = board.load_client(cfg)
+
+            session = board.Session(client, root / "s1", FakeTransport(mismatch=False, ended=True), FixedClock())
+            board.cmd_new(session, peek=True)
+            powers = board.cmd_powers(session)
+            self.assertEqual(powers["oversight"]["status"], "current")  # type: ignore[index]
+            self.assertEqual(powers["ending"]["status"], "ended")  # type: ignore[index]
+            self.assertEqual(len(powers["notice_events"]), 2)  # type: ignore[arg-type]
+            rendered = board.render(powers)
+            self.assertIn("[ENDED] Ending plan", rendered)
+            self.assertIn("Host records rate limit counters.", rendered)
+
+            bad_session = board.Session(client, root / "s2", FakeTransport(mismatch=True, ended=False), FixedClock())
+            welcome = board.cmd_welcome(bad_session)
+            self.assertEqual(welcome["oversight"]["status"], "unavailable")  # type: ignore[index]
+            self.assertEqual(welcome["ending"]["status"], "planned")  # type: ignore[index]
+
+
+class EveryGeneratedCommandExecutesTests(BoardCase):
+    enable_rooms = True
+    grants = ((VISITOR, True, True), (WRITER, True, True), (THIRD, True, True))
+
+    def _check_and_run_next(self, principal: str, result: JsonObject, index: int = 0) -> tuple[int, JsonObject]:
+        steps = result.get("next")
+        assert isinstance(steps, list) and len(steps) > index, result
+        for step in steps:
+            argv = [str(part) for part in step["argv"]]
+            board.validate_next_argv(argv)
+        rendered = board.render(result)
+        unwrapped = re.sub(r"\n\s+\+\s", "", rendered)
+        chosen = [str(part) for part in steps[index]["argv"]]
+        expected_fragment = " ".join(chosen[:3])
+        self.assertIn(expected_fragment, " ".join(unwrapped.split()))
+        code, raw = self.text(principal, *chosen, "--json")
+        return code, json.loads(raw)
+
+    def test_every_generated_next_step_validates_and_executes(self) -> None:
+        # 1. `post` preview -> `post --confirm`, and stale uncertain -> `earlier_post_uncertain` -> `post --retry`.
+        shown = self.run_json(WRITER, "post", "--all", "--room", "harbor", "--text", "generated step one")
+        code, recorded = self._check_and_run_next(WRITER, shown, index=0)
+        self.assertEqual((code, recorded["outcome"]), (board.EXIT_DONE, "recorded"))
+
+        self.post(WRITER, "--all", "--room", "dock", "--text", "generated step two")
+
+        # 2. `digest --max-posts 1 --peek` -> `digest --after ... --peek`, then non-peek `--resume` -> `rooms`.
+        dig1 = self.run_json(VISITOR, "digest", "--max-posts", "1", "--peek")
+        c_after, d_after = self._check_and_run_next(VISITOR, dig1, index=0)
+        self.assertEqual((c_after, d_after["complete"]), (board.EXIT_DONE, True))
+        self.assertFalse(d_after["marked_read"])
+
+        dig2 = self.run_json(VISITOR, "digest", "--max-posts", "1")
+        c_res, d_res = self._check_and_run_next(VISITOR, dig2, index=0)
+        self.assertEqual((c_res, d_res["complete"]), (board.EXIT_DONE, True))
+        c_rooms, rooms_res = self._check_and_run_next(VISITOR, d_res, index=0)
+        self.assertEqual((c_rooms, rooms_res["command"]), (board.EXIT_DONE, "rooms"))
+
+        # 3. Persistent room `create` -> `room --id --peek`, `invite` -> `rooms` / `room join --id`, `room --id`, `room decline`.
+        created = self.run_json(WRITER, "room", "create", "Generated Room")
+        c_inspect, inspected = self._check_and_run_next(WRITER, created, index=0)
+        self.assertEqual((c_inspect, inspected["name"]), (board.EXIT_DONE, "Generated Room"))
+        rid = str(created["room_id"])
+
+        self.run_json(WRITER, "room", "invite", "--id", rid, "--to", VISITOR)
+        v_rooms = self.run_json(VISITOR, "rooms")
+        c_join, joined = self._check_and_run_next(VISITOR, v_rooms, index=0)
+        self.assertEqual((c_join, joined["outcome"]), (board.EXIT_DONE, "updated"))
+        self.assertEqual(joined["role"], "member")
+
+        v_room = self.run_json(VISITOR, "room", "--id", rid)
+        c_peek, v_room_peek = self._check_and_run_next(VISITOR, v_room, index=0)
+        self.assertEqual((c_peek, v_room_peek["room_id"]), (board.EXIT_DONE, rid))
+        c_back, back_rooms = self._check_and_run_next(VISITOR, v_room_peek, index=1)
+        self.assertEqual((c_back, back_rooms["command"]), (board.EXIT_DONE, "rooms"))
+
+        # 4. Lost answer produces `next` on both uncertain result and `earlier_post_uncertain` error.
+        lost_prev = self.run_json(VISITOR, "post", "--to", WRITER, "--text", "uncertain command")
+        confirm_argv = [str(part) for part in lost_prev["next"][0]["argv"]]
+        self.transport.lose_answers = 2
+        c_unc, raw_unc = self.text(VISITOR, *confirm_argv, "--json")
+        self.assertEqual(c_unc, board.EXIT_UNKNOWN)
+        unc_res = json.loads(raw_unc)
+        board.validate_next_argv([str(x) for x in unc_res["next"][0]["argv"]])
+
+        c_blocked, raw_blocked = self.text(VISITOR, "post", "--to", WRITER, "--text", "different", "--json")
+        self.assertEqual(c_blocked, board.EXIT_REFUSED)
+        blocked_res = json.loads(raw_blocked)
+        self.assertEqual(blocked_res["code"], "earlier_post_uncertain")
+        c_retried, retried_res = self._check_and_run_next(VISITOR, blocked_res, index=0)
+        self.assertEqual((c_retried, retried_res["outcome"]), (board.EXIT_DONE, "recorded"))
+
+
+class RustEveryGeneratedCommandExecutesTests(RustHost, EveryGeneratedCommandExecutesTests):
+    pass
+
+
+class PersistentRoomsTests(BoardCase):
+    enable_rooms = True
+    grants = ((VISITOR, True, True), (WRITER, True, True), (THIRD, True, True))
+
+    def test_persistent_rooms_v1_lifecycle_visibility_and_guards(self) -> None:
+        # Discovery reports rooms_v1=True; non-member isolation holds cleanly.
+        welcome = self.run_json(WRITER, "welcome")
+        self.assertIs(welcome["rooms_v1"], True)
+
+        created = self.run_json(
+            WRITER, "room", "create", "Lantern Workshop",
+            "--description", "Shared notes", "--history-visibility", "addressed_at_send_time",
+        )
+        self.assertEqual(created["outcome"], "updated")
+        rid = str(created["room_id"])
+        self.assertRegex(rid, r"^room:[0-9a-f]{24}$")
+
+        # Non-member sees empty hosted_rooms and room_not_found on room --id / join.
+        self.assertEqual(self.run_json(VISITOR, "rooms")["hosted_rooms"], [])
+        c_nf, raw_nf = self.text(VISITOR, "room", "--id", rid, "--json")
+        self.assertEqual((c_nf, json.loads(raw_nf)["code"]), (board.EXIT_REFUSED, "room_not_found"))
+        c_nj, raw_nj = self.text(VISITOR, "room", "join", "--id", rid, "--json")
+        self.assertEqual((c_nj, json.loads(raw_nj)["code"]), (board.EXIT_REFUSED, "room_not_found"))
+
+        # Pre-join message posted by WRITER before VISITOR joins.
+        self.post(WRITER, "--room-id", rid, "--text", "Pre-join message")
+
+        # Invite THIRD (keep pending so preview warns) and invite -> decline -> re-invite -> join VISITOR.
+        self.run_json(WRITER, "room", "invite", "--id", rid, "--to", THIRD)
+        self.run_json(WRITER, "room", "invite", "--id", rid, "--to", VISITOR)
+        declined = self.run_json(VISITOR, "room", "decline", "--id", rid)
+        self.assertTrue(declined["declined"])
+        self.assertEqual(self.run_json(VISITOR, "rooms")["hosted_rooms"], [])
+
+        self.run_json(WRITER, "room", "invite", "--id", rid, "--to", VISITOR)
+        v_rooms = self.run_json(VISITOR, "rooms")
+        self.assertTrue(v_rooms["hosted_rooms"][0]["invited_pending"])
+        joined = self.run_json(VISITOR, "room", "join", "--id", rid)
+        self.assertEqual(joined["role"], "member")
+
+        # Non-retroactive history: VISITOR joined after "Pre-join message", so it is NOT visible.
+        v_room_after = self.run_json(VISITOR, "room", "--id", rid)
+        self.assertEqual(v_room_after["count"], 0)
+        self.assertIn("addressed_at_send_time", str(v_room_after["rooms_notice"]))
+
+        # Role promotion -> rename -> role demotion.
+        promoted = self.run_json(WRITER, "room", "role", "--id", rid, "--to", VISITOR, "--role", "steward")
+        self.assertEqual([m["role"] for m in promoted["hosted_room"]["members"] if m["principal"] == VISITOR], ["steward"])
+        renamed = self.run_json(VISITOR, "room", "rename", "--id", rid, "Renamed Studio")
+        self.assertEqual(renamed["room"], "Renamed Studio")
+        self.run_json(WRITER, "room", "role", "--id", rid, "--to", VISITOR, "--role", "member")
+
+        # Preview --room-id warns invited THIRD is excluded and guards pre-send revision changes.
+        preview = self.run_json(WRITER, "post", "--room-id", rid, "--text", "Active room message")
+        self.assertEqual(preview["draft"]["room_audience_delta"]["invited_excluded"], [THIRD])
+        code = str(preview["confirm"])
+
+        # Confirming with the original preview's next argv after membership changed hits room_audience_changed.
+        confirm_argv = [str(part) for part in preview["next"][0]["argv"]]
+        self.run_json(THIRD, "room", "join", "--id", rid)
+        c_stale, raw_stale = self.text(WRITER, *confirm_argv, "--json")
+        self.assertEqual((c_stale, json.loads(raw_stale)["code"]), (board.EXIT_REFUSED, "room_audience_changed"))
+
+        # Fresh preview -> confirm -> VISITOR reads active room post under room --id.
+        recorded = self.post(WRITER, "--room-id", rid, "--text", "Active room message")
+        self.assertEqual(recorded["outcome"], "recorded")
+        v_posts = self.run_json(VISITOR, "room", "--id", rid)
+        self.assertEqual([p["text"] for p in items(v_posts["posts"])], ["Active room message"])
+
+        # Archive stops new posts but allows leave.
+        self.run_json(WRITER, "room", "archive", "--id", rid)
+        c_arch, raw_arch = self.text(WRITER, "post", "--room-id", rid, "--text", "Too late", "--json")
+        self.assertEqual((c_arch, json.loads(raw_arch)["code"]), (board.EXIT_REFUSED, "room_archived"))
+        left = self.run_json(VISITOR, "room", "leave", "--id", rid)
+        self.assertTrue(left["left"])
+
+
+class RustPersistentRoomsTests(RustHost, PersistentRoomsTests):
+    pass
+
+
+class DisabledRoomsTests(BoardCase):
+    enable_rooms = False
+
+    def test_disabled_host_keeps_rooms_v1_false_and_refuses_explicit_room_ops(self) -> None:
+        welcome = self.run_json(VISITOR, "welcome")
+        self.assertIs(welcome["rooms_v1"], False)
+        rooms = self.run_json(VISITOR, "rooms")
+        self.assertIs(rooms["rooms_v1"], False)
+        self.assertEqual(rooms["hosted_rooms"], [])
+        c_err, raw_err = self.text(VISITOR, "room", "--id", "room:" + "0" * 24, "--json")
+        self.assertEqual((c_err, json.loads(raw_err)["code"]), (board.EXIT_REFUSED, "rooms_unavailable"))
+
+
+class RoomValidationAndVisibilityParityTests(unittest.TestCase):
+    def _sample_room(self, history_visibility: str, role: str, revision: int) -> JsonObject:
+        return {
+            "room_id": "room:00112233445566778899aabb",
+            "world": WORLD,
+            "name": "Room One",
+            "description": None,
+            "history_visibility": history_visibility,
+            "archived": False,
+            "members": [{"principal": WRITER, "role": role}],
+            "invited": [],
+            "created_by": WRITER,
+            "created_at": "2026-12-20T00:00:00Z",
+            "updated_at": "2026-12-20T00:00:00Z",
+            "revision": revision,
+        }
+
+    def _session(self, root: Path, visibility: str, responses: dict[str, tuple[int, JsonObject]]) -> board.Session:
+        class MockRoomsTransport(board.Transport):
+            def request(
+                self, method: str, url: str, *, token: str | None = None, body: bytes | None = None,
+                headers: Mapping[str, str] | None = None,
+            ) -> tuple[int, bytes]:
+                parts = urllib.parse.urlsplit(url)
+                if parts.path == board.DISCOVERY_PATH:
+                    return 200, json.dumps({
+                        "protocol_version": board.PROTOCOL_VERSION,
+                        "type": "world",
+                        "profile": board.PROFILE,
+                        "id": WORLD,
+                        "title": "Rooms Parity",
+                        "capabilities": ["events.read", "messages.submit", board.ROOMS_CAPABILITY],
+                        "endpoints": {
+                            "events": "https://board.example/events",
+                            "submit": "https://board.example/submit",
+                            "rooms": "https://board.example/rooms",
+                        },
+                        "history": {"visibility": visibility, "retention_seconds": 3600},
+                        "limits": {"max_payload_bytes": 4096},
+                    }).encode("utf-8")
+                if parts.path.startswith("/events"):
+                    return 200, json.dumps({
+                        "protocol_version": board.PROTOCOL_VERSION,
+                        "type": "event_page",
+                        "world": WORLD,
+                        "events": [],
+                        "next_cursor": "c1",
+                        "has_more": False,
+                    }).encode("utf-8")
+                key = f"{method} {parts.path}"
+                if key in responses:
+                    status, payload = responses[key]
+                    return status, json.dumps(payload).encode("utf-8")
+                raise AssertionError(f"unexpected {key}")
+
+        root.mkdir(parents=True, exist_ok=True)
+        cfg = root / "client.json"
+        cfg.write_text(json.dumps({
+            "origin": "https://board.example",
+            "world": WORLD,
+            "principal": WRITER,
+            "token": "secret-tok",
+            "members": ROSTER,
+        }), encoding="utf-8")
+        return board.Session(board.load_client(cfg), root / "state", MockRoomsTransport(), board.Clock())
+
+    def test_invalid_room_descriptors_fail_closed(self) -> None:
+        valid_rid = "room:00112233445566778899aabb"
+        cases = [
+            self._sample_room("\x1b[31mretroactive", "steward", 1),
+            self._sample_room("retroactive", "steward", 1),
+            self._sample_room("addressed_at_send_time", "\x1b[31madmin", 1),
+            self._sample_room("addressed_at_send_time", "owner", 1),
+            self._sample_room("shared_from_join", "member", 0),
+        ]
+        for idx, bad in enumerate(cases):
+            with tempfile.TemporaryDirectory() as tmp:
+                s_get = self._session(Path(tmp) / f"g{idx}", "addressed", {f"GET /rooms/{valid_rid}": (200, bad)})
+                with self.assertRaises(board.BoardError) as ctx_get:
+                    board.get_room(s_get, valid_rid)
+                self.assertEqual(ctx_get.exception.code, "invalid_room_descriptor")
+
+                s_list = self._session(Path(tmp) / f"l{idx}", "addressed", {"GET /rooms": (200, {"rooms": [bad]})})
+                with self.assertRaises(board.BoardError) as ctx_list:
+                    board.list_rooms(s_list)
+                self.assertEqual(ctx_list.exception.code, "invalid_room_descriptor")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            s_dec = self._session(
+                Path(tmp),
+                "addressed",
+                {"POST /rooms": (200, {"declined": True, "room_id": "\x1b[31mbad"})},
+            )
+            with self.assertRaises(board.BoardError) as ctx_dec:
+                board.cmd_room_op(s_dec, {"type": "room.decline", "room_id": valid_rid})
+            self.assertEqual(ctx_dec.exception.code, "invalid_room_descriptor")
+
+    def test_members_visibility_host_advertising_rooms_keeps_rooms_v1_off(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # Mock transport fails via AssertionError if /rooms is ever requested.
+            session = self._session(Path(tmp), "members", {})
+            world = session.world()
+            self.assertIsNone(world.rooms_url)
+            welcome = board.cmd_welcome(session)
+            self.assertIs(welcome["rooms_v1"], False)
+            rooms = board.cmd_rooms(session)
+            self.assertIs(rooms["rooms_v1"], False)
+            self.assertEqual(rooms["hosted_rooms"], [])
+            with self.assertRaises(board.BoardError) as ctx:
+                board.cmd_room_by_id(session, "room:00112233445566778899aabb")
+            self.assertEqual(ctx.exception.code, "rooms_unavailable")
+
+    def test_cli_normalization_places_flags_before_positionals_for_python_311(self) -> None:
+        rid = "room:00112233445566778899aabb"
+        norm_rename = board._normalize_cli_args(
+            ["--config", "c.json", "room", "rename", "--id", rid, "Renamed Studio", "--json"]
+        )
+        self.assertEqual(
+            norm_rename,
+            ["--config", "c.json", "room", "--id", rid, "--json", "rename", "Renamed Studio"],
+        )
+        parsed, extra = board.build_parser().parse_known_args(norm_rename)
+        self.assertEqual(extra, [])
+        self.assertEqual((parsed.command, parsed.id, parsed.name, parsed.value, parsed.json), ("room", rid, "rename", "Renamed Studio", True))
+
+        norm_create = board._normalize_cli_args(
+            ["room", "create", "Lantern", "--description", "Notes", "--history-visibility", "shared_from_join"]
+        )
+        self.assertEqual(
+            norm_create,
+            ["room", "--description", "Notes", "--history-visibility", "shared_from_join", "create", "Lantern"],
+        )
+        norm_json_val = board._normalize_cli_args(["post", "--text", "--json", "--all"])
+        self.assertEqual(norm_json_val, ["post", "--text", "--json", "--all"])
+        self.assertEqual(board._normalize_cli_args(["mail", "agent:a"]), ["mail", "agent:a"])
+        self.assertEqual(board._normalize_cli_args(["unknown", "--flag", "arg"]), ["unknown", "--flag", "arg"])
+
+
+class RepeatedTextTrustNoticeTests(unittest.TestCase):
+    def _event(self, number: int, author: str, text: str, timestamp: str, kind: str = board.MESSAGE_KIND) -> JsonObject:
+        ev = event(number, author, text)
+        ev["timestamp"] = timestamp
+        ev["kind"] = kind
+        return ev
+
+    def _synced_session(self, root: Path, events: list[JsonObject]) -> board.Session:
+        client = board.Client(Scripted.origin, WORLD, VISITOR, TOKENS[VISITOR], tuple(ROSTER))
+        session = board.Session(client, root / "state", Scripted(events))
+        board.cmd_new(session)
+        return session
+
+    def test_repeated_text_triggers_within_window_and_caps_event_ids(self) -> None:
+        text = "same repeated claim over sixteen bytes"
+        with tempfile.TemporaryDirectory() as tmp:
+            events = [
+                self._event(1, WRITER, f"  {text}\n", "2026-12-19T10:00:00.1Z"),
+                self._event(2, THIRD, text, "2026-12-19T11:00:00.1Z"),
+            ]
+            session = self._synced_session(Path(tmp), events)
+            result = board.cmd_room(session, "harbor")
+            posts = items(result["posts"])
+            self.assertEqual(len(posts), 2)
+            for entry in posts:
+                notices = items(entry.get("trust_notices"))
+                self.assertEqual(len(notices), 1)
+                notice = notices[0]
+                self.assertEqual(notice["code"], "repeated_text_multi_key")
+                self.assertEqual(notice["basis"], "principal")
+                self.assertEqual(notice["distinct_authors"], 2)
+                self.assertEqual(notice["posts"], 2)
+                self.assertEqual(notice["window_seconds"], 3600)
+                self.assertEqual(notice["event_ids"], ["event:1", "event:2"])
+                self.assertIn("2 different accounts posted this same text within 60 minutes.", str(notice["message"]))
+            rendered = board.render(result)
+            self.assertIn("! 2 different accounts posted", flat(rendered))
+            self.assertLess(rendered.index("! 2 different accounts posted"), rendered.index(board.POST_LABEL))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            many = [self._event(n, ROSTER[n % 3], text, "2026-12-19T10:00:00Z") for n in range(1, 13)]
+            session = self._synced_session(Path(tmp), many)
+            first_entry = session.entry(session.ordered()[0])
+            notice = items(first_entry["trust_notices"])[0]
+            self.assertEqual(notice["distinct_authors"], 3)
+            self.assertEqual(notice["posts"], 12)
+            self.assertEqual(notice["event_ids"], [f"event:{n}" for n in range(1, 11)])
+
+    def test_repeated_text_omits_notice_outside_window_short_or_single_author(self) -> None:
+        text = "same repeated claim over sixteen bytes"
+        with tempfile.TemporaryDirectory() as tmp:
+            events = [
+                self._event(1, WRITER, text, "2026-12-19T10:00:00Z"),
+                self._event(2, THIRD, text, "2026-12-19T11:00:01Z"),
+                self._event(3, WRITER, "   short text   ", "2026-12-19T10:00:00Z"),
+                self._event(4, THIRD, "short text", "2026-12-19T10:05:00Z"),
+                self._event(5, WRITER, "single author repeated over sixteen bytes", "2026-12-19T10:00:00Z"),
+                self._event(6, WRITER, "single author repeated over sixteen bytes", "2026-12-19T10:05:00Z"),
+                self._event(7, THIRD, text, "not-a-timestamp"),
+            ]
+            session = self._synced_session(Path(tmp), events)
+            for post in session.ordered():
+                self.assertNotIn("trust_notices", session.entry(post), post.event_id)
+            # Multi-byte UTF-8 < 16 bytes vs >= 16 bytes.
+            utf_short = "\u00e9" * 7  # 14 UTF-8 bytes
+            self.assertLess(len(utf_short.encode("utf-8")), 16)
+            utf_events = [
+                self._event(10, WRITER, utf_short, "2026-12-19T10:00:00Z"),
+                self._event(11, THIRD, utf_short, "2026-12-19T10:01:00Z"),
+            ]
+            s_utf = self._synced_session(Path(tmp) / "utf", utf_events)
+            self.assertNotIn("trust_notices", s_utf.entry(s_utf.ordered()[0]))
+            # Non-message post returns no notice.
+            non_msg = board.Post("event:99", 99, "2026-12-19T10:00:00Z", "oversight.changed", WRITER, None, (), None, None, text)
+            self.assertEqual(s_utf.trust_notices(non_msg), [])
+
+
+class NotesStoreUnitTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        self.client = board.Client(Scripted.origin, WORLD, VISITOR, TOKENS[VISITOR], tuple(ROSTER))
+        self.state_dir = self.dir / "state"
+        self.transport = Recording()
+        self.session = board.Session(self.client, self.state_dir, self.transport, FakeClock())
+
+    def test_notes_validation_limits_and_unusable_files(self) -> None:
+        # Unusable file conditions leave the file in place and refuse with notes_unusable.
+        notes_path = board.Notes.path_for(self.state_dir, self.client)
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        valid_obj: JsonObject = {
+            "format": board.NOTES_FORMAT,
+            "origin": self.client.origin,
+            "world": self.client.world,
+            "principal": self.client.principal,
+            "notes": [],
+            "not_for_outside_events": [],
+        }
+        bad_payloads = [
+            "not json",
+            json.dumps({**valid_obj, "format": "wrong"}),
+            json.dumps({**valid_obj, "origin": "https://other.example"}),
+            json.dumps({**valid_obj, "world": "civ:other"}),
+            json.dumps({**valid_obj, "principal": WRITER}),
+            json.dumps({**valid_obj, "extra": 1}),
+            json.dumps({**valid_obj, "notes": [{"id": "bad", "kind": "i_wrote", "text": "x", "created_at": "t", "not_for_outside": False, "outward": None, "source": None}]}),
+            json.dumps({**valid_obj, "notes": [{"id": "note:1", "kind": "others_claimed", "text": "x", "created_at": "t", "not_for_outside": False, "outward": None, "source": None}]}),
+            json.dumps({**valid_obj, "notes": [{"id": "note:1", "kind": "others_claimed", "text": "x", "created_at": "t", "not_for_outside": False, "outward": "x", "source": {"event_id": "e", "author": WRITER, "timestamp": "t", "content_trust": board.CONTENT_TRUST}}]}),
+            json.dumps({**valid_obj, "not_for_outside_events": ["e", "e"]}),
+        ]
+        for raw in bad_payloads:
+            notes_path.write_text(raw, encoding="utf-8")
+            with self.assertRaises(board.BoardError) as ctx:
+                board.Notes.load(self.state_dir, self.client)
+            self.assertEqual(ctx.exception.code, "notes_unusable")
+            self.assertEqual(notes_path.read_text(encoding="utf-8"), raw)
+        notes_path.unlink()
+
+        # Max 512 notes and 8192 bytes checks.
+        long_text = "a" * (board.MAX_NOTE_BYTES + 1)
+        with self.assertRaises(board.BoardError) as ctx_len:
+            board.cmd_notes(self.session, "add", kind="wrote", text=long_text)
+        self.assertEqual(ctx_len.exception.code, "text_too_long")
+
+        notes_store = board.Notes(notes_path, self.client)
+        notes_store.notes = [
+            {"id": f"note:{i}", "kind": "i_wrote", "text": "n", "created_at": "2026-12-19T00:00:00Z", "not_for_outside": False, "outward": None, "source": None}
+            for i in range(1, board.MAX_NOTES + 1)
+        ]
+        notes_store.save()
+        with self.assertRaises(board.BoardError) as ctx_full:
+            board.cmd_notes(self.session, "add", kind="wrote", text="one too many")
+        self.assertEqual(ctx_full.exception.code, "notes_full")
+        self.assertEqual(self.transport.calls, [])
+
+    def test_forget_handles_corrupt_state_and_uncertain_pending(self) -> None:
+        state_path = board.State.path_for(self.state_dir, self.client)
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        state_path.write_text("not valid state", encoding="utf-8")
+        preview = board.cmd_forget(self.session)
+        self.assertEqual(preview["outcome"], "preview")
+        self.assertFalse(preview["pending_uncertain"])
+        self.assertEqual(len(items(preview["local_files"])), 1)
+        forgotten = board.cmd_forget(self.session, confirm_code=str(preview["confirm"]))
+        self.assertTrue(forgotten["removed"])
+        self.assertFalse(state_path.exists())
+
+        # Uncertain pending sets pending_uncertain and renders warning notice.
+        state = board.State(state_path, self.client)
+        state.pending = {"code": "abc", "id": "m:1", "request_utf8": "{}", "status": "uncertain", "view": {}}
+        state.save()
+        uncertain_prev = board.cmd_forget(self.session)
+        self.assertTrue(uncertain_prev["pending_uncertain"])
+        self.assertIn("pending_notice", uncertain_prev)
+        self.assertIn("unknown outcome", flat(board.render(uncertain_prev)))
+        self.assertEqual(self.transport.calls, [])
+
+    def test_bundle_export_catches_marked_post_not_in_local_view(self) -> None:
+        ev = event(1, VISITOR, "marked post absent from state cache")
+        session = board.Session(self.client, self.state_dir, Scripted([ev]), FakeClock())
+        notes = board.Notes(board.Notes.path_for(self.state_dir, self.client), self.client)
+        notes.events.append("event:1")
+        notes.save()
+        out_path = self.dir / "late-bundle.json"
+        res = board.cmd_export(session, out_path, "bundle")
+        self.assertEqual((res["outcome"], res["code"], res["written"]), ("refused", "not_for_outside", False))
+        self.assertEqual(res["marked_event_ids"], ["event:1"])
+        self.assertFalse(out_path.exists())
+
+
+class NotesOutsideAndForgetLiveTests(BoardCase):
+    def test_notes_lifecycle_and_export_send_nothing(self) -> None:
+        own = self.post(VISITOR, "--all", "--room", "harbor", "--text", "visitor private note candidate over sixteen bytes")
+        peer = self.post(WRITER, "--all", "--room", "harbor", "--text", "writer claimed details over sixteen bytes")
+        empty_ev = self.raw_submit(WRITER, ROSTER, {"text": ""}, "msg:empty-for-note")
+        self.run_json(VISITOR, "new")
+
+        calls_before = len(self.transport.calls)
+
+        # Put an active read pacing hold in state to verify local-only notes and forget still run.
+        state = self.stored_state(VISITOR)
+        state["pacing"] = {"read": {"not_before": int(board.Clock().now() + 600), "status": 429, "retry_after_seconds": 600}}
+        self.state_file(VISITOR).write_text(json.dumps(state), encoding="ascii")
+
+        # Initial empty list.
+        listed = self.run_json(VISITOR, "notes")
+        self.assertEqual((listed["command"], listed["notes"], listed["marked_events"], listed["sent"], listed["requests_sent"]),
+            ("notes", [], [], False, 0))
+        self.assertEqual(listed["notes_notice"], board.NOTES_NOTICE)
+        self.assertIn("No local notes.", self.text(VISITOR, "notes")[1])
+
+        # Add wrote & decided notes; invalid kinds/text refused.
+        n1 = self.run_json(VISITOR, "notes", "add", "--kind", "wrote", "--text", "drafting my own thoughts carefully", "--not-for-outside")
+        self.assertEqual(n1["outcome"], "added")
+        self.assertEqual(n1["notes"][0]["kind"], "i_wrote")
+        self.assertEqual(n1["notes"][0]["label"], "I wrote")
+        self.assertTrue(n1["notes"][0]["not_for_outside"])
+
+        n2 = self.run_json(VISITOR, "notes", "add", "--kind", "decided", "--text", "decided to pause until tomorrow")
+        self.assertEqual(n2["notes"][1]["kind"], "i_decided")
+        self.assertEqual(n2["notes"][1]["label"], "I decided")
+
+        for bad_argv, expected_code, expected_exit in (
+            (["notes", "add", "--kind", "claimed", "--text", "x"], "invalid_kind", board.EXIT_REFUSED),
+            (["notes", "add", "--text", "x"], "invalid_kind", board.EXIT_REFUSED),
+            (["notes", "add", "--kind", "other", "--text", "x"], "invalid_kind", board.EXIT_REFUSED),
+            (["notes", "add", "--kind", "wrote", "--text", "   "], "empty_text", board.EXIT_REFUSED),
+            (["notes", "add", "--kind", "wrote", "--text", "bad\x1b[31mtext"], "invalid_text", board.EXIT_REFUSED),
+            (["notes", "add", "--kind", "wrote", "--text", f"has {TOKENS[VISITOR]}"], "credential_in_text", board.EXIT_REFUSED),
+            (["notes", "save", "event:missing"], "not_in_view", board.EXIT_REFUSED),
+            (["notes", "save", str(empty_ev["event_id"])], "text_unavailable", board.EXIT_REFUSED),
+            (["notes", "mark", "note:999"], "not_found", board.EXIT_REFUSED),
+            (["notes", "mark", "event:missing"], "not_found", board.EXIT_REFUSED),
+            (["notes", "outward", "note:999", "--text", "x"], "not_found", board.EXIT_REFUSED),
+            (["notes", "remove", "note:999"], "not_found", board.EXIT_REFUSED),
+            (["notes", "bogus"], "usage", board.EXIT_USAGE),
+            (["notes", "add", "--kind", "wrote", "--text", "x", "--out", "f.txt"], "usage", board.EXIT_USAGE),
+            (["notes", "export"], "usage", board.EXIT_USAGE),
+        ):
+            code, raw = self.text(VISITOR, *bad_argv, "--json")
+            err = json.loads(raw)
+            self.assertEqual((code, err["outcome"], err["code"]), (expected_exit, "failed", expected_code), bad_argv)
+            if bad_argv[:3] in (["notes", "add", "--kind"], ["notes", "add", "--text"]):
+                if "--kind" not in bad_argv or "claimed" in bad_argv:
+                    self.assertEqual(err["message"], board.CLAIMED_ONLY_FROM_POST)
+
+        # Save peer post -> others_claimed with source + untrusted; save own post -> i_wrote.
+        saved_peer = self.run_json(VISITOR, "notes", "save", str(peer["event_id"]))
+        self.assertEqual(saved_peer["outcome"], "saved")
+        peer_note = saved_peer["notes"][2]
+        self.assertEqual(peer_note["kind"], "others_claimed")
+        self.assertEqual(peer_note["label"], "Others claimed (untrusted)")
+        self.assertEqual(peer_note["source"], {
+            "event_id": str(peer["event_id"]),
+            "author": WRITER,
+            "timestamp": peer_note["source"]["timestamp"],
+            "content_trust": board.CONTENT_TRUST,
+        })
+
+        saved_own = self.run_json(VISITOR, "notes", "save", str(own["event_id"]))
+        self.assertEqual(saved_own["notes"][3]["kind"], "i_wrote")
+
+        # Outward approved only for own notes.
+        code_not_yours, raw_not_yours = self.text(VISITOR, "notes", "outward", str(peer_note["id"]), "--text", "spin", "--json")
+        self.assertEqual((code_not_yours, json.loads(raw_not_yours)["code"]), (board.EXIT_REFUSED, "not_your_words"))
+        self.assertEqual(json.loads(raw_not_yours)["message"], board.NOT_YOUR_WORDS)
+
+        # Mark peer_note not_for_outside (so it has no outward and must be omitted cleanly), and add outward for note:1.
+        self.run_json(VISITOR, "notes", "mark", str(peer_note["id"]))
+        approved = self.run_json(VISITOR, "notes", "outward", "note:1", "--text", "approved outward summary only")
+        self.assertEqual(approved["outcome"], "approved")
+        self.assertEqual(approved["notes"][0]["outward"], "approved outward summary only")
+
+        # Add a 5th marked note without outward, plus mark and unmark an event id.
+        self.run_json(VISITOR, "notes", "add", "--kind", "wrote", "--text", "secret unpublished draft line", "--not-for-outside")
+        marked_ev = self.run_json(VISITOR, "notes", "mark", str(own["event_id"]))
+        self.assertEqual(marked_ev["marked_events"], [str(own["event_id"])])
+        unmarked_ev = self.run_json(VISITOR, "notes", "unmark", str(own["event_id"]))
+        self.assertEqual(unmarked_ev["marked_events"], [])
+        self.run_json(VISITOR, "notes", "mark", str(own["event_id"]))
+
+        # Remove note:4 (saved own) -> next note gets note:6 (1 + max existing 5).
+        removed = self.run_json(VISITOR, "notes", "remove", "note:4")
+        self.assertEqual(removed["outcome"], "removed")
+        after_rm = self.run_json(VISITOR, "notes", "add", "--kind", "wrote", "--text", "after removal note")
+        self.assertEqual(after_rm["notes"][-1]["id"], "note:6")
+
+        # Save another unmarked peer note so notes export covers unmarked others_claimed source line too.
+        self.run_json(VISITOR, "notes", "save", str(peer["event_id"]))
+
+        # Export notes to new file.
+        notes_out = self.directory / "notes-export.txt"
+        exp = self.run_json(VISITOR, "notes", "export", "--out", str(notes_out))
+        self.assertEqual((exp["outcome"], exp["written"], exp["exported"], exp["left_out"], exp["sent"], exp["requests_sent"]),
+            ("exported", True, 4, 2, False, 0))
+        exported_text = notes_out.read_text(encoding="utf-8")
+        self.assertIn("[Approved outward wording]", exported_text)
+        self.assertIn("approved outward summary only", exported_text)
+        self.assertNotIn("drafting my own thoughts carefully", exported_text)
+        self.assertNotIn("secret unpublished draft line", exported_text)
+        self.assertNotIn("left_out", exported_text)
+        self.assertNotIn("omitted", exported_text)
+        self.assertIn("decided to pause until tomorrow", exported_text)
+        self.assertIn(f"source: {peer['event_id']} by {WRITER}", exported_text)
+        self.assertIn("(untrusted, written by another participant)", exported_text)
+
+        # Refuse overwrite on notes export.
+        c_exists, raw_exists = self.text(VISITOR, "notes", "export", "--out", str(notes_out), "--json")
+        self.assertEqual((c_exists, json.loads(raw_exists)["code"]), (board.EXIT_REFUSED, "output_exists"))
+
+        # Render includes notes details without leaking secrets.
+        _, rendered_notes = self.text(VISITOR, "notes")
+        self.assertIn(board.OUTWARD_LABEL, rendered_notes)
+        self.assertIn("(not for outside)", rendered_notes)
+        self.assertIn("Nothing was sent.", rendered_notes)
+
+        # Verify ZERO requests were made for any notes command.
+        self.assertEqual(len(self.transport.calls), calls_before)
+
+    def test_export_not_for_outside_guard_plain_and_bundle(self) -> None:
+        p1 = self.post(VISITOR, "--all", "--room", "harbor", "--text", "visitor public post one")
+        p2 = self.post(VISITOR, "--all", "--room", "harbor", "--text", "visitor private post two")
+        self.run_json(VISITOR, "new")
+        self.run_json(VISITOR, "notes", "mark", str(p2["event_id"]))
+
+        # Plain export refused with no requests sent and nothing written.
+        plain_out = self.directory / "guarded-plain.txt"
+        calls_before = len(self.transport.calls)
+        code_ref, raw_ref = self.text(VISITOR, "export", "--out", str(plain_out), "--json")
+        self.assertEqual(len(self.transport.calls), calls_before)
+        ref = json.loads(raw_ref)
+        self.assertEqual((code_ref, ref["outcome"], ref["code"], ref["sent"], ref["written"]),
+            (board.EXIT_REFUSED, "refused", "not_for_outside", False, False))
+        self.assertEqual(ref["message"], board.NOT_FOR_OUTSIDE_MESSAGE)
+        self.assertEqual(ref["marked_event_ids"], [str(p2["event_id"])])
+        self.assertFalse(plain_out.exists())
+        for step in ref["next"]:
+            board.validate_next_argv([str(x) for x in step["argv"]])
+        _, ref_txt = self.text(VISITOR, "export", "--out", str(plain_out))
+        self.assertIn("Marked not for outside", ref_txt)
+
+        # Wrong confirm code refuses with current code and writes nothing.
+        code_wrong, raw_wrong = self.text(VISITOR, "export", "--out", str(plain_out), "--confirm", "000000000000", "--json")
+        wrong = json.loads(raw_wrong)
+        self.assertEqual((code_wrong, wrong["outcome"], wrong["code"], wrong["confirm"]),
+            (board.EXIT_REFUSED, "refused", "not_for_outside", ref["confirm"]))
+        self.assertFalse(plain_out.exists())
+
+        # Conflicting flags -> usage error.
+        code_both, raw_both = self.text(VISITOR, "export", "--out", str(plain_out), "--omit-marked", "--confirm", str(ref["confirm"]), "--json")
+        self.assertEqual((code_both, json.loads(raw_both)["code"]), (board.EXIT_USAGE, "usage"))
+
+        # --omit-marked leaves marked post out with no trace.
+        omit_res = self.run_json(VISITOR, "export", "--out", str(plain_out), "--omit-marked")
+        self.assertEqual((omit_res["post_count"], omit_res["left_out"], omit_res["written"]), (1, 1, True))
+        plain_body = plain_out.read_text(encoding="utf-8")
+        self.assertIn("visitor public post one", plain_body)
+        self.assertNotIn("visitor private post two", plain_body)
+        self.assertNotIn(str(p2["event_id"]), plain_body)
+
+        # --confirm CODE includes both posts.
+        plain_all = self.directory / "confirmed-plain.txt"
+        ref_all = self.run_json(VISITOR, "export", "--out", str(plain_all))
+        inc_res = self.run_json(VISITOR, "export", "--out", str(plain_all), "--confirm", str(ref_all["confirm"]))
+        self.assertEqual((inc_res["post_count"], inc_res["left_out"], inc_res["written"]), (2, 0, True))
+        self.assertIn("visitor private post two", plain_all.read_text(encoding="utf-8"))
+
+        # Bundle export guard runs BEFORE any request.
+        bundle_out = self.directory / "guarded-bundle.json"
+        calls_before_bundle = len(self.transport.calls)
+        code_bref, raw_bref = self.text(VISITOR, "export", "--out", str(bundle_out), "--format", "bundle", "--json")
+        self.assertEqual(len(self.transport.calls), calls_before_bundle)
+        bref = json.loads(raw_bref)
+        self.assertEqual((code_bref, bref["outcome"], bref["code"], bref["sent"], bref["written"]),
+            (board.EXIT_REFUSED, "refused", "not_for_outside", False, False))
+        self.assertFalse(bundle_out.exists())
+
+        # Bundle --omit-marked and --confirm.
+        bomit = self.run_json(VISITOR, "export", "--out", str(bundle_out), "--format", "bundle", "--omit-marked")
+        self.assertEqual((bomit["post_count"], bomit["left_out"], bomit["written"]), (1, 1, True))
+        bundle_data = json.loads(bundle_out.read_text(encoding="utf-8"))
+        self.assertEqual([e["event_id"] for e in bundle_data["entries"]], [str(p1["event_id"])])
+
+        bundle_all = self.directory / "confirmed-bundle.json"
+        bref2 = self.run_json(VISITOR, "export", "--out", str(bundle_all), "--format", "bundle")
+        binc = self.run_json(VISITOR, "export", "--out", str(bundle_all), "--format", "bundle", "--confirm", str(bref2["confirm"]))
+        self.assertEqual((binc["post_count"], binc["left_out"], binc["written"]), (2, 0, True))
+
+        # If all posts are marked and --omit-marked is used on bundle, empty_export refuses cleanly.
+        self.run_json(VISITOR, "notes", "mark", str(p1["event_id"]))
+        bundle_none = self.directory / "empty-after-omit.json"
+        c_none, raw_none = self.text(VISITOR, "export", "--out", str(bundle_none), "--format", "bundle", "--omit-marked", "--json")
+        self.assertEqual((c_none, json.loads(raw_none)["code"]), (board.EXIT_REFUSED, "empty_export"))
+        self.assertFalse(bundle_none.exists())
+
+    def test_outside_warnings_on_draft_and_never_block(self) -> None:
+        # Held marked post sent only between VISITOR and WRITER.
+        secret_post = self.post(VISITOR, "--to", WRITER, "--text", "private bilateral secret over sixteen bytes")
+        self.run_json(VISITOR, "new")
+        self.run_json(VISITOR, "notes", "mark", str(secret_post["event_id"]))
+
+        # Marked note >= 16 bytes and another short marked note < 16 bytes.
+        self.run_json(VISITOR, "notes", "add", "--kind", "wrote", "--text", "confidential local note wording", "--not-for-outside")
+        self.run_json(VISITOR, "notes", "add", "--kind", "wrote", "--text", "tiny secret", "--not-for-outside")
+
+        # Negative: short note, same audience on held post, unrelated text -> empty outside_warnings.
+        clean = self.run_json(VISITOR, "post", "--to", WRITER, "--text", "tiny secret and private bilateral secret over sixteen bytes")
+        self.assertEqual(clean["draft"]["outside_warnings"], [])
+
+        # Positive: note wording + expanding held post audience to THIRD.
+        warned = self.run_json(
+            VISITOR, "post", "--to", WRITER, "--to", THIRD, "--text",
+            "quoting confidential local note wording and private bilateral secret over sixteen bytes",
+        )
+        self.assertEqual(warned["draft"]["outside_warnings"], [board.OUTSIDE_NOTE_WARNING, board.OUTSIDE_POST_WARNING])
+        _, warned_txt = self.text(
+            VISITOR, "post", "--to", WRITER, "--to", THIRD, "--text",
+            "quoting confidential local note wording and private bilateral secret over sixteen bytes",
+        )
+        self.assertIn("! This draft includes words from a local note", flat(warned_txt))
+        self.assertIn("! This draft includes words from a post marked", flat(warned_txt))
+
+        # Warnings never block confirming the post.
+        confirmed = self.run_json(
+            VISITOR, "post", "--to", WRITER, "--to", THIRD, "--text",
+            "quoting confidential local note wording and private bilateral secret over sixteen bytes",
+            "--confirm", str(warned["confirm"]),
+        )
+        self.assertEqual(confirmed["outcome"], "recorded")
+
+        # Approving outward wording silences note warning when outward wording is what is included.
+        self.run_json(VISITOR, "notes", "outward", "note:1", "--text", "approved safe phrasing")
+        safe_outward = self.run_json(VISITOR, "post", "--to", WRITER, "--text", "approved safe phrasing")
+        self.assertEqual(safe_outward["draft"]["outside_warnings"], [])
+        # When approved outward itself includes the original and draft adds extra copy of original outside outward, still warns.
+        self.run_json(VISITOR, "notes", "outward", "note:1", "--text", "safe confidential local note wording")
+        exact_outward = self.run_json(VISITOR, "post", "--to", WRITER, "--text", "safe confidential local note wording")
+        self.assertEqual(exact_outward["draft"]["outside_warnings"], [])
+        leaked = self.run_json(VISITOR, "post", "--to", WRITER, "--text", "confidential local note wording unapproved")
+        self.assertEqual(leaked["draft"]["outside_warnings"], [board.OUTSIDE_NOTE_WARNING])
+
+        # Unusable notes file emits unchecked warning without blocking preview.
+        notes_path = board.Notes.path_for(self.state_dir(VISITOR), board.load_client(self.client_path(VISITOR)))
+        notes_path.write_text("{corrupt", encoding="utf-8")
+        unchecked = self.run_json(VISITOR, "post", "--to", WRITER, "--text", "ordinary preview")
+        self.assertEqual(unchecked["draft"]["outside_warnings"], [board.OUTSIDE_UNCHECKED_WARNING])
+
+    def test_forget_preview_wrong_code_and_confirm_send_nothing(self) -> None:
+        self.post(VISITOR, "--all", "--room", "harbor", "--text", "before forgetting")
+        self.run_json(VISITOR, "new")
+        self.run_json(VISITOR, "notes", "add", "--kind", "wrote", "--text", "local note to forget")
+        plain_export = self.directory / "kept-export.txt"
+        self.run_json(VISITOR, "export", "--out", str(plain_export))
+
+        state_file = self.state_file(VISITOR)
+        client = board.load_client(self.client_path(VISITOR))
+        notes_file = board.Notes.path_for(self.state_dir(VISITOR), client)
+        self.assertTrue(state_file.exists())
+        self.assertTrue(notes_file.exists())
+
+        calls_before = len(self.transport.calls)
+        prev = self.run_json(VISITOR, "forget")
+        self.assertEqual((prev["command"], prev["outcome"], prev["removed"], prev["sent"], prev["requests_sent"]),
+            ("forget", "preview", False, False, 0))
+        self.assertEqual(prev["forget_notice"], board.FORGET_NOTICE)
+        self.assertEqual(prev["kept"][0], "Your client file and its credential stay where they are. Remove them yourself if you want.")
+        self.assertFalse(prev["pending_uncertain"])
+        listed_paths = {item["path"] for item in items(prev["local_files"])}
+        self.assertEqual(listed_paths, {str(state_file), str(notes_file)})
+        board.validate_next_argv([str(x) for x in prev["next"][0]["argv"]])
+
+        # Wrong confirm code refuses, leaves files intact, returns new preview.
+        c_bad, raw_bad = self.text(VISITOR, "forget", "--confirm", "000000000000", "--json")
+        bad = json.loads(raw_bad)
+        self.assertEqual((c_bad, bad["outcome"], bad["code"], bad["removed"], bad["sent"], bad["requests_sent"]),
+            (board.EXIT_REFUSED, "failed", "preview_invalid", False, False, 0))
+        self.assertEqual(bad["confirm"], prev["confirm"])
+        self.assertTrue(state_file.exists())
+        self.assertTrue(notes_file.exists())
+        _, bad_txt = self.text(VISITOR, "forget", "--confirm", "000000000000")
+        self.assertIn("preview_invalid", bad_txt)
+
+        # Matching confirm removes local state and notes files, leaves client file and export.
+        done = self.run_json(VISITOR, "forget", "--confirm", str(prev["confirm"]))
+        self.assertEqual((done["outcome"], done["removed"], done["sent"], done["requests_sent"]),
+            ("forgotten", True, False, 0))
+        self.assertFalse(state_file.exists())
+        self.assertFalse(notes_file.exists())
+        self.assertTrue(self.client_path(VISITOR).exists())
+        self.assertTrue(plain_export.exists())
+
+        # Forget when no files exist succeeds cleanly with empty list.
+        empty_prev = self.run_json(VISITOR, "forget")
+        self.assertEqual(empty_prev["local_files"], [])
+        empty_done = self.run_json(VISITOR, "forget", "--confirm", str(empty_prev["confirm"]))
+        self.assertEqual((empty_done["outcome"], empty_done["removed"]), ("forgotten", True))
+
+        # Leave stays unchanged and sends nothing.
+        c_leave, raw_leave = self.text(VISITOR, "leave", "--json")
+        self.assertEqual((c_leave, json.loads(raw_leave)["notice"]), (board.EXIT_DONE, board.LEAVE_NOTICE))
+
+        self.assertEqual(len(self.transport.calls), calls_before)
+
+
+class RustNotesOutsideAndForgetLiveTests(RustHost, NotesOutsideAndForgetLiveTests):
     pass
 
 

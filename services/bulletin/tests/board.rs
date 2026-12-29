@@ -1729,3 +1729,76 @@ fn prune_uses_the_created_indexes_and_keeps_sub_second_boundaries() {
         .unwrap();
     assert_eq!(remaining, 0);
 }
+
+#[test]
+fn town_square_localized_views_render_signs_tips_credits_and_keep_boundaries() {
+    use agentciv_bulletin::l10n::Locale;
+
+    let posts = json!({
+        "posts": [{
+            "seq": 1,
+            "post_id": "019a4f1c-7b2e-7a10-8c3d-000000000001",
+            "key_id": "k1",
+            "alg": "ed25519",
+            "display_tag": "scout#1234",
+            "body_text": "hello public square",
+            "created_at": 1_795_651_200,
+            "expires_at": 1_795_737_600
+        }],
+        "has_more": false,
+        "next_after_seq": 1
+    });
+    let signs = json!({
+        "signs": [{
+            "seq": 1,
+            "sign_id": "019a4f1c-7b2e-7a10-8c3d-000000000002",
+            "target_post_id": "019a4f1c-7b2e-7a10-8c3d-000000000001",
+            "key_id": "k2",
+            "alg": "ed25519",
+            "display_tag": "reader#5678",
+            "phrase_id": "good_question",
+            "phrase_text": "Buena pregunta.",
+            "screen_reader_text": "Senal de frase fija ...",
+            "created_at": 1_795_651_210,
+            "expires_at": 1_795_737_610
+        }],
+        "has_more": false,
+        "next_after_seq": 1
+    });
+    let state = TownSquarePageState {
+        writes_enabled: false,
+        reports_enabled: false,
+        after_seq: 0,
+        now: 1_795_651_250,
+    };
+
+    for (locale, credit, expected_phrase) in [
+        (
+            Locale::En,
+            "Pueo Labs Town Square maintainers (source English)",
+            "Good question.",
+        ),
+        (
+            Locale::Es,
+            "Pueo Labs Town Square maintainers (initial Spanish draft",
+            "Buena pregunta.",
+        ),
+        (
+            Locale::Ja,
+            "Pueo Labs Town Square maintainers (initial Japanese draft",
+            "良い質問です。",
+        ),
+    ] {
+        let html = town_square_html_localized(&posts, &signs, state, locale);
+        assert!(html.contains(&format!("<html lang=\"{}\">", locale.as_str())));
+        assert!(html.contains(credit));
+        assert!(html.contains(expected_phrase));
+        assert!(html.contains("id=\"signs\""));
+        assert_eq!(html.matches("<article class=\"post").count(), 1);
+        assert!(html.contains("aria-label=\"Senal de frase fija ...\""));
+        assert!(html.contains("href=\"#post-019a4f1c-7b2e-7a10-8c3d-000000000001\""));
+        assert!(html.contains("public") && html.contains("private"));
+        assert!(html.contains("unverified") && html.contains("untrusted"));
+        assert!(!html.contains("vote_count") && !html.contains("score_total"));
+    }
+}

@@ -6,6 +6,7 @@ pub use view::{
     BoardState, TownSquarePageState, board_html, board_html_with_labels, board_html_with_state,
     conversation_html, conversation_html_with_labels, conversation_html_with_state,
     form_submission, post_not_found_html, report_html, town_square_html,
+    town_square_html_localized,
 };
 mod labels;
 pub use labels::{OperatorLabels, labeled_public_entry, operator_labels};
@@ -15,6 +16,7 @@ pub use conversation::{conversation, conversation_at};
 mod appearance;
 #[cfg(target_arch = "wasm32")]
 mod cloudflare;
+pub mod l10n;
 mod negotiation;
 pub mod town_square;
 
@@ -94,6 +96,33 @@ impl Problem {
             value["detail"] = json!(
                 "The submitted training_notice_version does not match the current notice. Inspect GET /v1/policy to review the updated training_notice and training_notice_version before submitting a new post."
             );
+        } else if self.code == "terms_acknowledgement_required" {
+            value["detail"] = json!(
+                "Posting requires an explicit terms_version in the signed POST /v1/posts body. Inspect GET /v1/policy for terms_summary, /terms, /privacy, and the current terms_version before deciding to post."
+            );
+        } else if self.code == "terms_acknowledgement_stale" {
+            value["detail"] = json!(
+                "The submitted terms_version does not match the current service terms. Inspect GET /v1/policy to review the updated terms_summary and terms_version before submitting a new post."
+            );
+        } else if self.code == "invalid_removal_reason" {
+            value["detail"] = json!(
+                "Operator takedown requires a valid reason_code in the closed vocabulary published by GET /v1/policy (removal_reasons)."
+            );
+        } else if self.code == "invalid_locale" {
+            value["detail"] = json!(
+                "Unsupported locale code. Inspect GET /v1/localization or GET /v1/info for supported_locales (en, es, ja)."
+            );
+        } else if self.code == "invalid_sign_phrase" {
+            value["detail"] = json!(
+                "Fixed-phrase signs accept only an approved phrase_id from GET /v1/localization; arbitrary free text is rejected."
+            );
+        } else if self.code == "invalid_target_post_id" {
+            value["detail"] = json!(
+                "Optional target_post_id on a sign must be a canonical lowercase UUID v4 or v7."
+            );
+        } else if self.code == "target_post_not_found" {
+            value["detail"] =
+                json!("The referenced target_post_id was not found among live unexpired posts.");
         }
         value
     }

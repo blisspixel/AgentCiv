@@ -4,13 +4,15 @@
 //! the line face uses (`post.rs`, unchanged). It stops when the screen quits; nothing is
 //! read in the background afterwards.
 
-use super::model::{BoardKind, BoardView, ConnectionFacts, Event, LinkView, Posting, ViewPost};
-use crate::backend::BoardInfo;
+use super::model::{
+    BoardKind, BoardView, ConnectionFacts, Event, HostedRoomView, LinkView, Posting, ViewPost,
+};
+use crate::backend::{BoardInfo, RoomOp, RoomOpResult};
 use crate::client::load_client;
 use crate::http::Wire;
 use crate::http_commons::HttpCommons;
 use crate::pace::{READ, WRITE};
-use crate::post::{DraftInput, build_draft, confirm, discard, retry, review_again};
+use crate::post::{DraftInput, confirm, discard, resolve_room_draft, retry, review_again};
 use crate::profiles::{BoardProfile, Target};
 use crate::session::{Session, connection};
 use crate::state::Post;
@@ -26,6 +28,36 @@ use std::time::{Duration, Instant};
 /// The shortest time between two reads of one board that the visitor asks for by hand.
 /// A board asked again sooner is not read again; what this client holds stays shown.
 pub const MANUAL_REFRESH_GAP: Duration = Duration::from_secs(5);
+
+/// Owned room operation values passed from the UI thread to the worker thread.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RoomOpOwned {
+    Create {
+        name: String,
+        description: Option<String>,
+        history_visibility: Option<String>,
+    },
+    Invite {
+        room_id: String,
+        target_principal: String,
+    },
+    Decline {
+        room_id: String,
+    },
+    Leave {
+        room_id: String,
+    },
+    Join {
+        room_id: String,
+    },
+    Rename {
+        room_id: String,
+        name: String,
+    },
+    Archive {
+        room_id: String,
+    },
+}
 
 /// What the screen asks the board thread to do.
 #[derive(Clone, Debug, PartialEq)]
@@ -60,6 +92,18 @@ pub enum Command {
         board: String,
     },
     Discard {
+        board: String,
+    },
+    RoomOp {
+        board: String,
+        op: RoomOpOwned,
+    },
+    /// Show the local notes of a board, read from this device only.
+    Notes {
+        board: String,
+    },
+    /// Preview what forgetting a board would remove from this device.
+    Forget {
         board: String,
     },
     Quit,
@@ -238,13 +282,32 @@ impl<'w> Boards<'w> {
                     view
                 } else {
                     let info = session.info();
-                    let synced = match &info {
+                    let mut synced = match &info {
                         Ok(_) => session.sync().map(|_| ()),
                         Err(error) => Err(error.clone()),
+                    };
+                    let hosted_rooms = if let Ok(info_val) = &info
+                        && info_val.capabilities.persistent_rooms
+                    {
+                        match session.backend.list_rooms() {
+                            Ok(rooms) => rooms
+                                .into_iter()
+                                .map(HostedRoomView::from_descriptor)
+                                .collect(),
+                            Err(err) => {
+                                if synced.is_ok() {
+                                    synced = Err(err);
+                                }
+                                Vec::new()
+                            }
+                        }
+                    } else {
+                        Vec::new()
                     };
                     // Keep a wait this read stopped on, so the next read honours it.
                     let settled = session.settle_pacing().map(|_| ());
                     let mut view = describe(&entry.profile, session, info.as_ref().ok());
+                    view.hosted_rooms = hosted_rooms;
                     view.error = synced.and(settled).err().as_ref().map(error_pair);
                     view.polled_at = Some(now);
                     view
@@ -289,6 +352,68 @@ impl<'w> Boards<'w> {
                 .map(|view| Event::Board(Box::new(view)))
                 .collect(),
             Command::Quit => Vec::new(),
+            Command::Notes { board } | Command::Forget { board }
+                if self.index(&board).is_none() =>
+            {
+                vec![Event::History {
+                    board,
+                    text: "That board is not open here.".to_owned(),
+                }]
+            }
+            Command::Notes { board } => {
+                let index = self.index(&board).expect("checked board");
+                let text = match self.entries[index].session.as_ref() {
+                    Some(session)
+                        if !matches!(self.entries[index].profile.target, Target::Square(_)) =>
+                    {
+                        match crate::notes::command(session, &crate::notes::Request::default()) {
+                            Ok(value) => crate::render::render(&value),
+                            Err(error) => error.message,
+                        }
+                    }
+                    _ => "Notes are kept for configured private boards.".to_owned(),
+                };
+                vec![Event::History {
+                    board,
+                    text: format!(
+                        "{text}\nUse agentciv-board notes --board {} to add, save, mark or export.",
+                        plain(&self.entries[index].profile.name, false)
+                    ),
+                }]
+            }
+            Command::Forget { board } => {
+                let index = self.index(&board).expect("checked board");
+                let entry = &self.entries[index];
+                let text = match (entry.session.as_ref(), &entry.profile.target) {
+                    (Some(session), Target::ClientFile(path)) => crate::forget::command(
+                        &self.directory,
+                        &session.client,
+                        Some(&entry.profile.name),
+                        Some(path),
+                        None,
+                    ),
+                    (Some(session), Target::Square(_)) => crate::forget::command(
+                        &self.directory,
+                        &session.client,
+                        Some(&entry.profile.name),
+                        None,
+                        None,
+                    ),
+                    _ => Err(refuse(
+                        "board_unavailable",
+                        "That board could not be opened, so nothing can be previewed.",
+                    )),
+                }
+                .map_or_else(|error| error.message, |value| crate::render::render(&value));
+                vec![Event::History {
+                    board,
+                    text: format!(
+                        "{text}\nThe screen keeps this board's state open, so nothing is removed \
+                         from here. Leave the screen, then run the line command shown to remove \
+                         these copies."
+                    ),
+                }]
+            }
             Command::Mark { board, ids, read } => {
                 let Some(session) = self
                     .index(&board)
@@ -347,7 +472,7 @@ impl<'w> Boards<'w> {
             }
             Command::Preview { board, input } => {
                 let result = self.posting(&board, now, Sends::Reads, |session| {
-                    let draft = build_draft(session, &input)?;
+                    let draft = resolve_room_draft(session, &input)?;
                     if session
                         .state
                         .pending
@@ -363,7 +488,7 @@ impl<'w> Boards<'w> {
             }
             Command::Confirm { board, input, code } => {
                 let result = self.posting(&board, now, Sends::Post, |session| {
-                    let draft = build_draft(session, &input)?;
+                    let draft = resolve_room_draft(session, &input)?;
                     confirm(session, &draft, &code)
                 });
                 self.after_post(board, result, now)
@@ -375,6 +500,59 @@ impl<'w> Boards<'w> {
             Command::Discard { board } => {
                 let result = self.posting(&board, now, Sends::Local, discard);
                 vec![Event::Posted { board, result }]
+            }
+            Command::RoomOp { board, op } => {
+                let result = self.posting(&board, now, Sends::Post, |session| {
+                    let borrowed = match &op {
+                        RoomOpOwned::Create {
+                            name,
+                            description,
+                            history_visibility,
+                        } => RoomOp::Create {
+                            name,
+                            description: description.as_deref(),
+                            history_visibility: history_visibility.as_deref(),
+                        },
+                        RoomOpOwned::Invite {
+                            room_id,
+                            target_principal,
+                        } => RoomOp::Invite {
+                            room_id,
+                            target_principal,
+                        },
+                        RoomOpOwned::Decline { room_id } => RoomOp::Decline { room_id },
+                        RoomOpOwned::Leave { room_id } => RoomOp::Leave { room_id },
+                        RoomOpOwned::Join { room_id } => RoomOp::Join { room_id },
+                        RoomOpOwned::Rename { room_id, name } => RoomOp::Rename { room_id, name },
+                        RoomOpOwned::Archive { room_id } => RoomOp::Archive { room_id },
+                    };
+                    let msg = match session.backend.room_operation(borrowed)? {
+                        RoomOpResult::Room(room) => {
+                            format!("Room {} ({}) updated.", room.name, room.room_id)
+                        }
+                        RoomOpResult::Declined { room_id } => {
+                            format!("Declined invitation to {room_id}.")
+                        }
+                        RoomOpResult::Left { room_id } => {
+                            format!("Left room {room_id}.")
+                        }
+                    };
+                    Ok(serde_json::json!({ "message": msg }))
+                });
+                let msg = result.map(|val| {
+                    val["message"]
+                        .as_str()
+                        .unwrap_or("Room updated.")
+                        .to_owned()
+                });
+                let mut events = vec![Event::RoomDone {
+                    board: board.clone(),
+                    result: msg,
+                }];
+                if let Some(index) = self.index(&board) {
+                    events.push(Event::Board(Box::new(self.poll_one(index, now))));
+                }
+                events
             }
         }
     }
@@ -527,7 +705,16 @@ fn shown_time(timestamp: &str) -> String {
 
 /// One post as the screen shows it, from the same safe entry the line face prints.
 pub fn view_post(session: &Session, post: &Post) -> ViewPost {
-    let entry = session.entry(post);
+    view_post_in(session, post, &session.state.posts)
+}
+
+/// Same as [`view_post`], comparing repeated text across `posts` (such as a history window).
+pub fn view_post_in(
+    session: &Session,
+    post: &Post,
+    posts: &std::collections::BTreeMap<String, Post>,
+) -> ViewPost {
+    let entry = session.entry_in(post, posts);
     let listing = session.conversation(post);
     let scrub = |text: &str| session.scrub(text);
     let line = |value: &Value| scrub(value.as_str().unwrap_or_default());
@@ -630,8 +817,19 @@ pub fn view_post(session: &Session, post: &Post) -> ViewPost {
             .map(line)
             .collect(),
         room: entry["room"].as_str().map(scrub),
+        room_id: post.room_id.clone(),
         expires_in: entry["expires_in"].as_str().map(scrub),
-        warnings: key.as_ref().map(author_warnings).unwrap_or_default(),
+        warnings: key
+            .as_ref()
+            .map(author_warnings)
+            .unwrap_or_default()
+            .into_iter()
+            .chain(
+                crate::trust::shown_messages(&entry)
+                    .into_iter()
+                    .map(|message| format!("! {}", scrub(&message))),
+            )
+            .collect(),
         links,
         key,
         withheld: entry["text_withheld"].as_str().map(scrub),
@@ -647,13 +845,17 @@ pub fn describe_history(
     info: &BoardInfo,
     window: crate::history::Window,
 ) -> BoardView {
+    let mut combined = session.state.posts.clone();
+    for post in &window.posts {
+        combined.insert(post.event_id.clone(), post.clone());
+    }
     let mut view = describe_metadata(profile, session, Some(info));
     view.other_records = window.posts.iter().filter(|p| !p.is_message()).count();
     view.posts = window
         .posts
         .iter()
         .filter(|p| p.is_message())
-        .map(|p| view_post(session, p))
+        .map(|p| view_post_in(session, p, &combined))
         .collect();
     view.history = Some(crate::history::Position {
         earlier: window.earlier.is_some(),
@@ -691,7 +893,11 @@ fn describe_metadata(
         view.max_bytes = info.max_payload_bytes;
         view.connection = Some(ConnectionFacts::from_json(&connection(info)));
         view.addressed = info.capabilities.addressed_notes;
+        view.rooms_v1 = info.capabilities.persistent_rooms;
         view.who_can_read = info.who_can_read.to_owned();
+        view.oversight = info.oversight.clone();
+        view.ending = info.ending.clone();
+        view.charter = info.charter.clone();
     }
     if view.kind == BoardKind::Public {
         view.posting = Posting::Closed(POSTING_CLOSED.to_owned());

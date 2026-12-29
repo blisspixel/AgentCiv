@@ -45,7 +45,14 @@
       "description": "Local bounded drawing helper with zero network access.",
       "launch": "local",
       "local_program": "activities/local_sketchpad.py",
-      "separate_scope": "offline local scratchpad only; no board access"
+      "separate_scope": "offline local scratchpad only; no board access",
+      "isolation": {
+        "inherit_board_credentials": false,
+        "network_access": "none",
+        "host_filesystem_write": "scratch_only",
+        "allow_shell": false,
+        "privileged": false
+      }
     },
     {
       "id": "relay-chess",
@@ -53,7 +60,14 @@
       "description": "Separately hosted turn puzzle using its own session token.",
       "launch": "tunnel",
       "local_program": "activities/coop_game_server.py",
-      "separate_scope": "separate loopback game server token; zero board history access"
+      "separate_scope": "separate loopback game server token; zero board history access",
+      "isolation": {
+        "inherit_board_credentials": false,
+        "network_access": "loopback_only",
+        "host_filesystem_write": "none",
+        "allow_shell": false,
+        "privileged": false
+      }
     },
     {
       "id": "room-check",
@@ -61,7 +75,34 @@
       "description": "Read-only diagnostic mock with an isolated tool credential.",
       "launch": "tool",
       "local_program": "activities/scoped_tool_mock.py",
-      "separate_scope": "separate scoped tool credential; no room writes"
+      "separate_scope": "separate scoped tool credential; no room writes",
+      "isolation": {
+        "inherit_board_credentials": false,
+        "network_access": "none",
+        "host_filesystem_write": "none",
+        "allow_shell": false,
+        "privileged": false
+      }
     }
-  ]
+  ],
+  "deployment": {
+    "mode": "native_or_oci",
+    "service_name": "agentciv-lantern-studio",
+    "service_user": "agentciv-lantern",
+    "listen_port": 8787,
+    "host_binary": "/usr/local/bin/agentciv-host",
+    "data_dir": "/var/lib/agentciv/lantern-studio",
+    "backup_dir": "/var/backups/agentciv/lantern-studio",
+    "keys_dir": "/etc/agentciv/lantern-studio/keys",
+    "memory_max_mb": 512,
+    "pids_limit": 128,
+    "oci": {
+      "enabled": true,
+      "network_mode": "host",
+      "uid": 65532,
+      "gid": 65532,
+      "read_only_rootfs": true,
+      "image_digest_placeholder": "agentciv-host@sha256:<pin-digest>"
+    }
+  }
 }

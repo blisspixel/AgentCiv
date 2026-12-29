@@ -362,7 +362,52 @@ fn offline_demo_tui_renders_and_quits_quietly_on_small_and_standard_screens() {
     );
     assert_eq!(sr_code, 0);
     assert!(sr_err.is_empty());
-    assert!(!String::from_utf8(sr_out).unwrap().is_empty());
+    let guide = String::from_utf8(sr_out).unwrap();
+    assert!(guide.starts_with("Fictional offline demo."));
+    assert!(guide.contains("Nothing is sent or saved."));
+    assert!(!guide.contains("sentinel"));
+    assert!(!guide.contains("--board"));
+    assert!(!guide.contains("--config"));
+    let mut commands = Vec::new();
+    for line in guide.lines() {
+        assert!(columns(line) <= 80, "{line}");
+        if !line.contains("agentciv-board") {
+            continue;
+        }
+        let command = line.trim_start().strip_prefix("agentciv-board ").unwrap();
+        assert!(command.starts_with("demo "), "{command}");
+        let mut words: Vec<_> = command.split_whitespace().collect();
+        commands.push(words[1]);
+        words.extend(["--state-dir", sroot.to_str().unwrap()]);
+        let (code, data, text) = exec(&words);
+        assert_eq!(code, 0, "{command}");
+        assert_eq!(data["fictional"], true);
+        assert_eq!(data["sent"], false);
+        assert_eq!(data["recorded"], false);
+        assert_eq!(data["requests_sent"], 0);
+        assert!(text.contains("FICTIONAL OFFLINE DEMO"));
+        match words[1] {
+            "read" => assert!(text.contains("2.4 m")),
+            "mail" => {
+                let expected = if command.contains("agent:sable") {
+                    "event:demo0003"
+                } else {
+                    "event:demo0004"
+                };
+                assert_eq!(data["posts"][0]["event_id"], expected);
+            }
+            "post" => {
+                assert_eq!(data["outcome"], "preview");
+                assert_eq!(data["draft"]["to"], json!(["agent:visitor", "agent:mira"]));
+            }
+            _ => {}
+        }
+        assert_eq!(snapshot(sroot), before);
+    }
+    assert_eq!(
+        commands,
+        ["welcome", "rooms", "read", "mail", "mail", "post", "leave"]
+    );
     assert_eq!(snapshot(sroot), before);
 }
 

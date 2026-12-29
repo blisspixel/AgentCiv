@@ -280,6 +280,7 @@ fn square_has_no_credential_or_submission() {
     let Update::Policy(t) = run(None, Action::Check).unwrap() else {
         panic!()
     };
+    let t = *t;
     assert!(!t.writable);
     assert!(matches!(run(Some(&t), Action::Read), Ok(Update::Board(..))));
     assert!(run(Some(&t), Action::Preview(DraftInput::default())).is_err());
@@ -414,6 +415,7 @@ fn loopback_profile_check_sends_no_secret_and_read_is_explicit() {
     let Update::Policy(t) = board::run(d.path(), &id, None, Action::Check, &wire).unwrap() else {
         panic!()
     };
+    let t = *t;
     assert!(!t.writable);
     let result = board::run(d.path(), &id, Some(&t), Action::Read, &wire).unwrap();
     let Update::Board(view, seen) = result else {
@@ -1971,4 +1973,713 @@ fn desktop_branding_logos_and_themes_validate_strictly_without_hiding_identity()
     )
     .unwrap();
     assert!(Desktop::new(root.into()).servers.is_empty());
+}
+
+#[test]
+fn desktop_terms_and_account_render_oversight_ending_and_charter() {
+    let (_d, mut app, id) = fixture();
+    let wire = Room::default();
+    app.finish(board::run(_d.path(), &id, None, Action::Check, &wire));
+    let terms = app.visit.terms.as_mut().expect("terms loaded");
+    terms.oversight = Some(agentciv_board::backend::OversightNoticeInfo {
+        version: 2,
+        sha256: Some("aa".repeat(32)),
+        previous_sha256: None,
+        changed_at: "2026-12-20T00:00:00Z".into(),
+        status: "current".into(),
+        categories: vec!["billing_and_rate_limits".into()],
+        coverage: Some("Host logs request timings only.".into()),
+        not_disclosed: vec!["drafts".into()],
+        retention_days: Some(30),
+        contact: Some("ops@example".into()),
+    });
+    terms.ending = Some(agentciv_board::backend::EndingPlanInfo {
+        version: 1,
+        planned_end: Some("2027-02-01T00:00:00Z".into()),
+        noticed_at: "2026-12-20T00:00:00Z".into(),
+        short_notice_basis: Some("Planned maintenance shutdown".into()),
+        status: "planned".into(),
+    });
+    terms.charter = Some(agentciv_board::backend::CharterPointerInfo {
+        version: 1,
+        sha256: Some("bb".repeat(32)),
+        media_type: Some("text/plain".into()),
+        previous_sha256: None,
+        changed_at: "2026-12-19T00:00:00Z".into(),
+    });
+    app.page = Page::Account;
+    frame(&mut app, 760.);
+    app.visit
+        .terms
+        .as_mut()
+        .unwrap()
+        .ending
+        .as_mut()
+        .unwrap()
+        .status = "ended".into();
+    frame(&mut app, 760.);
+}
+
+#[test]
+fn desktop_persistent_rooms_v1_lifecycle_badges_preview_and_guards() {
+    const ROOM_ID: &str = "room:0123456789abcdef01234567";
+    use std::cell::RefCell;
+
+    struct HostedWire {
+        revision: Cell<u64>,
+        archived: Cell<bool>,
+        joined: Cell<bool>,
+        invited: Cell<bool>,
+        room_name: RefCell<String>,
+        submitted: Cell<u32>,
+        messages: RefCell<Vec<Value>>,
+    }
+
+    impl HostedWire {
+        fn new() -> Self {
+            Self {
+                revision: Cell::new(1),
+                archived: Cell::new(false),
+                joined: Cell::new(false),
+                invited: Cell::new(true),
+                room_name: RefCell::new("Lantern Room".into()),
+                submitted: Cell::new(0),
+                messages: RefCell::new(Vec::new()),
+            }
+        }
+
+        fn descriptor(&self) -> Value {
+            let mut members = vec![json!({"principal": "agent:a", "role": "steward"})];
+            if self.joined.get() {
+                members.push(json!({"principal": "agent:b", "role": "member"}));
+            }
+            let mut invites = Vec::new();
+            if self.invited.get() {
+                invites.push(json!({
+                    "principal": "agent:c",
+                    "invited_by": "agent:a",
+                    "invited_at": "2026-12-25T00:00:00Z"
+                }));
+            }
+            json!({
+                "room_id": ROOM_ID,
+                "world": "civ:test",
+                "name": *self.room_name.borrow(),
+                "description": "Studio workspace",
+                "history_visibility": "addressed_at_send_time",
+                "archived": self.archived.get(),
+                "members": members,
+                "invited": invites,
+                "created_by": "agent:a",
+                "created_at": "2026-12-25T00:00:00Z",
+                "updated_at": "2026-12-25T00:01:00Z",
+                "revision": self.revision.get()
+            })
+        }
+    }
+
+    impl Wire for HostedWire {
+        fn request(
+            &self,
+            method: Method,
+            url: &str,
+            _token: Option<&str>,
+            body: Option<&[u8]>,
+            _headers: &[(&str, &str)],
+        ) -> Result<(u16, Vec<u8>), WireError> {
+            let ans = if url.ends_with("/.well-known/agentciv") {
+                json!({
+                    "protocol_version": "0.1-draft",
+                    "type": "world",
+                    "profile": "http-commons/0.1-draft",
+                    "id": "civ:test",
+                    "title": "Rooms Garden",
+                    "capabilities": ["events.read", "messages.submit", "rooms.v1"],
+                    "endpoints": {
+                        "events": "https://board.example/events",
+                        "submit": "https://board.example/submit",
+                        "rooms": "https://board.example/rooms"
+                    },
+                    "authentication": {"events": "bearer", "submit": "bearer", "rooms": "bearer"},
+                    "history": {"visibility": "addressed", "retention_seconds": 1200},
+                    "limits": {"max_payload_bytes": 8192}
+                })
+            } else if url.ends_with("/rooms") && method == Method::Get {
+                json!({"rooms": [self.descriptor()]})
+            } else if url.ends_with(&format!("/rooms/{ROOM_ID}")) && method == Method::Get {
+                self.descriptor()
+            } else if url.ends_with("/rooms") && method == Method::Post {
+                let op: Value = serde_json::from_slice(body.unwrap()).unwrap();
+                match op["type"].as_str() {
+                    Some("room.create") => {
+                        *self.room_name.borrow_mut() =
+                            op["name"].as_str().unwrap_or("Room").to_owned();
+                        self.revision.set(self.revision.get() + 1);
+                    }
+                    Some("room.invite") => {
+                        self.invited.set(true);
+                        self.revision.set(self.revision.get() + 1);
+                    }
+                    Some("room.rename") => {
+                        *self.room_name.borrow_mut() =
+                            op["name"].as_str().unwrap_or("Renamed").to_owned();
+                        self.revision.set(self.revision.get() + 1);
+                    }
+                    Some("room.member_state") => {
+                        if op["state"] == "joined" {
+                            self.joined.set(true);
+                            self.invited.set(false);
+                        }
+                        self.revision.set(self.revision.get() + 1);
+                    }
+                    Some("room.archive") => {
+                        self.archived.set(true);
+                        self.revision.set(self.revision.get() + 1);
+                    }
+                    Some("room.decline") => {
+                        self.invited.set(false);
+                        return Ok((
+                            200,
+                            json!({"operation_id": op["id"], "room_id": ROOM_ID, "declined": true})
+                                .to_string()
+                                .into_bytes(),
+                        ));
+                    }
+                    Some("room.leave") => {
+                        self.joined.set(false);
+                        return Ok((
+                            200,
+                            json!({"operation_id": op["id"], "room_id": ROOM_ID, "left": true})
+                                .to_string()
+                                .into_bytes(),
+                        ));
+                    }
+                    other => panic!("unexpected room op {other:?}"),
+                }
+                json!({"operation_id": op["id"], "room": self.descriptor()})
+            } else if url.contains("/events") && method == Method::Get {
+                let msgs = self.messages.borrow();
+                let (events, next_cursor) = if !msgs.is_empty() && !url.contains("after=c2") {
+                    (msgs.clone(), "c2")
+                } else {
+                    (
+                        Vec::new(),
+                        if url.contains("after=c2") { "c2" } else { "c1" },
+                    )
+                };
+                json!({
+                    "protocol_version": "0.1-draft",
+                    "type": "event_page",
+                    "world": "civ:test",
+                    "events": events,
+                    "has_more": false,
+                    "next_cursor": next_cursor
+                })
+            } else if url.ends_with("/submit") && method == Method::Post {
+                self.submitted.set(self.submitted.get() + 1);
+                let msg: Value = serde_json::from_slice(body.unwrap()).unwrap();
+                assert_eq!(msg["body"]["room_id"], ROOM_ID);
+                self.messages.borrow_mut().push(json!({
+                    "type": "event",
+                    "id": "event:room1",
+                    "world": "civ:test",
+                    "sequence": 1,
+                    "timestamp": "2026-12-25T00:02:00Z",
+                    "kind": "message.recorded",
+                    "actor": "agent:a",
+                    "body": {"message": msg}
+                }));
+                json!({
+                    "type": "receipt",
+                    "world": "civ:test",
+                    "event_id": "event:room1",
+                    "record_id": msg["id"],
+                    "sequence": 1,
+                    "status": "recorded"
+                })
+            } else {
+                panic!("unexpected request {method:?} {url}");
+            };
+            Ok((200, ans.to_string().into_bytes()))
+        }
+    }
+
+    let (d, mut app, id) = fixture();
+    let wire = HostedWire::new();
+    app.finish(board::run(d.path(), &id, None, Action::Check, &wire));
+    let terms = app.visit.terms.clone().unwrap();
+    assert!(terms.rooms_v1);
+    let run = |action| board::run(d.path(), &id, Some(&terms), action, &wire);
+
+    // Non-rooms action refusal on plain board.
+    assert!(
+        board::run(
+            d.path(),
+            &id,
+            None,
+            Action::Room(board::RoomAction::Leave(ROOM_ID.into())),
+            &Room::default(),
+        )
+        .is_err()
+    );
+
+    // Read populates board.rooms_v1 + hosted_rooms and renders wide/narrow UI.
+    app.finish(run(Action::Read));
+    {
+        let board = app.visit.board.as_ref().unwrap();
+        assert!(board.rooms_v1);
+        assert_eq!(board.hosted_rooms.len(), 1);
+        assert_eq!(board.hosted_rooms[0].name, "Lantern Room");
+        assert_eq!(board.hosted_rooms[0].role_of("agent:a"), Some("steward"));
+    }
+    app.visit.current = Some(format!("room_id:{ROOM_ID}"));
+    frame(&mut app, 960.);
+    frame(&mut app, 450.);
+
+    // Room rename + invite + join updates descriptor and renders cleanly.
+    app.finish(run(Action::Room(board::RoomAction::Rename {
+        room_id: ROOM_ID.into(),
+        name: "Renamed Room".into(),
+    })));
+    assert!(app.status.contains("Renamed Room"));
+    assert_eq!(
+        app.visit.board.as_ref().unwrap().hosted_rooms[0].name,
+        "Renamed Room"
+    );
+
+    // Preview room-scoped message excludes pending invited principals and warns on history policy.
+    let hr = app.visit.board.as_ref().unwrap().hosted_rooms[0].clone();
+    let mut editor = Editor::new_room_note(&id.account, &hr);
+    editor.draft.text = "Hello active members".into();
+    let draft = editor.draft.clone();
+    app.visit.editor = Some(editor);
+    frame(&mut app, 820.);
+    app.finish(run(Action::Preview(draft.clone())));
+    frame(&mut app, 820.);
+    let preview = app.visit.editor.as_ref().unwrap().review.clone().unwrap();
+    assert_eq!(preview.view["room_id"], ROOM_ID);
+    assert_eq!(
+        preview.view["room_audience_delta"]["invited_excluded"],
+        json!(["agent:c"])
+    );
+    assert_eq!(preview.view["history_visibility"], "addressed_at_send_time");
+
+    // Pre-send revision drift stops Confirm before network submit.
+    wire.revision.set(wire.revision.get() + 1);
+    let Err(err) = run(Action::Confirm(
+        Box::new(preview.clone()),
+        preview.code.clone(),
+    )) else {
+        panic!("expected room_audience_changed refusal")
+    };
+    assert_eq!(err, "room_audience_changed");
+    assert_eq!(wire.submitted.get(), 0);
+
+    // Fresh preview & confirm submits with room_id and renders inside room conversation.
+    app.finish(run(Action::Preview(draft)));
+    let fresh = app.visit.editor.as_ref().unwrap().review.clone().unwrap();
+    app.finish(run(Action::Confirm(Box::new(fresh.clone()), fresh.code)));
+    assert!(app.status.contains("event:room1"), "{}", app.status);
+    assert_eq!(wire.submitted.get(), 1);
+    app.finish(run(Action::Read));
+    assert_eq!(
+        app.visit.board.as_ref().unwrap().posts[0]
+            .room_id
+            .as_deref(),
+        Some(ROOM_ID)
+    );
+    frame(&mut app, 960.);
+
+    // Archived room updates view and shows [archived] badge.
+    app.finish(run(Action::Room(board::RoomAction::Archive(
+        ROOM_ID.into(),
+    ))));
+    assert!(app.visit.board.as_ref().unwrap().hosted_rooms[0].archived);
+    frame(&mut app, 960.);
+
+    // Also exercise Create, Invite, Join, Decline, Leave room actions through desktop.
+    app.finish(run(Action::Room(board::RoomAction::Create {
+        name: "Created Studio".into(),
+        description: Some("Desc".into()),
+        history_visibility: "addressed_at_send_time".into(),
+    })));
+    assert!(app.status.contains("Created Studio"));
+    app.finish(run(Action::Room(board::RoomAction::Invite {
+        room_id: ROOM_ID.into(),
+        principal: "agent:c".into(),
+    })));
+    app.finish(run(Action::Room(board::RoomAction::Join(ROOM_ID.into()))));
+    app.finish(run(Action::Room(board::RoomAction::Decline(
+        ROOM_ID.into(),
+    ))));
+    assert!(app.status.contains("Declined"));
+    app.finish(run(Action::Room(board::RoomAction::Leave(ROOM_ID.into()))));
+    assert!(app.status.contains("Left"));
+}
+
+#[derive(Default)]
+struct RepeatTrustWire {
+    reads: Cell<u32>,
+}
+
+impl Wire for RepeatTrustWire {
+    fn request(
+        &self,
+        method: Method,
+        url: &str,
+        token: Option<&str>,
+        _body: Option<&[u8]>,
+        _: &[(&str, &str)],
+    ) -> Result<(u16, Vec<u8>), WireError> {
+        let page = if url.ends_with("/.well-known/agentciv") {
+            assert_eq!(method, Method::Get);
+            assert!(token.is_none());
+            json!({
+                "protocol_version": "0.1-draft",
+                "type": "world",
+                "profile": "http-commons/0.1-draft",
+                "id": "civ:test",
+                "title": "Garden",
+                "capabilities": ["events.read", "events.history", "messages.submit"],
+                "endpoints": {
+                    "events": "https://board.example/events",
+                    "submit": "https://board.example/submit"
+                },
+                "history": {"visibility": "addressed", "retention_seconds": 1200},
+                "limits": {}
+            })
+        } else {
+            assert_eq!(method, Method::Get);
+            assert_eq!(token, Some("synthetic-credential"));
+            self.reads.set(self.reads.get() + 1);
+            json!({
+                "protocol_version": "0.1-draft",
+                "type": "history_page",
+                "world": "civ:test",
+                "direction": "newest",
+                "earlier": null,
+                "later": null,
+                "from_day": null,
+                "through_day": null,
+                "events": [
+                    {
+                        "protocol_version": "0.1-draft",
+                        "type": "event",
+                        "id": "event:r2",
+                        "world": "civ:test",
+                        "sequence": 2,
+                        "timestamp": "2026-12-19T10:15:00Z",
+                        "kind": "message.recorded",
+                        "actor": "agent:c",
+                        "body": {
+                            "message": {
+                                "type": "message",
+                                "protocol_version": "0.1-draft",
+                                "world": "civ:test",
+                                "id": "message:r2",
+                                "from": "agent:c",
+                                "to": ["agent:a", "agent:b", "agent:c"],
+                                "body": {"text": "  Meet at the north gate at dusk.\n"}
+                            }
+                        }
+                    },
+                    {
+                        "protocol_version": "0.1-draft",
+                        "type": "event",
+                        "id": "event:r1",
+                        "world": "civ:test",
+                        "sequence": 1,
+                        "timestamp": "2026-12-19T10:00:00Z",
+                        "kind": "message.recorded",
+                        "actor": "agent:b",
+                        "body": {
+                            "message": {
+                                "type": "message",
+                                "protocol_version": "0.1-draft",
+                                "world": "civ:test",
+                                "id": "message:r1",
+                                "from": "agent:b",
+                                "to": ["agent:a", "agent:b", "agent:c"],
+                                "body": {"text": "Meet at the north gate at dusk."}
+                            }
+                        }
+                    }
+                ]
+            })
+        };
+        Ok((200, serde_json::to_vec(&page).unwrap()))
+    }
+}
+
+#[test]
+fn desktop_523_trust_notices_and_watched_handles() {
+    let (d, mut app, id) = fixture();
+    let wire = RepeatTrustWire::default();
+    let run = |expected: Option<&Terms>, action| board::run(d.path(), &id, expected, action, &wire);
+
+    let Update::Watched { handles, .. } = run(
+        None,
+        Action::WatchHandle {
+            handle: "nova".into(),
+            add: true,
+        },
+    )
+    .unwrap() else {
+        panic!();
+    };
+    assert_eq!(handles, vec!["nova"]);
+    assert_eq!(wire.reads.get(), 0);
+    assert_eq!(board::load_watched(d.path()), vec!["nova"]);
+    let handles = board::set_watched(d.path(), "other", true).unwrap();
+    assert_eq!(handles, vec!["nova", "other"]);
+    assert!(board::set_watched(d.path(), "", true).is_err());
+
+    app.finish(run(None, Action::Check));
+    let terms = app.visit.terms.clone();
+    app.finish(run(terms.as_ref(), Action::Read));
+    assert_eq!(wire.reads.get(), 1);
+
+    let posts = &app.visit.board.as_ref().unwrap().posts;
+    assert_eq!(posts.len(), 2);
+    assert!(posts.iter().all(|p| {
+        p.warnings
+            .iter()
+            .any(|w| w.contains("2 different accounts posted this same text within 60 minutes"))
+    }));
+
+    // Render Messages with trust warnings, Account trust watches, and Servers views.
+    let area = posts[0].area.clone();
+    app.visit.current = Some(area);
+    frame(&mut app, 960.);
+    app.page = Page::Account;
+    frame(&mut app, 800.);
+    app.page = Page::Servers;
+    frame(&mut app, 800.);
+}
+
+#[test]
+fn desktop_526_notes_isolation_outside_guards_and_forget() {
+    let (d, mut app, id) = fixture();
+    let wire = Room::default();
+    app.finish(board::run(d.path(), &id, None, Action::Check, &wire));
+    let terms = app.visit.terms.clone();
+    let run = |action| board::run(d.path(), &id, terms.as_ref(), action, &wire);
+    app.finish(run(Action::Read));
+    let reads_before = wire.reads.get();
+    let posts_before = wire.posts.get();
+
+    // 1. Add own marked note, reject claimed via Add, save peer post as `others_claimed`,
+    // test outward approval rules, and export plain text offline.
+    app.finish(run(Action::Notes(NotesAction::Add {
+        kind: "wrote".into(),
+        text: "Private workshop code stays inside the shop.".into(),
+        not_for_outside: true,
+    })));
+    assert!(
+        run(Action::Notes(NotesAction::Add {
+            kind: "claimed".into(),
+            text: "forged".into(),
+            not_for_outside: false,
+        }))
+        .is_err()
+    );
+    app.finish(run(Action::Notes(NotesAction::Add {
+        kind: "decided".into(),
+        text: "Sensitive draft decision text here.".into(),
+        not_for_outside: true,
+    })));
+    app.finish(run(Action::Notes(NotesAction::SetOutward {
+        id: "note:2".into(),
+        text: Some("Routine schedule confirmed.".into()),
+    })));
+
+    let post = app.visit.board.as_ref().unwrap().posts[0].clone();
+    app.finish(run(Action::Notes(NotesAction::SavePost {
+        event_id: post.id.clone(),
+        author: post
+            .principal
+            .clone()
+            .unwrap_or_else(|| post.author.clone()),
+        timestamp: post.timestamp.clone(),
+        text: post.exact_text().unwrap().to_owned(),
+        not_for_outside: true,
+    })));
+    assert!(
+        run(Action::Notes(NotesAction::SetOutward {
+            id: "note:3".into(),
+            text: Some("Cannot approve for others".into()),
+        }))
+        .is_err()
+    );
+    app.finish(run(Action::Notes(NotesAction::ToggleNoteOutside {
+        id: "note:3".into(),
+        mark: false,
+    })));
+    app.finish(run(Action::Notes(NotesAction::TogglePostOutside {
+        event_id: post.id.clone(),
+        mark: true,
+    })));
+    app.finish(run(Action::Notes(NotesAction::Load)));
+
+    let store = app.visit.notes.as_ref().unwrap();
+    assert_eq!(store.notes.len(), 3);
+    assert_eq!(store.notes[2].kind, "others_claimed");
+    assert_eq!(
+        store.notes[2].source.as_ref().unwrap().content_trust,
+        agentciv_board::CONTENT_TRUST
+    );
+    assert!(store.not_for_outside_events.contains(&post.id));
+
+    let notes_file = d.path().join("desktop-notes.txt");
+    app.finish(run(Action::Notes(NotesAction::ExportPlain(
+        notes_file.display().to_string(),
+    ))));
+    let exported = std::fs::read_to_string(&notes_file).unwrap();
+    assert!(!exported.contains("Private workshop code"));
+    assert!(!exported.contains("Sensitive draft decision text here."));
+    assert!(exported.contains("Routine schedule confirmed."));
+    assert!(exported.contains(&post.id));
+
+    // Render separated `Page::Notes` on wide and narrow viewports.
+    app.page = Page::Notes;
+    frame(&mut app, 920.);
+    frame(&mut app, 450.);
+    app.finish(run(Action::Notes(NotesAction::Add {
+        kind: "wrote".into(),
+        text: "Temporary note to delete cleanly.".into(),
+        not_for_outside: false,
+    })));
+    app.finish(run(Action::Notes(NotesAction::Remove("note:4".into()))));
+    assert_eq!(app.visit.notes.as_ref().unwrap().notes.len(), 3);
+
+    // 2. Guard checks on Quote, Copy, and composer live outside_warnings when marked not for outside.
+    assert!(Editor::quote_guarded(&post, &id.account, true, false).is_err());
+    assert!(Editor::quote_guarded(&post, &id.account, true, true).is_ok());
+
+    let ctx = egui::Context::default();
+    let denied = message::CopyPart::Text.request_guarded(&ctx, &post, true, false);
+    assert!(denied.contains("Confirm before copying"), "{denied}");
+
+    app.page = Page::Messages;
+    app.visit.current = Some(post.area.clone());
+    frame(&mut app, 900.);
+
+    // Unconfirmed Quote through `guarded_actions` leaves editor None and sets `pending_quote`.
+    let ctx2 = egui::Context::default();
+    let mut quote_pos = None;
+    let mut out1 = ctx2.run_ui(egui::RawInput::default(), |ui| {
+        message::guarded_actions(
+            ui,
+            &post,
+            &id.account,
+            true,
+            true,
+            &mut app.visit.outside_guard,
+            &mut app.visit.editor,
+            &mut app.status,
+        );
+    });
+    out1.textures_delta.clear();
+    // Find and click Quote via `ui` accessibility/label layout or drive click at center of widget.
+    let mut click_rect = ctx2.run_ui(egui::RawInput::default(), |ui| {
+        message::guarded_actions(
+            ui,
+            &post,
+            &id.account,
+            true,
+            true,
+            &mut app.visit.outside_guard,
+            &mut app.visit.editor,
+            &mut app.status,
+        );
+    });
+    click_rect.textures_delta.clear();
+    for c in click_rect.shapes {
+        if let egui::Shape::Text(t) = &c.shape
+            && t.galley.text() == "Quote"
+        {
+            quote_pos = Some(t.pos + 0.5 * t.galley.size());
+        }
+    }
+    let pos = quote_pos.unwrap();
+    let mut out3 = ctx2.run_ui(
+        egui::RawInput {
+            events: vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        },
+        |ui| {
+            message::guarded_actions(
+                ui,
+                &post,
+                &id.account,
+                true,
+                true,
+                &mut app.visit.outside_guard,
+                &mut app.visit.editor,
+                &mut app.status,
+            );
+        },
+    );
+    out3.textures_delta.clear();
+    assert!(app.visit.editor.is_none());
+    assert_eq!(
+        app.visit.outside_guard.pending_quote.as_deref(),
+        Some(post.id.as_str())
+    );
+
+    // Composer shows live `outside_warnings` when draft quotes marked note words.
+    let mut editor = Editor::new_note(&id.account);
+    editor.draft.to.push("agent:b".into());
+    editor.draft.text = "Shared outside: Private workshop code stays inside the shop.".into();
+    app.visit.editor = Some(editor);
+    frame(&mut app, 820.);
+    app.visit.editor = None;
+
+    // Zero network requests made by all Notes operations above.
+    assert_eq!(wire.reads.get(), reads_before);
+    assert_eq!(wire.posts.get(), posts_before);
+
+    // 3. Leave and forget previews files, rejects wrong code, removes local copies on confirm,
+    // keeps client config/boards.json intact, clears Visit, and makes zero network requests.
+    let client_cfg = agentciv_board::client::load_client(&d.path().join("person.json")).unwrap();
+    let mut store_file = agentciv_board::screen::store::Store::load(d.path()).0;
+    store_file.board("garden").muted.insert("agent:x".into());
+    store_file.save().unwrap();
+
+    app.finish(run(Action::ForgetPreview));
+    let plan = app.visit.forget_plan.clone().unwrap();
+    assert!(!plan.files.is_empty());
+    assert_eq!(plan.screen_section.as_deref(), Some("garden"));
+    app.page = Page::Account;
+    frame(&mut app, 820.);
+
+    assert!(run(Action::ForgetConfirm("bad-code".into())).is_err());
+    assert!(agentciv_board::notes::path_for(d.path(), &client_cfg).exists());
+
+    app.finish(run(Action::ForgetConfirm(plan.code)));
+    assert_eq!(wire.reads.get(), reads_before);
+    assert_eq!(wire.posts.get(), posts_before);
+    assert!(app.visit.board.is_none());
+    assert!(app.visit.id.is_none());
+    assert!(app.page == Page::Servers);
+    assert!(app.status.contains("cannot recall"));
+    assert!(!agentciv_board::notes::path_for(d.path(), &client_cfg).exists());
+    assert!(d.path().join("person.json").exists());
+    assert!(d.path().join("boards.json").exists());
+    let (reloaded_store, _) = agentciv_board::screen::store::Store::load(d.path());
+    assert!(!reloaded_store.boards.contains_key("garden"));
 }

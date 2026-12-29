@@ -1,6 +1,6 @@
 //! Page and cursor boundaries. Resolution and issue share the event snapshot.
 use super::search::Search;
-use super::{ReadError, Store, cursor_at_feed, expiry, history::Browse};
+use super::{ReadError, Store, cursor_at_feed, cursors, expiry, history::Browse};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
@@ -81,16 +81,20 @@ impl CursorStore for Connection {
         revision: i64,
         token: &str,
     ) -> Result<i64, ReadError> {
-        let (owner,rev,seq,issued)=self.query_row(
+        let row = self.query_row(
             "SELECT principal,revision,last_sequence,horizon FROM cursors WHERE token=?1 AND feed=?2",
             params![token,feed],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,Option<i64>>(3)?))
-        ).optional().map_err(|_|ReadError::Storage)?.ok_or(ReadError::InvalidCursor)?;
+        ).optional().map_err(|_|ReadError::Storage)?;
+        let Some((owner, rev, seq, issued)) = row else {
+            return Err(cursors::missing(self, principal, Some(feed), token)?);
+        };
         if owner != principal {
             return Err(ReadError::ForeignCursor);
         }
         if rev != revision || expiry::issue_horizon(self, Some(feed))? != issued {
             return Err(ReadError::Expired);
         }
+        cursors::touch(self, principal, token)?;
         Ok(seq)
     }
     fn issue(

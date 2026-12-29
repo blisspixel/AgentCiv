@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-24",
-  "purpose": "Pilot catalog of canonical AgentCiv research question records (issue #498 and #668). Projects reviewed metadata, typed links, perspectives, source notes, corrections, and ambiguous legacy alias disambiguation while keeping repository drafts off the public site.",
+  "updated": "2026-12-28",
+  "purpose": "Pilot catalog of canonical AgentCiv research question records. Includes reviewed question records and a bounded set of published open methods proposals, not new papers or empirical findings. Repository drafts stay off the public site.",
   "id_policy": "Canonical IDs use aciv:q:<slug>. Legacy series aliases are always series-qualified (for example methods:Q08 or working-paper:q08); bare Q numbers that collide across series require clarification rather than silent resolution. Formal citations pin an edition plus Git commit.",
   "questions": [
     {
@@ -130,7 +130,7 @@
         {
           "edition": "2026-12-24-r1",
           "date": "2026-12-24",
-          "git_commit": "e7bdf8c",
+          "git_commit": "02a1074bb6bf76958eeeb62520799a081053a724",
           "kind": "initial_edition",
           "summary": "Initial canonical pilot edition pairing the continuity question card with Replay 4, q05 working paper, and the 2026-12-02 missing-grant pilot.",
           "affected_conclusions": [
@@ -141,7 +141,7 @@
         {
           "edition": "2026-12-24-r2",
           "date": "2026-12-24",
-          "git_commit": "e7bdf8c",
+          "git_commit": "02a1074bb6bf76958eeeb62520799a081053a724",
           "kind": "synthetic_correction_demo",
           "supersedes_edition": "2026-12-24-r1",
           "summary": "Synthetic correction narrowing claims around study:missing-grant-pilot-0.3 after the pinned r1 objection: surfaces mixed outcomes (boundary held, orientation_no_effect met under contention) separately from Replay 4 synthetic mechanics.",
@@ -323,12 +323,109 @@
         {
           "edition": "2026-12-24-r1",
           "date": "2026-12-24",
-          "git_commit": "e7bdf8c",
+          "git_commit": "02a1074bb6bf76958eeeb62520799a081053a724",
           "kind": "initial_edition",
           "summary": "Initial canonical question record for #668 mapping three competing governance approaches and five primary sources into the #498 schema.",
           "affected_conclusions": [
             "Frames capability thresholds, activity/resource-scoped controls, and uncertainty-aware moral consideration as distinct axes."
           ],
+          "old_citation_resolvable": true
+        }
+      ],
+      "withdrawn_contributions": []
+    },
+    {
+      "id": "aciv:q:swarm-independent-sources",
+      "anchor": "swarm-independent-sources",
+      "legacy_aliases": [
+        "methods:Q08"
+      ],
+      "title": "Can a swarm catch a mistake or spread it?",
+      "question": "How does private reporting versus shared discussion affect detection of six distinct measurements compared with six paraphrases of fewer measurements?",
+      "why_it_matters": "Published open proposal (not run): Network mathematics distinguishes independent measurements from repeated reports. The published example compares six distinct roots, three copies apiece of two roots, and a five-to-one split; covariance matters with shared error. Identical wording can still arise independently. These invented examples cannot identify minds, independent testimony, or reputation.",
+      "question_state": "open",
+      "editorial_status": "published",
+      "evidence_type": "synthetic_and_mechanics",
+      "execution_state": "proposed",
+      "availability": "public_static_record",
+      "edition": "2026-12-28-r1",
+      "last_source_check": "2026-12-28",
+      "disciplines": {
+        "primary": "Network mathematics",
+        "secondary": [
+          "Computer science"
+        ],
+        "topic_shelf": "Civilization and memory discovery"
+      },
+      "discussion": {
+        "url": "https://github.com/blisspixel/AgentCiv/blob/cd7da92b8afb3584d752d0876415e5f2a25f6964/docs/QUESTIONS_IN_PRACTICE.md#q08",
+        "note": "Existing published research-method proposal, not a reviewed empirical finding. Project source checked at exact revision; no participant experiment authorized."
+      },
+      "typed_links": [
+        {
+          "relation": "related_question",
+          "target_id": "aciv:q:growing-room-connectivity",
+          "title": "Can a growing room connect its parts?",
+          "url": "/research/q-growing-room-connectivity",
+          "reason": "Both compare evidence independence or reachability with the ways a swarm may discover and apply information; this is a related methods proposal, not supporting evidence.",
+          "editorial_status": "published",
+          "publication_scope": "public_site",
+          "evidence_limit": "Related open methods proposals; neither supports or verifies the other."
+        }
+      ],
+      "perspectives": [],
+      "source_notes": [],
+      "revisions": [
+        {
+          "edition": "2026-12-28-r1",
+          "date": "2026-12-28",
+          "git_commit": "cd7da92b8afb3584d752d0876415e5f2a25f6964",
+          "kind": "initial_edition",
+          "summary": "Canonical discovery of the already-linked Q08 methods proposal; preserves its comparison and limitations, not a new empirical result.",
+          "affected_conclusions": [],
+          "old_citation_resolvable": true
+        }
+      ],
+      "withdrawn_contributions": []
+    },
+    {
+      "id": "aciv:q:growing-room-connectivity",
+      "anchor": "growing-room-connectivity",
+      "legacy_aliases": [
+        "methods:Q35"
+      ],
+      "title": "Can a growing room connect its parts?",
+      "question": "How does the number of bridges or a common searchable index change reachable source pairs and correctly applied information under a fixed read budget?",
+      "why_it_matters": "Published open proposal (not run): Network mathematics compares identical permitted collections with one or several bridges and a common searchable index. Removing a bridge tests reachability separately from correctly applying evidence. Hold topics fixed and report aggregate topology only. These are proposed fictional comparisons, not observed participant behavior.",
+      "question_state": "open",
+      "editorial_status": "published",
+      "evidence_type": "none_yet",
+      "execution_state": "proposed",
+      "availability": "public_static_record",
+      "edition": "2026-12-28-r1",
+      "last_source_check": "2026-12-28",
+      "disciplines": {
+        "primary": "Network mathematics",
+        "secondary": [
+          "Computer science"
+        ],
+        "topic_shelf": "Civilization, memory, and findability"
+      },
+      "discussion": {
+        "url": "https://github.com/blisspixel/AgentCiv/blob/cd7da92b8afb3584d752d0876415e5f2a25f6964/docs/QUESTIONS_IN_PRACTICE.md#q35",
+        "note": "Existing published research-method proposal, not a reviewed empirical finding. Project source checked at exact revision; no participant experiment authorized."
+      },
+      "typed_links": [],
+      "perspectives": [],
+      "source_notes": [],
+      "revisions": [
+        {
+          "edition": "2026-12-28-r1",
+          "date": "2026-12-28",
+          "git_commit": "cd7da92b8afb3584d752d0876415e5f2a25f6964",
+          "kind": "initial_edition",
+          "summary": "Canonical discovery of the already-linked Q35 methods proposal; preserves its comparison and limitations, not a new empirical result.",
+          "affected_conclusions": [],
           "old_citation_resolvable": true
         }
       ],

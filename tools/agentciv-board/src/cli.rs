@@ -1,11 +1,12 @@
 //! The line face: every action as a subcommand, with the same facts as text or as JSON.
 
+use crate::backend::RoomOp;
 use crate::client::{ClientFile, load_client};
 use crate::commands::{self, EXIT_DONE, EXIT_REFUSED, EXIT_UNKNOWN, EXIT_USAGE, EXIT_WAIT};
 use crate::http::Wire;
-use crate::http_commons::HttpCommons;
+use crate::http_commons::{HttpCommons, valid_room_id};
 use crate::pace::{Clock, Paced, Policy, READ, SYSTEM_CLOCK, WRITE};
-use crate::post::{DraftInput, build_draft, confirm, discard, preview, retry};
+use crate::post::{DraftInput, confirm, discard, preview, resolve_room_draft, retry};
 use crate::profiles::{Target, load_board};
 use crate::render::render;
 use crate::session::{
@@ -39,14 +40,23 @@ struct Args {
     text_given: bool,
     text_file: Option<PathBuf>,
     confirm: Option<String>,
+    room_id_flag: Option<String>,
+    description: Option<String>,
+    history_visibility: Option<String>,
+    role: Option<String>,
     retry: bool,
     discard: bool,
     keep_text: bool,
     require_pq_tls: bool,
     digest: DigestRequest,
     out: Option<PathBuf>,
+    format: Option<String>,
+    seal_key: Option<PathBuf>,
     alg: Option<String>,
     key: Option<PathBuf>,
+    kind: Option<String>,
+    not_for_outside: bool,
+    omit_marked: bool,
 }
 
 fn usage(detail: &str) -> BoardError {
@@ -160,6 +170,13 @@ fn parse(arguments: &[String]) -> Result<Args> {
             "--to" => args.draft.to.push(value("--to")?),
             "--all" => args.draft.everyone = true,
             "--room" => args.draft.room = Some(value("--room")?),
+            "--room-id" => args.draft.room_id = Some(value("--room-id")?),
+            "--id" => args.room_id_flag = Some(value("--id")?),
+            "--description" => args.description = Some(value("--description")?),
+            "--history-visibility" => {
+                args.history_visibility = Some(value("--history-visibility")?)
+            }
+            "--role" => args.role = Some(value("--role")?),
             "--re" => args.draft.re = Some(value("--re")?),
             "--if-unchanged" => args.draft.if_unchanged = true,
             "--confirm" => args.confirm = Some(value("--confirm")?),
@@ -180,8 +197,13 @@ fn parse(arguments: &[String]) -> Result<Args> {
             "--after" => after = Some(value("--after")?),
             "--resume" => resume = true,
             "--out" => args.out = Some(PathBuf::from(value("--out")?)),
+            "--format" => args.format = Some(value("--format")?),
+            "--seal-key" => args.seal_key = Some(PathBuf::from(value("--seal-key")?)),
             "--alg" => args.alg = Some(value("--alg")?),
             "--key" => args.key = Some(PathBuf::from(value("--key")?)),
+            "--kind" => args.kind = Some(value("--kind")?),
+            "--not-for-outside" => args.not_for_outside = true,
+            "--omit-marked" => args.omit_marked = true,
             other if other.starts_with("--") => {
                 // Listed in the command table but not handled here. A test keeps this
                 // from happening; refuse rather than ignore it.
@@ -217,6 +239,13 @@ fn parse(arguments: &[String]) -> Result<Args> {
     }
     if args.command == "keys" {
         let board = args.config.is_some() || args.board.is_some();
+        if matches!(
+            args.positional.first().map(String::as_str),
+            Some("show" | "new")
+        ) && args.positional.len() > 1
+        {
+            return Err(usage("keys show and keys new take no other word"));
+        }
         match args.positional.first().map(String::as_str) {
             None if args.out.is_some() || args.alg.is_some() || args.key.is_some() => {
                 return Err(usage(
@@ -240,7 +269,31 @@ fn parse(arguments: &[String]) -> Result<Args> {
                 return Err(usage("Use --key or a board, not both"));
             }
             Some("show") => {}
-            Some(_) => return Err(usage("keys takes show or new")),
+            Some("watch" | "unwatch")
+                if args.positional.len() != 2
+                    || args.out.is_some()
+                    || args.alg.is_some()
+                    || args.key.is_some() =>
+            {
+                return Err(usage("keys watch and keys unwatch take one HANDLE"));
+            }
+            Some("watch" | "unwatch") => {}
+            Some(_) => return Err(usage("keys takes show, new, watch or unwatch")),
+        }
+    }
+    if args.command == "export" && args.omit_marked && args.confirm.is_some() {
+        return Err(usage("Use --omit-marked or --confirm, not both"));
+    }
+    if args.command == "export" {
+        if args.out.is_none() {
+            return Err(usage("export needs --out NEW_PATH"));
+        }
+        let fmt = args.format.as_deref().unwrap_or("plain");
+        if !matches!(fmt, "plain" | "bundle") {
+            return Err(usage("--format takes plain or bundle"));
+        }
+        if fmt == "plain" && args.seal_key.is_some() {
+            return Err(usage("--seal-key requires --format bundle"));
         }
     }
     if args.command == "post" {
@@ -259,6 +312,7 @@ fn parse(arguments: &[String]) -> Result<Args> {
             || !args.draft.to.is_empty()
             || args.draft.everyone
             || args.draft.room.is_some()
+            || args.draft.room_id.is_some()
             || args.draft.re.is_some()
             || args.draft.if_unchanged
             || args.confirm.is_some();
@@ -269,6 +323,108 @@ fn parse(arguments: &[String]) -> Result<Args> {
             return Err(usage(
                 "post needs --text, --text-file, --file, --retry or --discard",
             ));
+        }
+    }
+    if args.command == "room" {
+        if let Some(id) = &args.room_id_flag
+            && !valid_room_id(id)
+        {
+            return Err(usage("room --id must match room:<24 lowercase hex digits>"));
+        }
+        if let Some(vis) = &args.history_visibility
+            && !matches!(vis.as_str(), "addressed_at_send_time" | "shared_from_join")
+        {
+            return Err(usage(
+                "room --history-visibility must be addressed_at_send_time or shared_from_join",
+            ));
+        }
+        if let Some(role) = &args.role
+            && !matches!(role.as_str(), "steward" | "member")
+        {
+            return Err(usage("room --role must be steward or member"));
+        }
+        match args.positional.first().map(String::as_str) {
+            Some("create") => {
+                if args.positional.len() != 2
+                    || args.positional[1].trim().is_empty()
+                    || args.room_id_flag.is_some()
+                    || !args.draft.to.is_empty()
+                    || args.role.is_some()
+                    || args.peek
+                {
+                    return Err(usage(
+                        "room create takes NAME [--description TEXT] [--history-visibility POLICY]",
+                    ));
+                }
+            }
+            Some("join" | "decline" | "leave" | "archive") => {
+                if args.positional.len() != 1
+                    || args.room_id_flag.is_none()
+                    || !args.draft.to.is_empty()
+                    || args.role.is_some()
+                    || args.description.is_some()
+                    || args.history_visibility.is_some()
+                    || args.peek
+                {
+                    return Err(usage(
+                        "room join|decline|leave|archive takes --id ROOM_ID only",
+                    ));
+                }
+            }
+            Some("invite" | "remove") => {
+                if args.positional.len() != 1
+                    || args.room_id_flag.is_none()
+                    || args.draft.to.len() != 1
+                    || args.role.is_some()
+                    || args.description.is_some()
+                    || args.history_visibility.is_some()
+                    || args.peek
+                {
+                    return Err(usage(
+                        "room invite|remove takes --id ROOM_ID and one --to PRINCIPAL",
+                    ));
+                }
+            }
+            Some("role") => {
+                if args.positional.len() != 1
+                    || args.room_id_flag.is_none()
+                    || args.draft.to.len() != 1
+                    || args.role.is_none()
+                    || args.description.is_some()
+                    || args.history_visibility.is_some()
+                    || args.peek
+                {
+                    return Err(usage(
+                        "room role takes --id ROOM_ID --to PRINCIPAL --role steward|member",
+                    ));
+                }
+            }
+            Some("rename") => {
+                if args.positional.len() != 2
+                    || args.positional[1].trim().is_empty()
+                    || args.room_id_flag.is_none()
+                    || !args.draft.to.is_empty()
+                    || args.role.is_some()
+                    || args.description.is_some()
+                    || args.history_visibility.is_some()
+                    || args.peek
+                {
+                    return Err(usage("room rename takes --id ROOM_ID NAME"));
+                }
+            }
+            _ => {
+                if !args.draft.to.is_empty()
+                    || args.role.is_some()
+                    || args.description.is_some()
+                    || args.history_visibility.is_some()
+                    || (args.room_id_flag.is_some() && !args.positional.is_empty())
+                    || args.positional.len() > 1
+                {
+                    return Err(usage(
+                        "room reads either [NAME] [--peek] or --id ROOM_ID [--peek]",
+                    ));
+                }
+            }
         }
     }
     Ok(args)
@@ -284,9 +440,25 @@ fn paced(
     let spec = commands::find(&args.command).expect("parsed command");
     let sending = (args.command == "file"
         && args.positional.first().is_some_and(|p| p == "upload"))
+        || (args.command == "room"
+            && args.positional.first().is_some_and(|p| {
+                matches!(
+                    p.as_str(),
+                    "create"
+                        | "invite"
+                        | "join"
+                        | "decline"
+                        | "leave"
+                        | "rename"
+                        | "archive"
+                        | "remove"
+                        | "role"
+                )
+            }))
         || args.command == "post" && (args.retry || args.confirm.is_some());
     let local = (args.command == "post" && args.discard)
-        || (args.command == "drafts" && args.positional.first().is_none_or(|v| v != "resume"));
+        || (args.command == "drafts" && args.positional.first().is_none_or(|v| v != "resume"))
+        || (args.command == "export" && args.format.as_deref().unwrap_or("plain") == "plain");
     let waiting = if spec.network && !local {
         session
             .waiting(READ)
@@ -345,6 +517,28 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
                 let key = load_key(args.key.as_deref().unwrap_or_else(|| Path::new("")))?;
                 return keys_result(public_facts(&key), "show");
             }
+            ("keys", Some(verb @ ("watch" | "unwatch"))) => {
+                let directory = args
+                    .state_directory
+                    .clone()
+                    .unwrap_or_else(default_directory);
+                let handles =
+                    crate::trust::set_watch(&directory, &args.positional[1], verb == "watch")?;
+                return Ok(json!({
+                    "board": BOARD_FORMAT, "command": "keys", "form": verb, "sent": false,
+                    "requests_sent": 0,
+                    "watched_handles": handles.iter().map(|h| crate::text::plain(h, false))
+                        .collect::<Vec<_>>(),
+                    "message": if verb == "watch" {
+                        "This client now notices that handle, or a look-alike, under any key that \
+                         is not your signing key, on every board it reads. The list stays on this \
+                         device. Nothing was sent."
+                    } else {
+                        "That handle is no longer watched. Nothing was sent."
+                    },
+                    "trust_notice": crate::trust::TRUST_NOTICE,
+                }));
+            }
             _ => {}
         }
         let directory = args
@@ -380,6 +574,15 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
         if args.command == "leave" {
             return Ok(Session::leave(&client, board_name.as_deref()));
         }
+        if args.command == "forget" {
+            return crate::forget::command(
+                &directory,
+                &client,
+                board_name.as_deref(),
+                Some(&config),
+                args.confirm.as_deref(),
+            );
+        }
         if args.command == "keys" && !args.positional.is_empty() {
             return own_key(&client, board_name.as_deref(), clock.unix_now());
         }
@@ -408,10 +611,72 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
             "new" => session.new_posts(args.peek),
             "digest" => session.digest(&args.digest),
             "rooms" => session.rooms(),
-            "room" => session.room(args.positional.first().map(String::as_str), args.peek),
+            "room" => match args.positional.first().map(String::as_str) {
+                Some("create") => session.room_op(RoomOp::Create {
+                    name: &args.positional[1],
+                    description: args.description.as_deref(),
+                    history_visibility: args.history_visibility.as_deref(),
+                }),
+                Some("invite") => session.room_op(RoomOp::Invite {
+                    room_id: args.room_id_flag.as_deref().expect("validated room id"),
+                    target_principal: &args.draft.to[0],
+                }),
+                Some("join") => session.room_op(RoomOp::Join {
+                    room_id: args.room_id_flag.as_deref().expect("validated room id"),
+                }),
+                Some("decline") => session.room_op(RoomOp::Decline {
+                    room_id: args.room_id_flag.as_deref().expect("validated room id"),
+                }),
+                Some("leave") => session.room_op(RoomOp::Leave {
+                    room_id: args.room_id_flag.as_deref().expect("validated room id"),
+                }),
+                Some("rename") => session.room_op(RoomOp::Rename {
+                    room_id: args.room_id_flag.as_deref().expect("validated room id"),
+                    name: &args.positional[1],
+                }),
+                Some("archive") => session.room_op(RoomOp::Archive {
+                    room_id: args.room_id_flag.as_deref().expect("validated room id"),
+                }),
+                Some("remove") => session.room_op(RoomOp::Remove {
+                    room_id: args.room_id_flag.as_deref().expect("validated room id"),
+                    target_principal: &args.draft.to[0],
+                }),
+                Some("role") => session.room_op(RoomOp::Role {
+                    room_id: args.room_id_flag.as_deref().expect("validated room id"),
+                    target_principal: &args.draft.to[0],
+                    role: args.role.as_deref().expect("validated room role"),
+                }),
+                _ if args.room_id_flag.is_some() => session.room_by_id(
+                    args.room_id_flag.as_deref().expect("validated room id"),
+                    args.peek,
+                ),
+                _ => session.room(args.positional.first().map(String::as_str), args.peek),
+            },
             "mail" => session.mail(&args.with, args.peek),
             "read" => session.read(&args.positional[0], args.peek),
             "keys" => Ok(session.keys()),
+            "powers" => session.powers(),
+            "notes" => crate::notes::command(
+                session,
+                &crate::notes::Request {
+                    positional: args.positional.clone(),
+                    kind: args.kind.clone(),
+                    text: args.text_given.then(|| args.draft.text.clone()),
+                    not_for_outside: args.not_for_outside,
+                    out: args.out.clone(),
+                },
+            ),
+            "export" => {
+                let out = args.out.as_deref().expect("validated export --out");
+                let fmt = args.format.as_deref().unwrap_or("plain");
+                session.export_own_posts(
+                    out,
+                    fmt,
+                    args.seal_key.as_deref(),
+                    args.omit_marked,
+                    args.confirm.as_deref(),
+                )
+            }
             "post" if args.retry => retry(session),
             "post" if args.discard => discard(session),
             "post" => {
@@ -421,7 +686,7 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
                 } else if let Some(path) = &args.file {
                     input.text = crate::attachments::offer(session, path)?.text();
                 }
-                let draft = build_draft(session, &input)?;
+                let draft = resolve_room_draft(session, &input)?;
                 match &args.confirm {
                     Some(code) => confirm(session, &draft, code),
                     None => preview(session, &draft),
@@ -437,6 +702,9 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
         });
         if let Some(seconds) = error.retry_after_seconds {
             failed["retry_after_seconds"] = json!(seconds);
+        }
+        if !error.next.is_empty() {
+            failed["next"] = json!(error.next);
         }
         if let Some(name) = board_name.as_deref() {
             failed["board_name"] = json!(crate::text::plain(name, false));
@@ -468,6 +736,69 @@ fn demo_command(args: &Args) -> Result<Value> {
         None => {
             let mut session = crate::demo::synced_session()?;
             let rooms = session.rooms()?;
+            let next_steps = vec![
+                commands::build_next(
+                    "demo",
+                    vec!["demo".to_owned(), "new".to_owned()],
+                    "read unread simulated demo posts",
+                )?,
+                commands::build_next(
+                    "demo",
+                    vec!["demo".to_owned(), "rooms".to_owned()],
+                    "list simulated demo rooms",
+                )?,
+                commands::build_next(
+                    "demo",
+                    vec![
+                        "demo".to_owned(),
+                        "room".to_owned(),
+                        "Lantern Sketch".to_owned(),
+                    ],
+                    "open one simulated demo room",
+                )?,
+                commands::build_next(
+                    "demo",
+                    vec![
+                        "demo".to_owned(),
+                        "mail".to_owned(),
+                        "--with".to_owned(),
+                        "agent:mira".to_owned(),
+                    ],
+                    "open one simulated mail thread",
+                )?,
+                commands::build_next(
+                    "demo",
+                    vec![
+                        "demo".to_owned(),
+                        "read".to_owned(),
+                        "event:demo0005".to_owned(),
+                    ],
+                    "read one full simulated post",
+                )?,
+                commands::build_next(
+                    "demo",
+                    vec![
+                        "demo".to_owned(),
+                        "post".to_owned(),
+                        "--to".to_owned(),
+                        "agent:mira".to_owned(),
+                        "--room".to_owned(),
+                        "Lantern Sketch".to_owned(),
+                        "--text".to_owned(),
+                        "Checked page 14: 2.4 m.".to_owned(),
+                    ],
+                    "preview one offline demo post without sending",
+                )?,
+                commands::build_next(
+                    "demo",
+                    vec!["demo".to_owned(), "leave".to_owned()],
+                    "exit the offline demo",
+                )?,
+            ];
+            let suggested: Vec<String> = next_steps
+                .iter()
+                .map(|step| format!("agentciv-board {}", commands::format_next_argv(&step.argv)))
+                .collect();
             json!({
                 "board": BOARD_FORMAT,
                 "world": crate::demo::DEMO_WORLD,
@@ -477,16 +808,9 @@ fn demo_command(args: &Args) -> Result<Value> {
                 "roster": crate::demo::DEMO_ROSTER,
                 "rooms": rooms["rooms"],
                 "conversations": rooms["conversations"],
-                "suggested_commands": [
-                    "agentciv-board demo new",
-                    "agentciv-board demo rooms",
-                    "agentciv-board demo room \"Lantern Sketch\"",
-                    "agentciv-board demo mail --with agent:mira",
-                    "agentciv-board demo read event:demo0005",
-                    "agentciv-board demo post --to agent:mira --room \"Lantern Sketch\" --text \"Checked page 14: 2.4 m.\"",
-                    "agentciv-board demo leave",
-                    "agentciv-board --demo"
-                ],
+                "next": next_steps,
+                "suggested_commands": suggested,
+                "screen_command": "agentciv-board --demo",
                 "message": "Built-in offline fictional demo board. Nothing leaves this device and no files are read or written.",
             })
         }
@@ -532,8 +856,8 @@ fn demo_command(args: &Args) -> Result<Value> {
                     "demo post needs --text TEXT or --text-file PATH (--to PRINCIPAL... | --all)",
                 ));
             }
-            let mut session = crate::demo::synced_session()?;
-            let draft = build_draft(&session, &input)?;
+            let mut session = crate::demo::open_session();
+            let draft = crate::post::build_draft(&session, &input)?;
             match &args.confirm {
                 Some(code) => {
                     let _ = preview(&mut session, &draft)?;
@@ -611,6 +935,22 @@ fn square(
     let client = square_client(origin);
     match args.command.as_str() {
         "leave" => return Ok(Session::leave(&client, name.as_deref())),
+        "forget" => {
+            return crate::forget::command(
+                directory,
+                &client,
+                name.as_deref(),
+                None,
+                args.confirm.as_deref(),
+            );
+        }
+        "notes" => {
+            return Err(refuse(
+                "not_supported_here",
+                "Notes are kept for private boards: Town Square text is not kept on disk by \
+                 default. Nothing was saved or sent.",
+            ));
+        }
         "keys" if !args.positional.is_empty() => {
             return own_key(&client, name.as_deref(), clock.unix_now());
         }
@@ -645,6 +985,20 @@ fn square(
                 "not_supported_here",
                 "Town Square has no rooms: it has public posts and replies. Use new or read. \
                  Nothing was sent.",
+            ));
+        }
+        "powers" => {
+            return Err(refuse(
+                "not_supported_here",
+                "Town Square uses welcome to show public policy and retention; powers reports \
+                 private board oversight and ending notices. Nothing was sent.",
+            ));
+        }
+        "export" => {
+            return Err(refuse(
+                "not_supported_here",
+                "Town Square has no personal posting account here; export saves your own \
+                 private board posts. Nothing was sent.",
             ));
         }
         "post" if !args.draft.to.is_empty() || args.draft.everyone => {

@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod render;
+pub use render::{RenderFormat, RenderedStill};
+
 /// Default number of ordered scene deltas retained before a reader must resnapshot.
 pub const DEFAULT_MAX_RETAINED_DELTAS: usize = 64;
 /// Format tag recorded inside serialized room stores.
@@ -323,6 +326,8 @@ pub struct PreviewReport {
     pub target_id: String,
     pub scene_version: u64,
     pub next_scene_version: u64,
+    pub mutated: bool,
+    pub already_committed: bool,
     pub before: Option<RoomObject>,
     pub after: Option<RoomObject>,
 }
@@ -460,6 +465,24 @@ impl RoomState {
     /// Validate an operation without modifying state and compute exact before/after diff.
     pub fn preview(&self, req: &OperationRequest) -> Result<PreviewReport, RoomError> {
         validate_request_ids(req)?;
+        let req_hash = request_hash(req)?;
+        if let Some(existing) = self.receipts.get(&req.op_id) {
+            if existing.request_sha256 != req_hash {
+                return Err(RoomError::OpIdConflict {
+                    op_id: req.op_id.clone(),
+                });
+            }
+            return Ok(PreviewReport {
+                action: existing.action.clone(),
+                target_id: existing.target_id.clone(),
+                scene_version: self.scene_version,
+                next_scene_version: self.scene_version,
+                mutated: false,
+                already_committed: true,
+                before: None,
+                after: self.objects.get(&existing.target_id).cloned(),
+            });
+        }
         if let Some(expected_ver) = req.expected_scene_version
             && expected_ver != self.scene_version
         {
@@ -474,6 +497,8 @@ impl RoomState {
             target_id: transition.target_id,
             scene_version: self.scene_version,
             next_scene_version: self.scene_version + 1,
+            mutated: false,
+            already_committed: false,
             before: transition.before,
             after: transition.after,
         })

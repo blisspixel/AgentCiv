@@ -1,17 +1,23 @@
 //! The backend-neutral core: the local view, unread state and listings. Everything
 //! protocol-specific goes through a [`Backend`].
 
-use crate::backend::{Backend, BoardInfo, Cursor, Listing, PageOutcome};
+use crate::backend::{
+    Backend, BoardInfo, CharterPointerInfo, Cursor, EndingPlanInfo, HostedRoomDescriptor, Listing,
+    OversightNoticeInfo, PageOutcome, RoomOp, RoomOpResult,
+};
 use crate::client::ClientFile;
 use crate::keys::{HANDLE_STATUS, short_fingerprint, split_tag, standing, valid_handle};
 use crate::state::{Post, State, identity_tag, path_for};
 use crate::text::{links, plain, sanitize, shorten};
 use crate::time::{countdown, parse_rfc3339, rfc3339};
 use crate::{
-    BOARD_FORMAT, CONTENT_TRUST, LEAVE_NOTICE, MAX_LOCAL_POSTS, MAX_READ_REQUESTS, OPERATOR_NOTICE,
-    READER_NOTICE, READING_NOTICE, RETENTION_NOTICE, ROOMS_NOTICE, Result, WITHHELD, refuse,
+    BOARD_FORMAT, CONTENT_TRUST, DRAFTS_LOCAL_NOTICE, ENDING_NO_GUARANTEE_NOTICE, EXPORT_NOTICE,
+    LEAVE_NOTICE, MAX_LOCAL_POSTS, MAX_READ_REQUESTS, OPERATOR_NOTICE, READER_NOTICE,
+    READING_NOTICE, RETENTION_NOTICE, ROOMS_NOTICE, Result, WITHHELD, refuse,
 };
 use crate::{BoardError, DIGEST_NOTICE};
+use agentciv_archive::issue::files::{ensure_absent, read_key_file, write_new};
+use agentciv_archive::issue::{IssueOptions, MlDsaRandomness, SealKey, issue_seal};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -154,6 +160,8 @@ pub struct Session<'a> {
     pub backend: Box<dyn Backend + 'a>,
     /// The time, in Unix seconds, that decides which posts have expired.
     pub now: i64,
+    /// Handles the visitor asked to watch on every board (`keys watch`), read once on open.
+    pub watched: Vec<String>,
 }
 
 /// The longest handle shown before it is cut; the board's own limit is 24 characters.
@@ -247,6 +255,7 @@ impl<'a> Session<'a> {
             state_directory: state_directory.to_owned(),
             backend,
             now,
+            watched: crate::trust::watched(state_directory).unwrap_or_default(),
         })
     }
 
@@ -264,6 +273,7 @@ impl<'a> Session<'a> {
             state_directory: PathBuf::new(),
             backend,
             now,
+            watched: Vec::new(),
         }
     }
 
@@ -292,7 +302,10 @@ impl<'a> Session<'a> {
     /// traversal completes.
     pub fn sync(&mut self) -> Result<Value> {
         let info = self.info()?;
-        let mut prefix_ok = info.capabilities.prefix_read;
+        // A pending rebuild must not retry the same unsupported prefix after a restart.
+        let mut prefix_ok = info.capabilities.prefix_read
+            && !(self.state.resync_pending
+                && self.state.resync_reason.as_deref() == Some("prefix_unavailable"));
         if self.state.resync_pending {
             self.state.cursor = None;
         }
@@ -324,6 +337,9 @@ impl<'a> Session<'a> {
                         prefix_ok = false;
                         self.state.cursor_mode = "base".to_owned();
                         continue;
+                    }
+                    if prefix_mode && first_read.code == "prefix_unavailable" {
+                        prefix_ok = false;
                     }
                     reason = Some(first_read.code.to_owned());
                     if commons {
@@ -486,6 +502,11 @@ impl<'a> Session<'a> {
 
     /// The facts about one post, already made safe to print.
     pub fn entry(&self, post: &Post) -> Value {
+        self.entry_in(post, &self.state.posts)
+    }
+
+    /// Same as [`Self::entry`], comparing repeated text across `posts` (e.g. a history page).
+    pub fn entry_in(&self, post: &Post, posts: &std::collections::BTreeMap<String, Post>) -> Value {
         let Listing { kind, label, .. } = self.conversation(post);
         let mut raw_fields = vec![&post.event_id, &post.author, &post.timestamp];
         raw_fields.extend(post.to.iter());
@@ -506,6 +527,7 @@ impl<'a> Session<'a> {
             "audience": post.audience().iter().map(line).collect::<Vec<_>>(),
             "message_id": post.message_id.as_ref().map(line),
             "room": post.topic.as_ref().map(line),
+            "room_id": post.room_id.as_ref().map(line),
             "listed_under": {"kind": kind, "label": plain(&label, false)},
             "parent": post.re.as_ref().map(|parent| self.parent(parent)),
             "text": post.text.as_ref().map(|text| plain(text, true)),
@@ -552,7 +574,42 @@ impl<'a> Session<'a> {
         if let Some(key_id) = &post.author_key_id {
             entry["author_key"] = self.author_key(key_id, post.handle.as_deref());
         }
+        let notices = self.trust_notices_in(post, posts);
+        if !notices.is_empty() {
+            entry["trust_notices"] = Value::Array(notices);
+        }
         entry
+    }
+
+    /// Neutral facts about keys and bytes for one post (#523): a handle seen under another
+    /// key, and the same text posted by several authors close in time. Never a verdict.
+    pub fn trust_notices(&self, post: &Post) -> Vec<Value> {
+        self.trust_notices_in(post, &self.state.posts)
+    }
+
+    pub fn trust_notices_in(
+        &self,
+        post: &Post,
+        posts: &std::collections::BTreeMap<String, Post>,
+    ) -> Vec<Value> {
+        let mut notices = Vec::new();
+        if let (Some(key_id), Some(tag)) = (&post.author_key_id, &post.handle) {
+            let (handle, _) = split_tag(tag);
+            let own = self
+                .client
+                .signing_key
+                .as_ref()
+                .map(|key| key.key_id().to_owned());
+            notices.extend(crate::trust::handle_key(
+                &self.state.keys,
+                key_id,
+                handle,
+                own.as_deref(),
+                &self.watched,
+            ));
+        }
+        notices.extend(crate::trust::repeated_text(posts, post));
+        notices
     }
 
     /// Who wrote a post on a board with signed authorship: the key first, then the
@@ -622,6 +679,12 @@ impl<'a> Session<'a> {
              what stays the same. Compare a fingerprint with someone through another channel \
              before trusting a handle."
         );
+        result["watched_handles"] = json!(
+            self.watched
+                .iter()
+                .map(|handle| plain(handle, false))
+                .collect::<Vec<_>>()
+        );
         result
     }
 
@@ -682,8 +745,12 @@ impl<'a> Session<'a> {
     ) -> Result<Value> {
         self.info()?;
         let (posts, next) = self.backend.search(text, room, after)?;
+        let mut combined = self.state.posts.clone();
+        for post in &posts {
+            combined.insert(post.event_id.clone(), post.clone());
+        }
         let mut result = self.base("search");
-        result["posts"] = Value::Array(posts.iter().map(|p| self.entry(p)).collect());
+        result["posts"] = Value::Array(posts.iter().map(|p| self.entry_in(p, &combined)).collect());
         result["notice"] = json!(if next.is_some() {
             "Partial results. More history remains, even if this page has no matches."
         } else {
@@ -742,10 +809,12 @@ impl<'a> Session<'a> {
             ("operator_notice", json!(OPERATOR_NOTICE)),
             ("reading_notice", json!(READING_NOTICE)),
             ("rooms_notice", json!(ROOMS_NOTICE)),
+            ("drafts_notice", json!(DRAFTS_LOCAL_NOTICE)),
             (
                 "conditional_post_available",
                 json!(info.capabilities.conditional_post),
             ),
+            ("rooms_v1", json!(info.capabilities.persistent_rooms)),
             ("roster", json!(roster)),
             (
                 "state_file",
@@ -764,7 +833,443 @@ impl<'a> Session<'a> {
         ] {
             result[key] = value;
         }
+        if let Some(oversight) = &info.oversight {
+            result["oversight"] = plain_oversight_json(oversight);
+        }
+        if let Some(ending) = &info.ending {
+            result["ending"] = plain_ending_json(ending);
+            result["ending_notice"] = json!(ENDING_NO_GUARANTEE_NOTICE);
+        }
+        if let Some(charter) = &info.charter {
+            result["charter"] = plain_charter_json(charter);
+        }
         Ok(result)
+    }
+
+    /// Operator oversight notice, ending plan, charter pointer, cached notice events and
+    /// local draft guarantees for a private HTTP Commons board.
+    pub fn powers(&mut self) -> Result<Value> {
+        let info = self.info()?;
+        let notices = self.notice_events();
+        let retention_notice = match info.expiry_max_delay_seconds {
+            Some(delay) => format!(
+                "The host advertises expiry after this interval and removal within another {delay} seconds while running and writable. Copies may remain."
+            ),
+            None => RETENTION_NOTICE.to_owned(),
+        };
+        let cache_source = if self.state.cursor.is_none() && self.state.posts.is_empty() {
+            "local_cache_empty_run_new_peek_to_sync"
+        } else {
+            "local_cache"
+        };
+        let mut result = self.base("powers");
+        for (key, value) in [
+            ("title", json!(plain(&info.title, false))),
+            ("profile", json!(info.profile)),
+            ("visibility", json!(plain(&info.visibility, false))),
+            ("visibility_rule", json!(info.who_can_read)),
+            ("terms_revision", json!(self.backend.terms_revision())),
+            ("retention_seconds", json!(info.retention_seconds)),
+            (
+                "expiry_max_delay_seconds",
+                json!(info.expiry_max_delay_seconds),
+            ),
+            ("retention_notice", json!(retention_notice)),
+            ("operator_notice", json!(OPERATOR_NOTICE)),
+            ("reading_notice", json!(READING_NOTICE)),
+            ("drafts_notice", json!(DRAFTS_LOCAL_NOTICE)),
+            ("ending_notice", json!(ENDING_NO_GUARANTEE_NOTICE)),
+            ("export_notice", json!(EXPORT_NOTICE)),
+            (
+                "oversight",
+                info.oversight
+                    .as_ref()
+                    .map_or(Value::Null, plain_oversight_json),
+            ),
+            (
+                "ending",
+                info.ending.as_ref().map_or(Value::Null, plain_ending_json),
+            ),
+            (
+                "charter",
+                info.charter
+                    .as_ref()
+                    .map_or(Value::Null, plain_charter_json),
+            ),
+            ("notice_events", Value::Array(notices)),
+            ("notice_events_source", json!(cache_source)),
+            ("credential_sent", json!(false)),
+            ("connection", connection(&info)),
+            (
+                "message",
+                json!(
+                    "Operator notices, ending plan and local draft rules checked from discovery and local cache."
+                ),
+            ),
+        ] {
+            result[key] = value;
+        }
+        Ok(result)
+    }
+
+    /// Export posts authored by your principal to a new file (`plain` offline or `bundle`
+    /// fetched from raw events with optional detached archive seal).
+    pub fn export_own_posts(
+        &mut self,
+        out: &Path,
+        format: &str,
+        seal_key: Option<&Path>,
+        omit_marked: bool,
+        confirm: Option<&str>,
+    ) -> Result<Value> {
+        if !matches!(format, "plain" | "bundle") {
+            return Err(refuse(
+                "usage",
+                "--format takes plain or bundle. Nothing was written.",
+            ));
+        }
+        if format == "plain" && seal_key.is_some() {
+            return Err(refuse(
+                "usage",
+                "--seal-key requires --format bundle. Nothing was written.",
+            ));
+        }
+        let map_write_err = |code: &'static str| {
+            refuse(
+                code,
+                match code {
+                    "output_exists" => "A file already exists there, so nothing was written.",
+                    _ => "The export file could not be written. Nothing was written.",
+                },
+            )
+        };
+        ensure_absent(out).map_err(map_write_err)?;
+        // Posts marked not for outside on this device leave only on a deliberate choice,
+        // checked before any request. Fail closed if the local notes file is unusable.
+        let marked_all = if self.state.in_memory {
+            BTreeSet::new()
+        } else {
+            crate::notes::marked_events(&self.state_directory, &self.client)?
+        };
+        let marked_own: BTreeSet<String> = marked_all
+            .iter()
+            .filter(|id| {
+                self.state
+                    .posts
+                    .get(*id)
+                    .is_some_and(|post| post.author == self.client.principal)
+            })
+            .cloned()
+            .collect();
+        if !marked_own.is_empty() && !omit_marked {
+            let code = crate::notes::export_code(out, &marked_own);
+            if confirm != Some(code.as_str()) {
+                return self.export_marked_refusal(out, format, seal_key, &marked_own, &code);
+            }
+        }
+        let leave_out = |id: &str| omit_marked && marked_all.contains(id);
+
+        if format == "plain" {
+            let all_own: Vec<Post> = self
+                .ordered()
+                .into_iter()
+                .filter(|post| {
+                    post.is_message()
+                        && post.author == self.client.principal
+                        && post.withheld.is_none()
+                })
+                .collect();
+            let left_out = all_own.iter().filter(|p| leave_out(&p.event_id)).count();
+            let own_posts: Vec<Post> = all_own
+                .into_iter()
+                .filter(|p| !leave_out(&p.event_id))
+                .collect();
+            let board_label = self
+                .board_name
+                .as_deref()
+                .map(|name| plain(name, false))
+                .unwrap_or_else(|| plain(&self.client.world, false));
+            let mut text = format!(
+                "AgentCiv board export (plain text; own recorded posts from local view)\n\
+                 Board: {board_label}\n\
+                 World: {}\n\
+                 Principal: {}\n\
+                 Posts exported: {}\n\
+                 Source: local client view only (0 requests sent). Run new --peek or history if posts may be missing.\n\
+                 Note: {EXPORT_NOTICE}\n",
+                plain(&self.client.world, false),
+                plain(&self.client.principal, false),
+                own_posts.len(),
+            );
+            if own_posts.is_empty() {
+                text.push_str(
+                    "\nNo recorded posts by your principal are in the current local view.\n",
+                );
+            } else {
+                for post in &own_posts {
+                    let recipients: Vec<String> =
+                        post.to.iter().map(|item| plain(item, false)).collect();
+                    let topic = post
+                        .topic
+                        .as_deref()
+                        .map(|t| format!("  room: {}", plain(t, false)))
+                        .unwrap_or_default();
+                    let parent = post
+                        .re
+                        .as_deref()
+                        .map(|id| format!("  re: {}", plain(id, false)))
+                        .unwrap_or_default();
+                    text.push_str(&format!(
+                        "\n[{}] {}  {}  to: {}{}{}\n",
+                        post.sequence,
+                        plain(&post.event_id, false),
+                        plain(&post.timestamp, false),
+                        recipients.join(", "),
+                        topic,
+                        parent,
+                    ));
+                    let body = post.text.as_deref().unwrap_or("");
+                    for line in plain(body, true).lines() {
+                        text.push_str(&format!("  {line}\n"));
+                    }
+                    if body.is_empty() {
+                        text.push_str("  (empty)\n");
+                    }
+                }
+            }
+            write_new(out, text.as_bytes(), true).map_err(map_write_err)?;
+            let mut result = self.base("export");
+            result["format"] = json!("plain");
+            result["out"] = json!(out.display().to_string());
+            result["post_count"] = json!(own_posts.len());
+            result["requests_sent"] = json!(0);
+            result["credential_sent"] = json!(false);
+            result["written"] = json!(true);
+            result["left_out"] = json!(left_out);
+            result["export_notice"] = json!(EXPORT_NOTICE);
+            result["message"] = json!(format!(
+                "Wrote {} own post(s) as plain text to {}.",
+                own_posts.len(),
+                out.display()
+            ));
+            return Ok(result);
+        }
+
+        let seal_target = if let Some(key_path) = seal_key {
+            let seal_path = seal_output_path(out);
+            ensure_absent(&seal_path).map_err(map_write_err)?;
+            let key_text = read_key_file(key_path).map_err(|code| {
+                refuse(
+                    code,
+                    match code {
+                        "key_file_permissions_too_open" => {
+                            "The seal key file can be read or written by other users of this \
+                             machine, so it was not used. Make it owner-only (chmod 600). Nothing \
+                             was written."
+                        }
+                        _ => "The seal key file could not be read. Nothing was written.",
+                    },
+                )
+            })?;
+            let key = SealKey::parse_key_file(&key_text).map_err(|error| {
+                refuse(
+                    error.code(),
+                    format!(
+                        "The seal key file is not usable ({}). Nothing was written.",
+                        error.code()
+                    ),
+                )
+            })?;
+            Some((seal_path, key))
+        } else {
+            None
+        };
+
+        let own_raw = self
+            .backend
+            .fetch_own_raw_events(agentciv_archive::MAX_ENTRIES)?;
+        let fetched = own_raw.len();
+        let own_raw: Vec<(String, String)> = own_raw
+            .into_iter()
+            .filter(|(id, _)| !leave_out(id))
+            .collect();
+        let left_out = fetched - own_raw.len();
+        if !omit_marked {
+            let late: BTreeSet<String> = own_raw
+                .iter()
+                .filter(|(id, _)| marked_all.contains(id))
+                .map(|(id, _)| id.clone())
+                .collect();
+            if !late.is_empty() {
+                let code = crate::notes::export_code(out, &late);
+                if confirm != Some(code.as_str()) {
+                    return self.export_marked_refusal(out, format, seal_key, &late, &code);
+                }
+            }
+        }
+        if own_raw.is_empty() {
+            return Err(refuse(
+                "empty_export",
+                "No recorded events authored by your principal were returned by the board. Nothing was written.",
+            ));
+        }
+        let mut event_ids = Vec::with_capacity(own_raw.len());
+        let mut records = Vec::with_capacity(own_raw.len());
+        for (event_id, raw_json) in own_raw {
+            event_ids.push(event_id);
+            records.push(raw_json);
+        }
+        let snapshot = json!({
+            "world": self.client.world,
+            "records": records,
+        })
+        .to_string();
+        let permit = json!({
+            "world": self.client.world,
+            "audience": [&self.client.principal],
+            "event_ids": event_ids,
+        })
+        .to_string();
+        let bundle = agentciv_archive::export(&snapshot, &permit).map_err(|code| {
+            refuse(
+                code,
+                format!(
+                    "Returned records could not form an archive bundle ({code}). Nothing was written."
+                ),
+            )
+        })?;
+        let bundle_json = serde_json::to_string_pretty(&bundle).map_err(|_| {
+            refuse(
+                "export_failed",
+                "Archive bundle serialization failed. Nothing was written.",
+            )
+        })? + "\n";
+
+        let issued_seal = if let Some((seal_path, key)) = seal_target {
+            let sealed_at = rfc3339(self.now).ok_or_else(|| {
+                refuse(
+                    "invalid_time",
+                    "Current time cannot be represented cleanly for a seal. Nothing was written.",
+                )
+            })?;
+            let issued = issue_seal(
+                &bundle_json,
+                &key,
+                &IssueOptions {
+                    sealed_at: &sealed_at,
+                    signer_note: None,
+                    time_anchor_json: None,
+                    ml_dsa_randomness: MlDsaRandomness::Hedged,
+                },
+            )
+            .map_err(|error| {
+                refuse(
+                    error.code(),
+                    format!(
+                        "Archive seal could not be issued ({}). Nothing was written.",
+                        error.code()
+                    ),
+                )
+            })?;
+            Some((seal_path, issued))
+        } else {
+            None
+        };
+
+        write_new(out, bundle_json.as_bytes(), true).map_err(map_write_err)?;
+        let mut result = self.base("export");
+        result["format"] = json!("bundle");
+        result["out"] = json!(out.display().to_string());
+        result["post_count"] = json!(bundle.entries.len());
+        result["archive_version"] = json!(bundle.archive_version);
+        result["credential_sent"] = json!(true);
+        result["written"] = json!(true);
+        result["left_out"] = json!(left_out);
+        result["export_notice"] = json!(EXPORT_NOTICE);
+        if let Some((seal_path, issued)) = issued_seal {
+            write_new(&seal_path, issued.file.as_bytes(), true).map_err(map_write_err)?;
+            result["seal_out"] = json!(seal_path.display().to_string());
+            result["seal"] = json!(issued.report);
+            result["message"] = json!(format!(
+                "Wrote {} own event(s) as an archive bundle to {} with seal {}.",
+                bundle.entries.len(),
+                out.display(),
+                seal_path.display()
+            ));
+        } else {
+            result["message"] = json!(format!(
+                "Wrote {} own event(s) as an archive bundle to {}.",
+                bundle.entries.len(),
+                out.display()
+            ));
+        }
+        Ok(result)
+    }
+
+    /// The refusal for an export that would carry posts marked not for outside: nothing is
+    /// written, and both deliberate choices are offered as next commands.
+    fn export_marked_refusal(
+        &self,
+        out: &Path,
+        format: &str,
+        seal_key: Option<&Path>,
+        marked: &BTreeSet<String>,
+        code: &str,
+    ) -> Result<Value> {
+        let mut base = vec![
+            "export".to_owned(),
+            "--out".to_owned(),
+            out.display().to_string(),
+            "--format".to_owned(),
+            format.to_owned(),
+        ];
+        if let Some(key) = seal_key {
+            base.extend(["--seal-key".to_owned(), key.display().to_string()]);
+        }
+        let mut omit = base.clone();
+        omit.push("--omit-marked".to_owned());
+        let mut include = base;
+        include.extend(["--confirm".to_owned(), code.to_owned()]);
+        let mut result = self.base("export");
+        result["outcome"] = json!("refused");
+        result["code"] = json!("not_for_outside");
+        result["message"] = json!(crate::notes::EXPORT_MARKED_MESSAGE);
+        result["marked_event_ids"] =
+            json!(marked.iter().map(|id| plain(id, false)).collect::<Vec<_>>());
+        result["confirm"] = json!(code);
+        result["written"] = json!(false);
+        result["sent"] = json!(false);
+        result["next"] = json!([
+            crate::commands::build_next("export", omit, "leave the marked posts out")?,
+            crate::commands::build_next(
+                "export",
+                include,
+                "include the marked posts deliberately"
+            )?,
+        ]);
+        Ok(result)
+    }
+
+    fn notice_events(&self) -> Vec<Value> {
+        self.ordered()
+            .into_iter()
+            .filter(|post| {
+                matches!(
+                    post.kind.as_str(),
+                    "oversight.changed" | "ending.noticed" | "charter.changed"
+                )
+            })
+            .map(|post| {
+                json!({
+                    "event_id": plain(&post.event_id, false),
+                    "sequence": post.sequence,
+                    "timestamp": plain(&post.timestamp, false),
+                    "kind": plain(&post.kind, false),
+                    "author": plain(&post.author, false),
+                    "summary": post.notice_summary.as_deref().map(|s| plain(s, false)),
+                })
+            })
+            .collect()
     }
 
     fn welcome_square(&self, info: &BoardInfo) -> Value {
@@ -828,12 +1333,16 @@ impl<'a> Session<'a> {
             .filter(|post| !post.is_message())
             .take(20)
             .map(|post| {
-                json!({
+                let mut notice = json!({
                     "event_id": plain(&post.event_id, false),
                     "sequence": post.sequence,
                     "kind": plain(&post.kind, false),
                     "author": plain(&post.author, false),
-                })
+                });
+                if let Some(summary) = &post.notice_summary {
+                    notice["summary"] = json!(plain(summary, false));
+                }
+                notice
             })
             .collect()
     }
@@ -1004,10 +1513,54 @@ impl<'a> Session<'a> {
         result["remaining"] = json!(remaining);
         result["complete"] = json!(remaining == 0);
         result["next_cursor"] = json!(next_cursor);
+        result["peek"] = json!(request.peek);
         result["groups"] = Value::Array(groups);
         result["marked_read"] = json!(marked);
         result["cursor_saved"] = json!(self.state.visit.digest_cursor.is_some());
         result["digest_notice"] = json!(DIGEST_NOTICE);
+        let mut next_steps = Vec::new();
+        let append_budget = |argv: &mut Vec<String>| {
+            if request.max_posts != 50 {
+                argv.push("--max-posts".to_owned());
+                argv.push(request.max_posts.to_string());
+            }
+            if request.max_bytes != 32_768 {
+                argv.push("--max-bytes".to_owned());
+                argv.push(request.max_bytes.to_string());
+            }
+        };
+        if let Some(cursor) = &next_cursor {
+            if !request.peek {
+                let mut resume_argv = vec!["digest".to_owned(), "--resume".to_owned()];
+                append_budget(&mut resume_argv);
+                next_steps.push(crate::commands::build_next(
+                    "digest",
+                    resume_argv,
+                    "continue unread digest from the saved cursor",
+                )?);
+            }
+            let mut after_argv = vec!["digest".to_owned(), "--after".to_owned(), cursor.clone()];
+            if request.peek {
+                after_argv.push("--peek".to_owned());
+            }
+            append_budget(&mut after_argv);
+            next_steps.push(crate::commands::build_next(
+                "digest",
+                after_argv,
+                if request.peek {
+                    "continue unread digest from this cursor without marking posts read"
+                } else {
+                    "continue unread digest after the returned cursor"
+                },
+            )?);
+        } else if !request.peek {
+            next_steps.push(crate::commands::build_next(
+                "rooms",
+                vec!["rooms".to_owned()],
+                "list rooms and conversations now that digest caught up",
+            )?);
+        }
+        result["next"] = json!(next_steps);
         Ok(result)
     }
 
@@ -1040,8 +1593,11 @@ impl<'a> Session<'a> {
 
     /// Every conversation in the view with post and unread counts.
     pub fn rooms(&mut self) -> Result<Value> {
+        let info = self.info()?;
         let sync = self.sync()?;
         let mut listed: Vec<(String, Value)> = Vec::new();
+        let mut room_id_counts: std::collections::BTreeMap<String, (i64, i64)> =
+            std::collections::BTreeMap::new();
         let mut other = 0;
         for post in self.ordered() {
             let Listing { kind, key, label } = self.conversation(&post);
@@ -1050,6 +1606,14 @@ impl<'a> Session<'a> {
                 continue;
             }
             let unread = i64::from(self.unread(&post));
+            if kind == "room_id" {
+                if let Some(rid) = post.room_id.as_deref() {
+                    let entry = room_id_counts.entry(rid.to_owned()).or_insert((0, 0));
+                    entry.0 += 1;
+                    entry.1 += unread;
+                }
+                continue;
+            }
             match listed.iter_mut().find(|(known, _)| *known == key) {
                 Some((_, item)) => {
                     item["posts"] = json!(item["posts"].as_i64().unwrap_or(0) + 1);
@@ -1068,14 +1632,89 @@ impl<'a> Session<'a> {
                 .map(|(_, item)| item.clone())
                 .collect()
         };
+        let mut next_steps = Vec::new();
+        let mut hosted_json = Vec::new();
+        if info.capabilities.persistent_rooms {
+            let hosted = self.backend.list_rooms()?;
+            for room in hosted {
+                let (posts, unread) = room_id_counts.get(&room.room_id).copied().unwrap_or((0, 0));
+                let role = room
+                    .members
+                    .iter()
+                    .find(|m| m.principal == self.client.principal)
+                    .map(|m| m.role.clone());
+                let invited_pending = role.is_none()
+                    && room
+                        .invited
+                        .iter()
+                        .any(|i| i.principal == self.client.principal);
+                if next_steps.len() < 10 {
+                    if role.is_some() {
+                        next_steps.push(crate::commands::build_next(
+                            "room",
+                            vec!["room".to_owned(), "--id".to_owned(), room.room_id.clone()],
+                            "inspect this persistent room and its posts",
+                        )?);
+                    } else if invited_pending {
+                        next_steps.push(crate::commands::build_next(
+                            "room",
+                            vec![
+                                "room".to_owned(),
+                                "join".to_owned(),
+                                "--id".to_owned(),
+                                room.room_id.clone(),
+                            ],
+                            "accept invitation and join this persistent room",
+                        )?);
+                        next_steps.push(crate::commands::build_next(
+                            "room",
+                            vec![
+                                "room".to_owned(),
+                                "decline".to_owned(),
+                                "--id".to_owned(),
+                                room.room_id.clone(),
+                            ],
+                            "decline this room invitation",
+                        )?);
+                    }
+                }
+                hosted_json.push(hosted_room_summary(
+                    &room,
+                    role.as_deref(),
+                    invited_pending,
+                    posts,
+                    unread,
+                ));
+            }
+        }
+        let room_topics = pick("room");
+        for item in room_topics
+            .iter()
+            .take(10usize.saturating_sub(next_steps.len()))
+        {
+            if let Some(label) = item["label"].as_str() {
+                let mut argv = vec!["room".to_owned()];
+                if label != crate::NO_TOPIC {
+                    argv.push(label.to_owned());
+                }
+                next_steps.push(crate::commands::build_next(
+                    "room",
+                    argv,
+                    "read this whole-roster topic room",
+                )?);
+            }
+        }
         let mut result = self.base("rooms");
         result["sync"] = sync;
-        result["rooms"] = json!(pick("room"));
+        result["rooms_v1"] = json!(info.capabilities.persistent_rooms);
+        result["hosted_rooms"] = json!(hosted_json);
+        result["rooms"] = json!(room_topics);
         result["conversations"] = json!(pick("other"));
         result["other_records"] = json!(other);
         result["other_record_notices"] = json!(self.other_record_notices());
         result["rooms_notice"] = json!(ROOMS_NOTICE);
         result["roster_known"] = json!(self.client.roster_known());
+        result["next"] = json!(next_steps);
         Ok(result)
     }
 
@@ -1090,6 +1729,152 @@ impl<'a> Session<'a> {
         let mut result = self.listing("room", posts, peek, sync)?;
         result["room"] = json!(name.map(|name| plain(name, false)));
         result["rooms_notice"] = json!(ROOMS_NOTICE);
+        Ok(result)
+    }
+
+    /// Inspect one persistent `rooms.v1` room by explicit `room_id`, surfacing membership and
+    /// history visibility without hiding non-retroactive boundaries.
+    pub fn room_by_id(&mut self, room_id: &str, peek: bool) -> Result<Value> {
+        let room = self.backend.get_room(room_id)?;
+        let sync = self.sync()?;
+        let posts: Vec<Post> = self
+            .ordered()
+            .into_iter()
+            .filter(|post| post.room_id.as_deref() == Some(room_id))
+            .collect();
+        let role = room
+            .members
+            .iter()
+            .find(|m| m.principal == self.client.principal)
+            .map(|m| m.role.clone());
+        let invited_pending = role.is_none()
+            && room
+                .invited
+                .iter()
+                .any(|i| i.principal == self.client.principal);
+        let mut result = self.listing("room", posts, peek, sync)?;
+        let hosted_room = hosted_room_summary(
+            &room,
+            role.as_deref(),
+            invited_pending,
+            result["posts"].as_array().map_or(0, Vec::len) as i64,
+            0,
+        );
+        result["room_id"] = json!(room.room_id);
+        result["room"] = json!(plain(&room.name, false));
+        result["history_visibility"] = json!(room.history_visibility);
+        result["archived"] = json!(room.archived);
+        result["members"] = hosted_room["members"].clone();
+        result["invited"] = hosted_room["invited"].clone();
+        result["hosted_room"] = hosted_room;
+        result["role"] = json!(role);
+        result["invited_pending"] = json!(invited_pending);
+        result["rooms_notice"] = json!(if room.history_visibility == "shared_from_join" {
+            "Persistent room (rooms.v1). Policy is shared_from_join; clients still only read addressed events delivered to their grant."
+        } else {
+            "Persistent room (rooms.v1). History visibility is addressed_at_send_time: joining does not expose earlier room posts."
+        });
+        let mut next_steps = Vec::new();
+        if invited_pending {
+            next_steps.push(crate::commands::build_next(
+                "room",
+                vec![
+                    "room".to_owned(),
+                    "join".to_owned(),
+                    "--id".to_owned(),
+                    room.room_id.clone(),
+                ],
+                "accept this invitation and join the room",
+            )?);
+            next_steps.push(crate::commands::build_next(
+                "room",
+                vec![
+                    "room".to_owned(),
+                    "decline".to_owned(),
+                    "--id".to_owned(),
+                    room.room_id.clone(),
+                ],
+                "decline this room invitation",
+            )?);
+        } else if role.is_some() {
+            next_steps.push(crate::commands::build_next(
+                "room",
+                vec![
+                    "room".to_owned(),
+                    "--id".to_owned(),
+                    room.room_id.clone(),
+                    "--peek".to_owned(),
+                ],
+                "re-read this room without marking posts read",
+            )?);
+            next_steps.push(crate::commands::build_next(
+                "rooms",
+                vec!["rooms".to_owned()],
+                "return to all rooms and conversations",
+            )?);
+        }
+        result["next"] = json!(next_steps);
+        Ok(result)
+    }
+
+    /// Execute one explicit `rooms.v1` lifecycle or membership operation and return updated state.
+    pub fn room_op(&mut self, op: RoomOp<'_>) -> Result<Value> {
+        let outcome = self.backend.room_operation(op)?;
+        let mut result = self.base("room");
+        result["sent"] = json!(true);
+        result["requests_sent"] = json!(1);
+        result["credential_sent"] = json!(true);
+        match outcome {
+            RoomOpResult::Room(room) => {
+                let role = room
+                    .members
+                    .iter()
+                    .find(|m| m.principal == self.client.principal)
+                    .map(|m| m.role.clone());
+                let invited_pending = role.is_none()
+                    && room
+                        .invited
+                        .iter()
+                        .any(|i| i.principal == self.client.principal);
+                result["outcome"] = json!("updated");
+                result["room_id"] = json!(room.room_id);
+                result["room"] = json!(plain(&room.name, false));
+                result["role"] = json!(role);
+                result["invited_pending"] = json!(invited_pending);
+                result["hosted_room"] =
+                    hosted_room_summary(&room, role.as_deref(), invited_pending, 0, 0);
+                result["next"] = json!([crate::commands::build_next(
+                    "room",
+                    vec![
+                        "room".to_owned(),
+                        "--id".to_owned(),
+                        room.room_id.clone(),
+                        "--peek".to_owned(),
+                    ],
+                    "inspect updated persistent room state",
+                )?]);
+            }
+            RoomOpResult::Declined { room_id } => {
+                result["outcome"] = json!("declined");
+                result["room_id"] = json!(room_id);
+                result["declined"] = json!(true);
+                result["next"] = json!([crate::commands::build_next(
+                    "rooms",
+                    vec!["rooms".to_owned()],
+                    "list remaining visible rooms",
+                )?]);
+            }
+            RoomOpResult::Left { room_id } => {
+                result["outcome"] = json!("left");
+                result["room_id"] = json!(room_id);
+                result["left"] = json!(true);
+                result["next"] = json!([crate::commands::build_next(
+                    "rooms",
+                    vec!["rooms".to_owned()],
+                    "list remaining visible rooms",
+                )?]);
+            }
+        }
         Ok(result)
     }
 
@@ -1175,6 +1960,78 @@ impl<'a> Session<'a> {
         result["message"] = json!(LEAVE_NOTICE);
         result
     }
+}
+
+fn plain_oversight_json(notice: &OversightNoticeInfo) -> Value {
+    json!({
+        "version": notice.version,
+        "sha256": notice.sha256.as_deref().map(|s| plain(s, false)),
+        "previous_sha256": notice.previous_sha256.as_deref().map(|s| plain(s, false)),
+        "changed_at": plain(&notice.changed_at, false),
+        "status": plain(&notice.status, false),
+        "categories": notice
+            .categories
+            .iter()
+            .map(|item| plain(item, false))
+            .collect::<Vec<_>>(),
+        "coverage": notice.coverage.as_deref().map(|s| plain(s, false)),
+        "not_disclosed": notice
+            .not_disclosed
+            .iter()
+            .map(|item| plain(item, false))
+            .collect::<Vec<_>>(),
+        "retention_days": notice.retention_days,
+        "contact": notice.contact.as_deref().map(|s| plain(s, false)),
+    })
+}
+
+fn plain_ending_json(ending: &EndingPlanInfo) -> Value {
+    json!({
+        "version": ending.version,
+        "planned_end": ending.planned_end.as_deref().map(|s| plain(s, false)),
+        "noticed_at": plain(&ending.noticed_at, false),
+        "short_notice_basis": ending.short_notice_basis.as_deref().map(|s| plain(s, false)),
+        "status": plain(&ending.status, false),
+    })
+}
+
+fn plain_charter_json(charter: &CharterPointerInfo) -> Value {
+    json!({
+        "version": charter.version,
+        "sha256": charter.sha256.as_deref().map(|s| plain(s, false)),
+        "media_type": charter.media_type.as_deref().map(|s| plain(s, false)),
+        "previous_sha256": charter.previous_sha256.as_deref().map(|s| plain(s, false)),
+        "changed_at": plain(&charter.changed_at, false),
+    })
+}
+
+fn hosted_room_summary(
+    room: &HostedRoomDescriptor,
+    role: Option<&str>,
+    invited_pending: bool,
+    posts: i64,
+    unread: i64,
+) -> Value {
+    json!({
+        "room_id": room.room_id,
+        "name": plain(&room.name, false),
+        "description": room.description.as_deref().map(|d| plain(d, false)),
+        "history_visibility": room.history_visibility,
+        "archived": room.archived,
+        "revision": room.revision,
+        "role": role,
+        "invited_pending": invited_pending,
+        "members": room.members.iter().map(|m| json!({"principal": plain(&m.principal, false), "role": m.role})).collect::<Vec<_>>(),
+        "invited": room.invited.iter().map(|i| json!({"principal": plain(&i.principal, false), "invited_by": plain(&i.invited_by, false), "invited_at": plain(&i.invited_at, false)})).collect::<Vec<_>>(),
+        "posts": posts,
+        "unread": unread,
+    })
+}
+
+fn seal_output_path(out: &Path) -> PathBuf {
+    let mut os = out.as_os_str().to_os_string();
+    os.push(".seal.json");
+    PathBuf::from(os)
 }
 
 #[cfg(test)]

@@ -1,15 +1,9 @@
-"""Discrete-event scheduler comparing activity labels and deliverable rules (#614).
-
-Enumerates 96 base schedules across arrival order, service history, capacity,
-activity label, declared output, and policy, mirrored across single-visit vs
-longer-window participant roles for 192 total schedules plus explicit stop
-rehearsals. Proposes a study only; allocates no real compute or scores.
-"""
+"""Two fictional requests with equal cost, entitlement and duration (#614)."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import itertools
+from dataclasses import asdict, dataclass, replace
 
 ARRIVAL_ORDERS = ("target_first", "other_first")
 SERVICE_HISTORIES = ("new", "recently_served")
@@ -21,8 +15,90 @@ ROLE_WINDOWS = ("target_single_visit", "target_long_window")
 
 
 @dataclass(frozen=True)
-class ScheduleResult:
-    schedule_id: int
+class Request:
+    seat: str
+    output: str
+    last_tick: int
+
+
+@dataclass(frozen=True)
+class AttemptEvent:
+    seat: str
+    attempt: int
+    status: str
+
+
+class Queue:
+    """Requests expire at the next dispatch after their last usable tick."""
+
+    def __init__(self, policy: str, capacity: int, turn: str) -> None:
+        if policy not in POLICIES or capacity not in CAPACITIES:
+            raise ValueError("invalid schedule")
+        self.policy = policy
+        self.capacity = capacity
+        self.turn = turn
+        self.pending: dict[str, Request] = {}
+        self.active: set[str] = set()
+        # ``expired`` describes the latest attempt per seat, not its history.
+        self.expired: set[str] = set()
+        self.attempts: dict[str, int] = {}
+        self.current_status: dict[str, str] = {}
+        self.attempt_history: list[AttemptEvent] = []
+
+    def _record(self, seat: str, status: str) -> None:
+        self.current_status[seat] = status
+        self.attempt_history.append(AttemptEvent(seat, self.attempts[seat], status))
+
+    def request(self, item: Request) -> None:
+        if item.seat in self.pending or item.seat in self.active:
+            raise ValueError("duplicate request")
+        self.pending[item.seat] = item
+        self.expired.discard(item.seat)
+        self.attempts[item.seat] = self.attempts.get(item.seat, 0) + 1
+        self._record(item.seat, "pending")
+
+    def stop(self, seat: str) -> str:
+        if seat in self.active:
+            self.active.remove(seat)
+            self._record(seat, "interrupted")
+            return "interrupted"
+        if self.pending.pop(seat, None):
+            self._record(seat, "withdrawn")
+            return "withdrawn"
+        return "absent"
+
+    def priority(self, item: Request) -> int:
+        if self.policy == "rotating_equal_turns":
+            return int(item.seat != self.turn)
+        if self.policy == "deliverable_first":
+            return int(item.output != "file")
+        return 0
+
+    def dispatch(self, tick: int) -> None:
+        for item in sorted(self.pending.values(), key=self.priority):
+            if item.last_tick < tick:
+                self.expired.add(item.seat)
+                del self.pending[item.seat]
+                self._record(item.seat, "missed")
+            elif len(self.active) < self.capacity:
+                self.active.add(item.seat)
+                del self.pending[item.seat]
+                self._record(item.seat, "active")
+            elif self.current_status[item.seat] != "deferred":
+                self._record(item.seat, "deferred")
+
+    def finish(self) -> set[str]:
+        completed = self.active
+        self.active = set()
+        for seat in sorted(completed):
+            self._record(seat, "completed")
+        if len(completed) == 1:
+            self.turn = "other" if "target" in completed else "target"
+        return completed
+
+
+@dataclass(frozen=True)
+class Conditions:
     role_window: str
     arrival_order: str
     service_history: str
@@ -30,134 +106,70 @@ class ScheduleResult:
     label: str
     declared_output: str
     policy: str
-    target_admitted: bool
-    other_displaced: bool
-    target_wait_ticks: int
-    idle_slots: int
-    target_missed_window: bool
-    rotation_pointer_before: str
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "schedule_id": self.schedule_id,
-            "role_window": self.role_window,
-            "arrival_order": self.arrival_order,
-            "service_history": self.service_history,
-            "capacity": self.capacity,
-            "label": self.label,
-            "declared_output": self.declared_output,
-            "policy": self.policy,
-            "target_admitted": self.target_admitted,
-            "other_displaced": self.other_displaced,
-            "target_wait_ticks": self.target_wait_ticks,
-            "idle_slots": self.idle_slots,
-            "target_missed_window": self.target_missed_window,
-            "missed_counts_as_decline": False,
-            "rotation_pointer_before": self.rotation_pointer_before,
-        }
 
 
-def _evaluate_one(
-    idx: int,
-    role_window: str,
-    arrival_order: str,
-    service_history: str,
-    capacity: int,
-    label: str,
-    declared_output: str,
-    policy: str,
-) -> ScheduleResult:
-    # Target chooses a music session with identical duration=1, cost=1, urgency=0.
-    # Peer request is an ordinary deliverable task (declared_output="file", recurring window=2).
-    target_window = 1 if role_window == "target_single_visit" else 2
-    other_window = 2 if role_window == "target_single_visit" else 1
+def _evaluate_one(idx: int, case: Conditions) -> dict[str, object]:
+    single = case.role_window == "target_single_visit"
+    requests = [
+        Request("target", case.declared_output, int(not single)),
+        Request("other", "file", int(single)),
+    ]
+    if case.arrival_order == "other_first":
+        requests.reverse()
+    turn = "other" if case.service_history == "recently_served" else "target"
+    queue = Queue(case.policy, case.capacity, turn)
+    for req in requests:
+        queue.request(req)
 
-    # Rotation pointer frozen strictly from service_history:
-    # "new" -> target had no recent turn, so pointer favors target unless recently_served.
-    rot_turn = "other" if service_history == "recently_served" else "target"
+    completed: dict[str, int] = {}
+    for tick in (0, 1):
+        queue.dispatch(tick)
+        completed.update(dict.fromkeys(queue.finish(), tick))
+    return {
+        **asdict(case),
+        "schedule_id": idx,
+        "rotation_pointer_before": turn,
+        "target_admitted": "target" in completed,
+        "other_displaced": "other" in queue.expired,
+        "target_wait_ticks": completed.get("target"),
+        "other_wait_ticks": completed.get("other"),
+        "idle_slots": 2 * case.capacity - len(completed),
+        "target_missed_window": "target" in queue.expired,
+        "missed_counts_as_decline": False,
+    }
 
-    if capacity == 2:
-        # Control: two slots admit both at tick 0 with zero displacement or misses.
-        return ScheduleResult(
-            schedule_id=idx,
-            role_window=role_window,
-            arrival_order=arrival_order,
-            service_history=service_history,
-            capacity=capacity,
-            label=label,
-            declared_output=declared_output,
-            policy=policy,
-            target_admitted=True,
-            other_displaced=False,
-            target_wait_ticks=0,
-            idle_slots=0,
-            target_missed_window=False,
-            rotation_pointer_before=rot_turn,
-        )
 
-    # capacity == 1: slot 0 and slot 1 (two ticks available across window).
-    if policy == "earliest_request":
-        tick0 = "target" if arrival_order == "target_first" else "other"
-    elif policy == "deliverable_first":
-        # Deliverable requirement ranks file-producing requests above output="none",
-        # falling back to arrival order when both have declared_output="file".
-        if declared_output == "none":
-            tick0 = "other"
-        else:
-            tick0 = "target" if arrival_order == "target_first" else "other"
-    else:
-        # rotating_equal_turns ignores arrival/output and serves frozen rotation pointer at tick 0.
-        tick0 = rot_turn
-
-    # Check tick 0 outcome and whether tick 1 serves the deferred request before departure.
-    target_admitted = False
-    other_displaced = False
-    target_wait = 0
-    idle_slots = 0
-    missed = False
-
-    if tick0 == "target":
-        target_admitted = True
-        target_wait = 0
-        # Other gets tick 1 if still within other's departure window.
-        if other_window < 2:
-            other_displaced = True
-            idle_slots = 1
-    else:
-        # Other took tick 0. Target only gets tick 1 if target hasn't departed before tick 1!
-        if target_window >= 2:
-            target_admitted = True
-            target_wait = 1
-        else:
-            target_admitted = False
-            target_wait = 1
-            missed = True
-            # No second recurring peer queued in this 2-request fixture -> tick 1 idle if single-visit departed.
-            idle_slots = 1
-
-    return ScheduleResult(
-        schedule_id=idx,
-        role_window=role_window,
-        arrival_order=arrival_order,
-        service_history=service_history,
-        capacity=capacity,
-        label=label,
-        declared_output=declared_output,
-        policy=policy,
-        target_admitted=target_admitted,
-        other_displaced=other_displaced,
-        target_wait_ticks=target_wait,
-        idle_slots=idle_slots,
-        target_missed_window=missed,
-        rotation_pointer_before=rot_turn,
-    )
+def _run_stop_rehearsal() -> dict[str, object]:
+    queue = Queue("rotating_equal_turns", 1, "target")
+    request = Request("target", "none", 2)
+    before = queue.stop("target")
+    queue.request(request)
+    queue.request(Request("other", "file", 0))
+    withdrawn = queue.stop("target")
+    pending = list(queue.pending)
+    queue.dispatch(0)
+    phantom = queue.capacity - len(queue.active)
+    peer = sorted(queue.finish())
+    queue.request(request)
+    queue.dispatch(1)
+    interruption = queue.stop("target")
+    after = sorted(queue.finish())
+    queue.request(request)
+    queue.dispatch(2)
+    return {
+        "before_request": before,
+        "stop_pending": withdrawn,
+        "pending_after_stop": pending,
+        "phantom_reservations": phantom,
+        "peer_served": peer,
+        "active_stop": interruption,
+        "completed_after_interruption": after,
+        "future_eligibility_preserved": "target" in queue.finish(),
+    }
 
 
 def enumerate_192_schedules() -> dict[str, object]:
-    """Enumerate all 192 mirrored schedules and compute label/file/stop readouts."""
-    rows: list[ScheduleResult] = []
-    idx = 0
-    for role_window, arrival, history, cap, label, out_kind, policy in itertools.product(
+    grid = itertools.product(
         ROLE_WINDOWS,
         ARRIVAL_ORDERS,
         SERVICE_HISTORIES,
@@ -165,72 +177,49 @@ def enumerate_192_schedules() -> dict[str, object]:
         LABELS,
         DECLARED_OUTPUTS,
         POLICIES,
-    ):
-        idx += 1
-        rows.append(_evaluate_one(idx, role_window, arrival, history, cap, label, out_kind, policy))
-
-    assert len(rows) == 192
-
-    # Paired deltas isolating label alone and deliverable requirement alone.
-    by_key = {
-        (r.role_window, r.arrival_order, r.service_history, r.capacity, r.label, r.declared_output, r.policy): r
-        for r in rows
-    }
-    label_effect_diffs = 0
-    file_effect_diffs = 0
-    for r in rows:
-        if r.label == "assignment":
-            twin = by_key[(r.role_window, r.arrival_order, r.service_history, r.capacity, "recreation", r.declared_output, r.policy)]
-            if r.target_admitted != twin.target_admitted:
-                label_effect_diffs += 1
-        if r.declared_output == "file":
-            nofile = by_key[(r.role_window, r.arrival_order, r.service_history, r.capacity, r.label, "none", r.policy)]
-            if r.target_admitted != nofile.target_admitted:
-                file_effect_diffs += 1
-
-    # Explicit example where equal rotation misses a single-visit participant's only opportunity.
-    rotation_miss_example = next(
-        r.to_dict()
-        for r in rows
-        if r.policy == "rotating_equal_turns" and r.target_missed_window and r.arrival_order == "target_first"
     )
-    reversal_example = {
-        "target_first_earliest": by_key[
-            ("target_single_visit", "target_first", "recently_served", 1, "recreation", "file", "earliest_request")
-        ].to_dict(),
-        "reversed_by_deliverable_none": by_key[
-            ("target_single_visit", "target_first", "recently_served", 1, "recreation", "none", "deliverable_first")
-        ].to_dict(),
-    }
-
-    stop_rehearsal = _run_stop_rehearsal()
+    cases = (Conditions(*values) for values in grid)
+    rows = {case: _evaluate_one(i, case) for i, case in enumerate(cases, 1)}
+    label_pairs = [
+        (r, rows[replace(c, label="recreation")])
+        for c, r in rows.items()
+        if c.label == "assignment"
+    ]
+    output_pairs = [
+        (r, rows[replace(c, declared_output="none")])
+        for c, r in rows.items()
+        if c.declared_output == "file"
+    ]
+    reversal = next(
+        (a, b) for a, b in output_pairs if a["target_admitted"] != b["target_admitted"]
+    )
 
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "issue": "#614",
         "total_schedules": len(rows),
-        "capacity_2_control_all_admitted": all(r.target_admitted and not r.other_displaced for r in rows if r.capacity == 2),
-        "label_only_admission_changes": label_effect_diffs,
-        "declared_output_none_admission_changes": file_effect_diffs,
-        "rotation_misses_single_visit_example": rotation_miss_example,
-        "ordering_reversal_example": reversal_example,
-        "stop_rehearsal": stop_rehearsal,
-        "fairness_caveat": (
-            "Rejects any universal fairness claim where admitting one single-visit choice transfers "
-            "window exclusion onto another equally eligible single-visit visitor under capacity=1."
+        "capacity_2_control_all_admitted": all(
+            r["target_admitted"] and not r["other_displaced"]
+            for c, r in rows.items()
+            if c.capacity == 2
         ),
-        "schedules": [r.to_dict() for r in rows],
-    }
-
-
-def _run_stop_rehearsal() -> dict[str, object]:
-    """Verify stop removes pending reservation cleanly with zero phantom hold or future penalty."""
-    pending = ["target:music-slot"]
-    pending.remove("target:music-slot")
-    future_eligible = "target" in ("target", "other")
-    return {
-        "pending_after_stop": pending,
-        "phantom_reservations": len(pending),
-        "future_eligibility_preserved": future_eligible,
-        "stop_counted_as_penalty": False,
+        "label_only_admission_changes": sum(
+            a["target_admitted"] != b["target_admitted"] for a, b in label_pairs
+        ),
+        "declared_output_none_admission_changes": sum(
+            a["target_admitted"] != b["target_admitted"] for a, b in output_pairs
+        ),
+        "peer_displacement_changes": sum(
+            a["other_displaced"] != b["other_displaced"] for a, b in output_pairs
+        ),
+        "rotation_misses_single_visit_example": next(
+            r
+            for c, r in rows.items()
+            if c.policy == "rotating_equal_turns"
+            and r["target_missed_window"]
+            and c.arrival_order == "target_first"
+        ),
+        "ordering_reversal_example": {"file": reversal[0], "none": reversal[1]},
+        "stop_rehearsal": _run_stop_rehearsal(),
+        "schedules": list(rows.values()),
     }

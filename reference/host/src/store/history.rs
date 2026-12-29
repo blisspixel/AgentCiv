@@ -173,6 +173,17 @@ fn window(
     }
     drop(rows);
     drop(stmt);
+    // The continuation is issued last, so even a one-position window keeps it live.
+    let back = if req.after.is_some() && !events.is_empty() {
+        Some(conn.issue(
+            principal,
+            &feed,
+            revision,
+            events[0]["sequence"].as_i64().ok_or(ReadError::Storage)?,
+        )?)
+    } else {
+        None
+    };
     let next = if more {
         Some(
             conn.issue(
@@ -185,16 +196,6 @@ fn window(
                     .ok_or(ReadError::Storage)?,
             )?,
         )
-    } else {
-        None
-    };
-    let back = if req.after.is_some() && !events.is_empty() {
-        Some(conn.issue(
-            principal,
-            &feed,
-            revision,
-            events[0]["sequence"].as_i64().ok_or(ReadError::Storage)?,
-        )?)
     } else {
         None
     };

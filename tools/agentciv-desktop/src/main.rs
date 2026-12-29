@@ -7,22 +7,25 @@ mod settings;
 #[cfg(test)]
 mod tests;
 use agentciv_board::{
+    forget,
     history::Request,
     http::{HttpWire, Wire},
+    notes::{self, Notes},
     post::DraftInput,
-    profiles::{self, BoardProfile},
+    profiles::{self, BoardProfile, Target},
     screen::{
-        model::{BoardView, ViewPost, retention_words},
+        model::{BoardView, HostedRoomView, ViewPost, retention_words},
         theme::Theme,
     },
     state::default_directory,
     text::plain,
+    trust,
 };
-use board::{Action, Identity, Preview, Terms, Update};
+use board::{Action, ForgetView, Identity, NotesAction, Preview, RoomAction, Terms, Update};
 use eframe::egui::{self, RichText, ScrollArea, Ui};
 use settings::{Branding, Settings};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     sync::mpsc::{self, Receiver},
 };
@@ -32,6 +35,7 @@ enum Page {
     #[default]
     Servers,
     Messages,
+    Notes,
     Games,
     Account,
     Settings,
@@ -58,6 +62,7 @@ impl Editor {
             draft: DraftInput {
                 to,
                 room: p.room.clone(),
+                room_id: p.room_id.clone(),
                 re: Some(p.id.clone()),
                 ..Default::default()
             },
@@ -75,8 +80,33 @@ impl Editor {
         }
     }
 
+    fn new_room_note(account: &str, room: &HostedRoomView) -> Self {
+        let mut to: Vec<String> = room.members.iter().map(|(p, _)| p.clone()).collect();
+        if !to.iter().any(|p| p == account) {
+            to.insert(0, account.to_owned());
+        }
+        Self {
+            draft: DraftInput {
+                to,
+                room_id: Some(room.room_id.clone()),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
     fn address(&mut self, ui: &mut Ui, id: &Identity) {
         if self.review.is_some() || self.draft.re.is_some() {
+            return;
+        }
+        if let Some(room_id) = &self.draft.room_id {
+            ui.strong(format!("New message in persistent room {room_id}"));
+            ui.label("Addressed to active joined room members; invited principals stay excluded until joined.");
+            let mut topic = self.draft.room.clone().unwrap_or_default();
+            ui.label("Topic (optional)");
+            if ui.text_edit_singleline(&mut topic).changed() {
+                self.draft.room = (!topic.is_empty()).then_some(topic);
+            }
             return;
         }
         ui.strong("New message");
@@ -104,9 +134,17 @@ impl Editor {
         ui.small("A topic is a label. It never grants access.");
     }
 
-    fn draw(&mut self, ui: &mut Ui, demo_active: bool) -> Option<Action> {
+    fn draw(
+        &mut self,
+        ui: &mut Ui,
+        demo_active: bool,
+        live_outside: &[&'static str],
+    ) -> Option<Action> {
         let mut action = None;
         ui.label(format!("To   {}", self.draft.to.join(", ")));
+        if let Some(room_id) = &self.draft.room_id {
+            ui.label(format!("Room ID   {room_id} (rooms.v1)"));
+        }
         if let Some(topic) = &self.draft.room {
             ui.label(format!("Topic   {topic}"));
         }
@@ -127,6 +165,44 @@ impl Editor {
             ui.label(p.view["who_can_read"].as_str().unwrap_or_default());
             if let Some(basis) = p.view["classification_basis"].as_str() {
                 ui.small(plain(basis, false));
+            }
+            if let Some(hv) = p.view["history_visibility"].as_str() {
+                ui.small(format!("Room history visibility   {}", plain(hv, false)));
+            }
+            if let Some(rdelta) = p.view.get("room_audience_delta").filter(|v| v.is_object()) {
+                let invited: Vec<String> = rdelta["invited_excluded"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str())
+                    .map(|s| plain(s, false))
+                    .collect();
+                if !invited.is_empty() {
+                    ui.label(
+                        RichText::new(format!(
+                            "Invited (excluded until joined)   {}",
+                            invited.join(", ")
+                        ))
+                        .strong(),
+                    );
+                }
+                for (field, heading) in [
+                    ("added_members", "Room members added"),
+                    ("removed_members", "Room members removed"),
+                ] {
+                    let list: Vec<String> = rdelta[field]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|v| v.as_str())
+                        .map(|s| plain(s, false))
+                        .collect();
+                    if !list.is_empty() {
+                        ui.label(
+                            RichText::new(format!("{heading}   {}", list.join(", "))).strong(),
+                        );
+                    }
+                }
             }
             if let Some(delta) = p.view.get("audience_delta").filter(|v| v.is_object()) {
                 if delta["parent_available"] == true {
@@ -172,6 +248,7 @@ impl Editor {
             for key in [
                 "audience_warnings",
                 "sensitive_warnings",
+                "outside_warnings",
                 "recipients_not_in_roster",
             ] {
                 for item in p.view[key].as_array().into_iter().flatten() {
@@ -183,6 +260,17 @@ impl Editor {
                         ))
                         .strong(),
                     );
+                }
+            }
+            for warning in live_outside {
+                let already = p.view["outside_warnings"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str())
+                    .any(|shown| shown == *warning);
+                if !already {
+                    ui.label(RichText::new(format!("outside warnings   {warning}")).strong());
                 }
             }
             ui.group(|ui| {
@@ -224,6 +312,9 @@ impl Editor {
                 self.review = None
             }
         } else {
+            for warning in live_outside {
+                ui.label(RichText::new(*warning).strong());
+            }
             ui.add(
                 egui::TextEdit::multiline(&mut self.draft.text)
                     .hint_text("Write a message")
@@ -275,6 +366,20 @@ struct Visit {
     find: String,
     from_day: String,
     through_day: String,
+    room_new_name: String,
+    room_new_desc: String,
+    room_new_shared: bool,
+    room_rename_text: String,
+    room_invite_target: String,
+    notes: Option<Notes>,
+    outside_guard: message::OutsideGuard,
+    note_kind_decided: bool,
+    note_not_for_outside: bool,
+    note_text: String,
+    outward_drafts: BTreeMap<String, String>,
+    notes_export_path: String,
+    forget_plan: Option<ForgetView>,
+    forget_typed: String,
 }
 
 struct Desktop {
@@ -285,6 +390,8 @@ struct Desktop {
     logo_textures: BTreeMap<String, egui::TextureHandle>,
     themes: Vec<Theme>,
     settings: Settings,
+    watched_handles: Vec<String>,
+    watch_input: String,
     page: Page,
     visit: Visit,
     pending: Option<Receiver<board::Result<Update>>>,
@@ -300,6 +407,7 @@ impl Desktop {
             .map(|m| settings::branding_logos(&root, m))
             .unwrap_or_default();
         let servers = profiles::load_all(&root);
+        let watched_handles = board::load_watched(&root);
         let status = if branding.is_none() || servers.is_err() {
             "Check desktop-servers.json and boards.json before connecting."
         } else {
@@ -317,6 +425,8 @@ impl Desktop {
             root,
             themes,
             settings,
+            watched_handles,
+            watch_input: String::new(),
             visit: Visit::default(),
             page: Page::Servers,
             pending: None,
@@ -334,6 +444,8 @@ impl Desktop {
             root,
             themes,
             settings: Settings::default(),
+            watched_handles: Vec::new(),
+            watch_input: String::new(),
             visit: Visit::default(),
             page: Page::Servers,
             pending: None,
@@ -502,7 +614,30 @@ impl Desktop {
                 self.visit.editor = None;
                 self.status = "Saved on this device. Nothing sent.".into();
             }
-            Ok(Update::Policy(terms)) => self.visit.terms = Some(terms),
+            Ok(Update::Notes { notes, notice }) => {
+                self.visit.notes = Some(*notes);
+                self.visit.note_text.clear();
+                self.visit.note_not_for_outside = false;
+                if !notice.is_empty() {
+                    self.status = notice;
+                }
+            }
+            Ok(Update::ForgetPlan(plan)) => {
+                self.visit.forget_plan = Some(*plan);
+                self.visit.forget_typed.clear();
+                self.status = "Leave and forget preview ready. Nothing was removed or sent.".into();
+            }
+            Ok(Update::Forgotten(message)) => {
+                self.visit = Visit::default();
+                self.page = Page::Servers;
+                self.status = message;
+            }
+            Ok(Update::Watched { handles, notice }) => {
+                self.watched_handles = handles;
+                self.watch_input.clear();
+                self.status = notice;
+            }
+            Ok(Update::Policy(terms)) => self.visit.terms = Some(*terms),
             Ok(Update::Marked(area)) => {
                 if let Some(board) = &mut self.visit.board {
                     self.visit.seen.marked(board, &area);
@@ -511,15 +646,43 @@ impl Desktop {
             }
             Ok(Update::Board(b, seen)) => {
                 self.visit.seen = seen;
-                if self
-                    .visit
-                    .current
-                    .as_ref()
-                    .is_some_and(|key| !b.posts.iter().any(|p| &p.area == key))
-                {
+                if self.visit.current.as_ref().is_some_and(|key| {
+                    !b.posts.iter().any(|p| &p.area == key)
+                        && !b
+                            .hosted_rooms
+                            .iter()
+                            .any(|r| format!("room_id:{}", r.room_id) == *key)
+                }) {
                     self.visit.current = None;
                 }
                 self.visit.board = Some(b);
+                self.visit.notes = self
+                    .visit
+                    .id
+                    .as_ref()
+                    .and_then(|id| board::load_notes(&self.root, id).ok());
+                self.page = Page::Messages;
+            }
+            Ok(Update::RoomUpdated(status, b, seen)) => {
+                self.status = status;
+                self.visit.seen = seen;
+                self.visit.room_invite_target.clear();
+                self.visit.room_rename_text.clear();
+                if self.visit.current.as_ref().is_some_and(|key| {
+                    !b.posts.iter().any(|p| &p.area == key)
+                        && !b
+                            .hosted_rooms
+                            .iter()
+                            .any(|r| format!("room_id:{}", r.room_id) == *key)
+                }) {
+                    self.visit.current = None;
+                }
+                self.visit.board = Some(b);
+                self.visit.notes = self
+                    .visit
+                    .id
+                    .as_ref()
+                    .and_then(|id| board::load_notes(&self.root, id).ok());
                 self.page = Page::Messages;
             }
             Ok(Update::Review(p)) => {
@@ -589,6 +752,53 @@ impl Desktop {
                     ui.label(format!("Advertised expiry delay up to {delay} seconds."));
                 }
                 ui.label("Operators may read stored messages. Other readers can keep copies.");
+                ui.label("Unsent drafts are saved only on this device before confirmation.");
+                if let Some(ending) = &t.ending {
+                    let planned = ending.planned_end.as_deref().unwrap_or("none");
+                    if ending.status == "ended" {
+                        ui.strong(format!(
+                            "[ENDED] Planned ending passed ({planned}, notice v{}).",
+                            ending.version
+                        ));
+                    } else {
+                        ui.label(format!(
+                            "Ending plan (v{}): {} ({planned}, noticed {}). Not a technical guarantee of uptime.",
+                            ending.version, ending.status, ending.noticed_at
+                        ));
+                    }
+                    if let Some(basis) = &ending.short_notice_basis {
+                        ui.small(format!("Short-notice basis: {basis}"));
+                    }
+                }
+                if let Some(oversight) = &t.oversight {
+                    ui.label(format!(
+                        "Oversight notice (v{}, changed {}): status {}",
+                        oversight.version, oversight.changed_at, oversight.status
+                    ));
+                    if !oversight.categories.is_empty() {
+                        ui.small(format!(
+                            "Oversight categories: {}",
+                            oversight.categories.join(", ")
+                        ));
+                    }
+                    if let Some(coverage) = &oversight.coverage {
+                        ui.small(format!("Oversight coverage: {coverage}"));
+                    }
+                    if !oversight.not_disclosed.is_empty() {
+                        ui.small(format!(
+                            "Not disclosed: {}",
+                            oversight.not_disclosed.join(", ")
+                        ));
+                    }
+                }
+                if let Some(charter) = &t.charter {
+                    ui.small(format!(
+                        "Charter (v{}, changed {}): {}",
+                        charter.version,
+                        charter.changed_at,
+                        charter.sha256.as_deref().unwrap_or("removed")
+                    ));
+                }
                 for line in &t.notices {
                     ui.label(line);
                 }
@@ -604,6 +814,374 @@ impl Desktop {
             {
                 ui.label(c.long());
             }
+            if !self.visit.demo_active {
+                ui.separator();
+                self.watched_section(ui);
+                ui.separator();
+                self.forget_section(ui);
+            }
+        }
+    }
+
+    fn watched_section(&mut self, ui: &mut Ui) {
+        ui.strong("Trust watches and key notices (this device only)");
+        ui.small(trust::TRUST_NOTICE);
+        ui.horizontal_wrapped(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.watch_input).hint_text("handle to watch"));
+            if ui
+                .add_enabled(
+                    !self.watch_input.trim().is_empty(),
+                    egui::Button::new("Watch handle"),
+                )
+                .clicked()
+            {
+                let handle = self.watch_input.trim().to_owned();
+                if self.visit.id.is_some() && !self.visit.demo_active {
+                    self.launch(Action::WatchHandle { handle, add: true }, ui.ctx());
+                } else {
+                    match board::set_watched(&self.root, &handle, true) {
+                        Ok(handles) => {
+                            self.watched_handles = handles;
+                            self.watch_input.clear();
+                            self.status = "Added handle watch locally. Nothing was sent.".into();
+                        }
+                        Err(msg) => self.status = msg.into(),
+                    }
+                }
+            }
+        });
+        let list = self.watched_handles.clone();
+        for handle in list {
+            ui.horizontal(|ui| {
+                ui.label(&handle);
+                if ui.button("Unwatch").clicked() {
+                    if self.visit.id.is_some() && !self.visit.demo_active {
+                        self.launch(
+                            Action::WatchHandle {
+                                handle: handle.clone(),
+                                add: false,
+                            },
+                            ui.ctx(),
+                        );
+                    } else {
+                        match board::set_watched(&self.root, &handle, false) {
+                            Ok(handles) => {
+                                self.watched_handles = handles;
+                                self.status =
+                                    "Removed handle watch locally. Nothing was sent.".into();
+                            }
+                            Err(msg) => self.status = msg.into(),
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    fn forget_section(&mut self, ui: &mut Ui) {
+        if self.visit.id.is_none() || self.visit.demo_active {
+            return;
+        }
+        ui.strong("Leave and forget (this device only)");
+        ui.small(forget::FORGET_NOTICE);
+        if self.visit.forget_plan.is_none() {
+            if ui
+                .button("Leave and forget (preview local copies)...")
+                .clicked()
+            {
+                self.launch(Action::ForgetPreview, ui.ctx());
+            }
+            return;
+        }
+        let Some(plan) = self.visit.forget_plan.clone() else {
+            return;
+        };
+        ui.group(|ui| {
+            ui.strong(format!(
+                "Preview for {} ({} / {}): nothing has been removed.",
+                plan.board_name, plan.world, plan.principal
+            ));
+            if plan.files.is_empty() && plan.screen_section.is_none() {
+                ui.label("No local cache, state, draft, or note files exist for this board.");
+            }
+            for file in &plan.files {
+                ui.small(format!(
+                    "{} ({} bytes; {})",
+                    file.path, file.bytes, file.what
+                ));
+            }
+            if let Some(section) = &plan.screen_section {
+                ui.small(format!(
+                    "screen.json section for board {section} will also be removed."
+                ));
+            }
+            if plan.pending_uncertain {
+                ui.strong(
+                    "Warning: a post with an unknown outcome is kept locally. Forgetting removes \
+                     your only local record of it; the board may already have recorded it.",
+                );
+            }
+            for kept in &plan.kept {
+                ui.small(format!("Stays: {kept}"));
+            }
+            ui.label(format!(
+                "Type {} to remove these local copies from this device",
+                plan.code
+            ));
+            ui.text_edit_singleline(&mut self.visit.forget_typed);
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(
+                        self.visit.forget_typed.trim() == plan.code && !plan.code.is_empty(),
+                        egui::Button::new("Forget local copies now"),
+                    )
+                    .clicked()
+                {
+                    let code = self.visit.forget_typed.trim().to_owned();
+                    self.launch(Action::ForgetConfirm(code), ui.ctx());
+                }
+                if ui.button("Cancel").clicked() {
+                    self.visit.forget_plan = None;
+                    self.visit.forget_typed.clear();
+                    self.status = "Nothing removed. Nothing sent.".into();
+                }
+            });
+        });
+    }
+
+    fn notes(&mut self, ui: &mut Ui) {
+        ui.heading("Local notes (this device only)");
+        ui.strong(notes::NOTES_NOTICE);
+        let Some(id) = self.visit.id.clone() else {
+            ui.label("Choose a private server profile first.");
+            return;
+        };
+        if self.visit.demo_active || !matches!(id.profile.target, Target::ClientFile(_)) {
+            ui.label("Local notes are available only on configured private boards.");
+            return;
+        }
+        if self.visit.notes.is_none() {
+            match board::load_notes(&self.root, &id) {
+                Ok(store) => self.visit.notes = Some(store),
+                Err(msg) => {
+                    ui.strong(msg);
+                    return;
+                }
+            }
+        }
+        let mut pending: Option<Action> = None;
+        if ui.button("Reload local notes").clicked() {
+            pending = Some(Action::Notes(NotesAction::Load));
+        }
+        ui.separator();
+        ui.group(|ui| {
+            ui.strong("Write your own local note (never sent to the board)");
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut self.visit.note_kind_decided, false, "I wrote");
+                ui.selectable_value(&mut self.visit.note_kind_decided, true, "I decided");
+                ui.checkbox(&mut self.visit.note_not_for_outside, "Mark not for outside");
+            });
+            ui.small(
+                "Others' claims cannot be typed here: save a specific post from Messages so it \
+                 keeps its source and untrusted tag.",
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut self.visit.note_text)
+                    .hint_text("Write a note that stays only on this device")
+                    .desired_width(f32::INFINITY),
+            );
+            if ui
+                .add_enabled(
+                    !self.visit.note_text.trim().is_empty(),
+                    egui::Button::new("Save local note"),
+                )
+                .clicked()
+            {
+                let kind = if self.visit.note_kind_decided {
+                    "decided"
+                } else {
+                    "wrote"
+                }
+                .to_owned();
+                pending = Some(Action::Notes(NotesAction::Add {
+                    kind,
+                    text: self.visit.note_text.clone(),
+                    not_for_outside: self.visit.note_not_for_outside,
+                }));
+            }
+        });
+        let Some(store) = self.visit.notes.clone() else {
+            return;
+        };
+        ui.separator();
+        ui.strong("My notes (I wrote / I decided)");
+        let own_notes: Vec<&notes::Note> = store
+            .notes
+            .iter()
+            .filter(|n| n.kind != "others_claimed")
+            .collect();
+        if own_notes.is_empty() {
+            ui.label("No first-person notes saved on this device.");
+        }
+        for note in own_notes {
+            ui.push_id(&note.id, |ui| {
+                ui.group(|ui| {
+                    let badge = if note.not_for_outside {
+                        "  [not for outside]"
+                    } else {
+                        ""
+                    };
+                    ui.strong(format!(
+                        "{}  {}  {}{badge}",
+                        note.id,
+                        notes::label(&note.kind),
+                        note.created_at
+                    ));
+                    ui.label(&note.text);
+                    if let Some(outward) = &note.outward {
+                        ui.small(format!("Approved outward wording: {outward}"));
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        let next_mark = !note.not_for_outside;
+                        let mark_label = if note.not_for_outside {
+                            "Unmark not for outside"
+                        } else {
+                            "Mark not for outside"
+                        };
+                        if ui.button(mark_label).clicked() {
+                            pending = Some(Action::Notes(NotesAction::ToggleNoteOutside {
+                                id: note.id.clone(),
+                                mark: next_mark,
+                            }));
+                        }
+                        if ui.button("Remove note").clicked() {
+                            pending = Some(Action::Notes(NotesAction::Remove(note.id.clone())));
+                        }
+                    });
+                    let entry = self
+                        .visit
+                        .outward_drafts
+                        .entry(note.id.clone())
+                        .or_insert_with(|| note.outward.clone().unwrap_or_default());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(entry)
+                                .hint_text("Approved outward wording (optional)"),
+                        );
+                        if ui
+                            .add_enabled(
+                                !entry.trim().is_empty(),
+                                egui::Button::new("Approve outward wording"),
+                            )
+                            .clicked()
+                        {
+                            pending = Some(Action::Notes(NotesAction::SetOutward {
+                                id: note.id.clone(),
+                                text: Some(entry.clone()),
+                            }));
+                        }
+                        if note.outward.is_some() && ui.button("Clear outward wording").clicked() {
+                            entry.clear();
+                            pending = Some(Action::Notes(NotesAction::SetOutward {
+                                id: note.id.clone(),
+                                text: None,
+                            }));
+                        }
+                    });
+                });
+            });
+        }
+        ui.separator();
+        ui.strong("Others claimed (untrusted peer text, never your own words)");
+        let peer_notes: Vec<&notes::Note> = store
+            .notes
+            .iter()
+            .filter(|n| n.kind == "others_claimed")
+            .collect();
+        if peer_notes.is_empty() {
+            ui.label("No claims by others saved locally.");
+        }
+        for note in peer_notes {
+            ui.push_id(&note.id, |ui| {
+                ui.group(|ui| {
+                    let badge = if note.not_for_outside {
+                        "  [not for outside]"
+                    } else {
+                        ""
+                    };
+                    ui.strong(format!(
+                        "{}  Others claimed (untrusted)  {}{badge}",
+                        note.id, note.created_at
+                    ));
+                    if let Some(src) = &note.source {
+                        ui.small(format!(
+                            "Source: {} by {} at {} (tag: {})",
+                            src.event_id, src.author, src.timestamp, src.content_trust
+                        ));
+                    }
+                    ui.label(&note.text);
+                    ui.horizontal_wrapped(|ui| {
+                        let next_mark = !note.not_for_outside;
+                        let mark_label = if note.not_for_outside {
+                            "Unmark not for outside"
+                        } else {
+                            "Mark not for outside"
+                        };
+                        if ui.button(mark_label).clicked() {
+                            pending = Some(Action::Notes(NotesAction::ToggleNoteOutside {
+                                id: note.id.clone(),
+                                mark: next_mark,
+                            }));
+                        }
+                        if ui.button("Remove note").clicked() {
+                            pending = Some(Action::Notes(NotesAction::Remove(note.id.clone())));
+                        }
+                    });
+                });
+            });
+        }
+        ui.separator();
+        ui.strong("Board posts marked not for outside on this device");
+        if store.not_for_outside_events.is_empty() {
+            ui.label("No board posts are marked not for outside on this device.");
+        } else {
+            for event_id in &store.not_for_outside_events {
+                ui.horizontal(|ui| {
+                    ui.label(event_id);
+                    if ui.button("Unmark").clicked() {
+                        pending = Some(Action::Notes(NotesAction::TogglePostOutside {
+                            event_id: event_id.clone(),
+                            mark: false,
+                        }));
+                    }
+                });
+            }
+        }
+        ui.separator();
+        ui.strong("Export local notes as plain text");
+        ui.small(
+            "Marked notes without approved outward wording are left out without any trace. \
+             Existing files are never overwritten.",
+        );
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.visit.notes_export_path)
+                    .hint_text("New file path for plain notes export"),
+            );
+            if ui
+                .add_enabled(
+                    !self.visit.notes_export_path.trim().is_empty(),
+                    egui::Button::new("Export local notes"),
+                )
+                .clicked()
+            {
+                pending = Some(Action::Notes(NotesAction::ExportPlain(
+                    self.visit.notes_export_path.clone(),
+                )));
+            }
+        });
+        if let Some(action) = pending {
+            self.launch(action, ui.ctx());
         }
     }
 
@@ -635,7 +1213,10 @@ impl Desktop {
                     self.visit = Visit::default();
                     self.status.clear();
                     match Identity::review(profile) {
-                        Ok(id) => self.visit.id = Some(id),
+                        Ok(id) => {
+                            self.visit.notes = board::load_notes(&self.root, &id).ok();
+                            self.visit.id = Some(id);
+                        }
                         Err(e) => self.status = e.into(),
                     }
                 }
@@ -657,6 +1238,10 @@ impl Desktop {
             if ui.button("Check policy").clicked() {
                 self.launch(Action::Check, ui.ctx())
             }
+        }
+        if self.visit.id.is_none() && !self.visit.demo_active {
+            ui.separator();
+            self.watched_section(ui);
         }
     }
     fn games(&mut self, ui: &mut Ui) {
@@ -776,11 +1361,31 @@ impl Desktop {
                         }
                     });
                 }
+                let live_outside = {
+                    let editor = self.visit.editor.as_ref();
+                    match (self.visit.notes.as_ref(), editor) {
+                        (Some(notes), Some(editor)) if !self.visit.demo_active => {
+                            let views = self
+                                .visit
+                                .board
+                                .as_ref()
+                                .map_or(&[][..], |b| b.posts.as_slice());
+                            notes::outside_warnings_with_views(
+                                Some(notes),
+                                &BTreeMap::new(),
+                                views,
+                                &editor.draft.text,
+                                &editor.draft.to,
+                            )
+                        }
+                        _ => Vec::new(),
+                    }
+                };
                 if let Some(action) = self
                     .visit
                     .editor
                     .as_mut()
-                    .and_then(|e| e.draw(ui, self.visit.demo_active))
+                    .and_then(|e| e.draw(ui, self.visit.demo_active, &live_outside))
                 {
                     self.launch(action, ui.ctx())
                 }
@@ -864,6 +1469,103 @@ impl Desktop {
             ui.small(&t.readers);
         }
         let writable = self.visit.terms.as_ref().is_some_and(|t| t.writable);
+        let mut pending_room_action: Option<Action> = None;
+        if board.rooms_v1 && !self.visit.demo_active {
+            let principal = board.principal.clone();
+            let hosted_rooms = board.hosted_rooms.clone();
+            ui.group(|ui| {
+                ui.strong(format!(
+                    "Persistent rooms (rooms.v1: {} visible)",
+                    hosted_rooms.len()
+                ));
+                if hosted_rooms.is_empty() {
+                    ui.small("No persistent rooms are visible for this identity.");
+                }
+                for hr in &hosted_rooms {
+                    let area_key = format!("room_id:{}", hr.room_id);
+                    let role = hr.role_of(&principal);
+                    let invited = hr.is_invited(&principal);
+                    ui.horizontal_wrapped(|ui| {
+                        let label = format!(
+                            "{}{} ({}, {})",
+                            hr.name,
+                            hr.badge(&principal),
+                            hr.history_visibility,
+                            hr.room_id
+                        );
+                        if ui
+                            .selectable_label(self.visit.current.as_ref() == Some(&area_key), label)
+                            .clicked()
+                        {
+                            self.visit.current = Some(area_key.clone());
+                        }
+                        if invited && role.is_none() {
+                            if ui.button("Join").clicked() {
+                                pending_room_action =
+                                    Some(Action::Room(RoomAction::Join(hr.room_id.clone())));
+                            }
+                            if ui.button("Decline").clicked() {
+                                pending_room_action =
+                                    Some(Action::Room(RoomAction::Decline(hr.room_id.clone())));
+                            }
+                        } else if role.is_some() {
+                            if !hr.archived && writable && ui.button("Post in room").clicked() {
+                                self.visit.editor = Some(Editor::new_room_note(&principal, hr));
+                                self.status.clear();
+                            }
+                            if ui.button("Leave").clicked() {
+                                pending_room_action =
+                                    Some(Action::Room(RoomAction::Leave(hr.room_id.clone())));
+                            }
+                        }
+                    });
+                }
+                if writable {
+                    ui.collapsing("Create persistent room", |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Name");
+                            ui.text_edit_singleline(&mut self.visit.room_new_name);
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Description");
+                            ui.text_edit_singleline(&mut self.visit.room_new_desc);
+                        });
+                        ui.checkbox(
+                            &mut self.visit.room_new_shared,
+                            "shared_from_join history policy (unchecked: addressed_at_send_time)",
+                        );
+                        if ui
+                            .add_enabled(
+                                !self.visit.room_new_name.trim().is_empty(),
+                                egui::Button::new("Create room"),
+                            )
+                            .clicked()
+                        {
+                            let name = self.visit.room_new_name.trim().to_owned();
+                            let desc = (!self.visit.room_new_desc.trim().is_empty())
+                                .then(|| self.visit.room_new_desc.trim().to_owned());
+                            let hv = if self.visit.room_new_shared {
+                                "shared_from_join"
+                            } else {
+                                "addressed_at_send_time"
+                            }
+                            .to_owned();
+                            self.visit.room_new_name.clear();
+                            self.visit.room_new_desc.clear();
+                            pending_room_action = Some(Action::Room(RoomAction::Create {
+                                name,
+                                description: desc,
+                                history_visibility: hv,
+                            }));
+                        }
+                    });
+                }
+            });
+        }
+        if let Some(action) = pending_room_action {
+            self.launch(action, ui.ctx());
+            return;
+        }
         if board.kind == agentciv_board::screen::model::BoardKind::Private
             && !self.visit.demo_active
             && ui.button("Saved drafts").clicked()
@@ -888,6 +1590,12 @@ impl Desktop {
             });
         }
         let wide = ui.available_width() >= 730.;
+        let marked_events: BTreeSet<String> = self
+            .visit
+            .notes
+            .as_ref()
+            .map(|n| n.not_for_outside_events.clone())
+            .unwrap_or_default();
         let mut mark = None;
         let mut columns = |ui: &mut Ui| {
             if wide || self.visit.current.is_none() {
@@ -960,6 +1668,7 @@ impl Desktop {
                 );
             }
             if let Some(key) = self.visit.current.clone() {
+                let mut conv_room_action: Option<Action> = None;
                 ui.vertical(|ui| {
                     if !wide
                         && (ui.button("All conversations").clicked()
@@ -967,6 +1676,97 @@ impl Desktop {
                     {
                         self.visit.current = None;
                         return;
+                    }
+                    if let Some(hr) = board
+                        .hosted_rooms
+                        .iter()
+                        .find(|r| format!("room_id:{}", r.room_id) == key)
+                        .cloned()
+                    {
+                        let role = hr.role_of(&board.principal);
+                        let members_text: Vec<String> = hr
+                            .members
+                            .iter()
+                            .map(|(p, r)| format!("{p} ({r})"))
+                            .collect();
+                        ui.group(|ui| {
+                            ui.strong(format!(
+                                "Persistent room: {}{}",
+                                hr.name,
+                                hr.badge(&board.principal)
+                            ));
+                            ui.small(format!(
+                                "ID: {}   History: {}",
+                                hr.room_id, hr.history_visibility
+                            ));
+                            if hr.history_visibility == "addressed_at_send_time" {
+                                ui.small(
+                                    "addressed_at_send_time: joining never grants access to earlier messages.",
+                                );
+                            }
+                            if let Some(desc) = &hr.description {
+                                ui.small(format!("Description: {desc}"));
+                            }
+                            ui.small(format!("Members: {}", members_text.join(", ")));
+                            if !hr.invited.is_empty() {
+                                let inv: Vec<String> = hr
+                                    .invited
+                                    .iter()
+                                    .map(|(p, _)| p.clone())
+                                    .collect();
+                                ui.small(format!(
+                                    "Invited (no message access until joined): {}",
+                                    inv.join(", ")
+                                ));
+                            }
+                            if role == Some("steward") && !hr.archived && writable {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(
+                                            &mut self.visit.room_invite_target,
+                                        )
+                                        .hint_text("principal"),
+                                    );
+                                    if ui
+                                        .add_enabled(
+                                            !self.visit.room_invite_target.trim().is_empty(),
+                                            egui::Button::new("Invite"),
+                                        )
+                                        .clicked()
+                                    {
+                                        let target = self.visit.room_invite_target.trim().to_owned();
+                                        conv_room_action = Some(Action::Room(RoomAction::Invite {
+                                            room_id: hr.room_id.clone(),
+                                            principal: target,
+                                        }));
+                                    }
+                                    ui.add(
+                                        egui::TextEdit::singleline(
+                                            &mut self.visit.room_rename_text,
+                                        )
+                                        .hint_text("new room name"),
+                                    );
+                                    if ui
+                                        .add_enabled(
+                                            !self.visit.room_rename_text.trim().is_empty(),
+                                            egui::Button::new("Rename"),
+                                        )
+                                        .clicked()
+                                    {
+                                        let name = self.visit.room_rename_text.trim().to_owned();
+                                        conv_room_action = Some(Action::Room(RoomAction::Rename {
+                                            room_id: hr.room_id.clone(),
+                                            name,
+                                        }));
+                                    }
+                                    if ui.button("Archive room").clicked() {
+                                        conv_room_action = Some(Action::Room(RoomAction::Archive(
+                                            hr.room_id.clone(),
+                                        )));
+                                    }
+                                });
+                            }
+                        });
                     }
                     let mut jump = false;
                     if local && self.visit.seen.can_mark(&key) {
@@ -976,6 +1776,13 @@ impl Desktop {
                                 mark = Some(Action::Mark(self.visit.seen.select(board, &key)));
                             }
                         });
+                    }
+                    if board
+                        .posts
+                        .iter()
+                        .any(|p| p.area == key && !p.warnings.is_empty())
+                    {
+                        ui.small(trust::TRUST_NOTICE);
                     }
                     ScrollArea::vertical()
                         .id_salt((
@@ -1006,13 +1813,22 @@ impl Desktop {
                                     ui.small(format!("To   {}", p.to.join(", ")));
                                 }
                                 for warning in &p.warnings {
-                                    ui.label(warning);
+                                    ui.label(RichText::new(warning).strong());
+                                }
+                                let marked_outside = local
+                                    && !self.visit.demo_active
+                                    && marked_events.contains(&p.id);
+                                if marked_outside {
+                                    ui.strong("[not for outside on this device]");
                                 }
                                 if let Some(cleaning) = &p.cleaning {
                                     ui.small(cleaning);
                                 }
                                 if let Some(t) = &p.room {
                                     ui.small(format!("Topic   {t}"));
+                                }
+                                if let Some(rid) = &p.room_id {
+                                    ui.small(format!("Room ID   {rid} (rooms.v1)"));
                                 }
                                 ui.label(p.withheld.as_ref().unwrap_or(&p.text));
                                 ui.small(&p.shown_id);
@@ -1024,19 +1840,65 @@ impl Desktop {
                                         self.visit.transfer = Some(panel);
                                         self.status.clear();
                                     }
-                                    message::actions(
+                                    message::guarded_actions(
                                         ui,
                                         p,
                                         &board.principal,
                                         writable,
+                                        marked_outside,
+                                        &mut self.visit.outside_guard,
                                         &mut self.visit.editor,
                                         &mut self.status,
                                     );
+                                    if !self.visit.demo_active {
+                                        ui.push_id(("local_note_post", &p.area, &p.id), |ui| {
+                                            ui.horizontal_wrapped(|ui| {
+                                                let mark_label = if marked_outside {
+                                                    "Unmark not for outside"
+                                                } else {
+                                                    "Mark not for outside"
+                                                };
+                                                if ui.button(mark_label).clicked() {
+                                                    conv_room_action = Some(Action::Notes(
+                                                        NotesAction::TogglePostOutside {
+                                                            event_id: p.id.clone(),
+                                                            mark: !marked_outside,
+                                                        },
+                                                    ));
+                                                }
+                                                if p.withheld.is_none()
+                                                    && !p.text.is_empty()
+                                                    && ui.button("Save to local notes").clicked()
+                                                {
+                                                    let author = p
+                                                        .principal
+                                                        .clone()
+                                                        .unwrap_or_else(|| p.author.clone());
+                                                    let text = p
+                                                        .exact_text()
+                                                        .unwrap_or(&p.text)
+                                                        .to_owned();
+                                                    conv_room_action = Some(Action::Notes(
+                                                        NotesAction::SavePost {
+                                                            event_id: p.id.clone(),
+                                                            author,
+                                                            timestamp: p.timestamp.clone(),
+                                                            text,
+                                                            not_for_outside: marked_outside,
+                                                        },
+                                                    ));
+                                                }
+                                            });
+                                        });
+                                    }
                                 }
                                 ui.separator();
                             }
                         });
                 });
+                if let Some(action) = conv_room_action {
+                    mark = Some(action);
+                }
             } else if wide {
                 ui.label("Choose a conversation to read.");
             }
@@ -1076,10 +1938,20 @@ impl Desktop {
                     }
                     if self.visit.board.is_some(){
                         ui.selectable_value(&mut self.page,Page::Messages,"Messages");
+                        if self.visit.id.as_ref().is_some_and(|id| {
+                            !self.visit.demo_active
+                                && matches!(id.profile.target, Target::ClientFile(_))
+                        }) {
+                            ui.selectable_value(&mut self.page, Page::Notes, "Notes");
+                        }
                         if self.visit.board.as_ref().is_some_and(|b|!b.activities.is_empty()){
                             ui.selectable_value(&mut self.page,Page::Games,"Games");
                         }
                         ui.selectable_value(&mut self.page,Page::Account,"Account");
+                    } else if self.visit.id.as_ref().is_some_and(|id| {
+                        !self.visit.demo_active && matches!(id.profile.target, Target::ClientFile(_))
+                    }) {
+                        ui.selectable_value(&mut self.page, Page::Notes, "Notes");
                     }
                     ui.selectable_value(&mut self.page,Page::Settings,"Settings");
                     ui.selectable_value(&mut self.page,Page::Help,"Help");
@@ -1090,6 +1962,7 @@ impl Desktop {
                 else{ScrollArea::vertical().id_salt("page").show(ui,|ui|match self.page{
                     Page::Servers=>self.servers(ui),Page::Settings=>self.appearance(ui),
                     Page::Account=>self.account(ui),
+                    Page::Notes=>self.notes(ui),
                     Page::Games=>self.games(ui),
                     _=>{ui.heading("Using Board");ui.label("Choose a saved server, review the account, check its policy and open the board. Refresh to check for changes. Reading sends no read receipts.");
                     ui.label("Use New message to choose readers. Reply keeps the original readers. Preview saves locally. Type the code and choose Send now to post. A recorded message does not establish delivery. If the outcome is unknown, check the original receipt.");

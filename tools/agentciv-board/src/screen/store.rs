@@ -27,6 +27,8 @@ pub struct SavedDraft {
     pub to: Vec<String>,
     pub everyone: bool,
     pub room: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]

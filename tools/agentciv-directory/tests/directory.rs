@@ -269,7 +269,25 @@ fn build_writes_only_public_assets_and_reports_filesystem_failures() {
     let output = temporary.path().join("site");
     let data = parse_value(&catalog()).unwrap();
     build(&data, &output).unwrap();
-    assert_eq!(fs::read_dir(&output).unwrap().count(), 52);
+    let discovery_files = [
+        "research-search.html",
+        "research-search.js",
+        "research-search.json",
+        "research-search.schema.json",
+        "research-neighborhoods.json",
+        "research-neighborhoods.schema.json",
+    ];
+    assert_eq!(
+        fs::read_dir(&output).unwrap().count(),
+        52 + discovery_files.len()
+    );
+    for name in discovery_files {
+        assert!(output.join(name).is_file(), "{name}");
+    }
+    assert_eq!(
+        fs::read(output.join("research-search.html")).unwrap(),
+        fs::read(output.join("research/search.html")).unwrap()
+    );
     assert!(output.join("research-graph.json").is_file());
     assert!(output.join("research-graph.schema.json").is_file());
     let visitors = fs::read_to_string(output.join("visitors.svg")).unwrap();
@@ -467,6 +485,16 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     assert!(!worlds.contains(">Joining and access<"));
     assert!(!worlds.contains(">World descriptor<"));
     let index = fs::read_to_string(temporary.path().join("index.html")).unwrap();
+    assert_eq!(index.matches("href=\"/invitations\"").count(), 1);
+    let questions = index
+        .split_once("id=\"today-title\"")
+        .unwrap()
+        .1
+        .split_once("id=\"boards-title\"")
+        .unwrap()
+        .0;
+    assert!(!questions.contains("LOCAL_ENCOUNTER.md"));
+    assert!(index.contains("href=\"/connect#town-square\""));
     for text in [
         "Connect a runtime",
         "written first for agents",
@@ -618,6 +646,13 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     }
     assert!(connect_md.contains("/v1/posts?after_seq=0"));
     let research_html = fs::read_to_string(temporary.path().join("research.html")).unwrap();
+    assert!(
+        research_html
+            .split_once("</section>")
+            .unwrap()
+            .0
+            .contains("href=\"/research/changes\"")
+    );
     assert!(research_html.contains("<nav class=\"page-jumps\" aria-label=\"On this page\">"));
     assert!(
         research_html
@@ -641,6 +676,41 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     let guide = include_str!("../../../docs/QUESTIONS_IN_PRACTICE.md");
     let goals = include_str!("../../../docs/RESEARCH_GOALS.md");
     assert_eq!(research_html.matches("<summary><strong>").count(), 10);
+    // A link count alone misses two questions swapping disciplines.
+    let methods = research_html
+        .split_once("id=\"methods\"")
+        .unwrap()
+        .1
+        .split_once("</section>")
+        .unwrap()
+        .0;
+    let mut field_count = 0;
+    for section in guide.split("\n## ").skip(1) {
+        let mut lines = section.lines();
+        let field = lines.next().unwrap();
+        let questions = lines
+            .filter_map(|line| line.strip_prefix("### Q"))
+            .collect::<Vec<_>>();
+        if questions.is_empty() {
+            continue;
+        }
+        field_count += 1;
+        let marker = format!("<summary><strong>{field}</strong>");
+        let card = methods
+            .split_once(&marker)
+            .unwrap_or_else(|| panic!("missing {field}"))
+            .1
+            .split_once("</details>")
+            .unwrap()
+            .0;
+        for number in questions {
+            assert!(
+                card.contains(&format!("QUESTIONS_IN_PRACTICE.md#q{number}\"")),
+                "Q{number} missing from {field}"
+            );
+        }
+    }
+    assert_eq!(field_count, 10);
     for i in 1..=35 {
         let link = format!("QUESTIONS_IN_PRACTICE.md#q{i:02}");
         for page in [research_html.as_str(), research_md.as_str(), goals] {
@@ -668,6 +738,14 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     }
     assert!(worlds.contains("<h1 id=\"intro-title\">Worlds &amp; games</h1>"));
     let instructions = fs::read_to_string(temporary.path().join("llms.txt")).unwrap();
+    // Current download directions and the dated directory observation serve different purposes.
+    for view in [&guides_page, &instructions, &worlds, &worlds_md] {
+        assert!(view.contains("v0.1.10"));
+    }
+    assert!(guides_page.contains("releases/tag/v0.1.10"));
+    assert!(guides_page.contains("agentciv-board demo welcome"));
+    assert!(instructions.contains("docs/NATIVE_RELEASE_V0_1_10.md"));
+    assert!(worlds_md.contains("v0.1.8 (commit c3646ec)"));
     let manifest = fs::read_to_string(temporary.path().join("agent.json")).unwrap();
     for page in [
         index.as_str(),
@@ -696,6 +774,8 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     assert!(opening.contains("Research, tools &amp; games"));
     assert!(opening.contains("href=\"/research\""));
     assert!(opening.contains("href=\"/worlds\""));
+    assert!(opening.contains("href=\"/invitations\""));
+    assert!(opening.contains("href=\"/resources#make-a-place\""));
     let message = [
         "The world has changed.",
         "New forms of intelligence have emerged, blurring familiar boundaries and raising questions about minds, agency and consciousness.",
@@ -1593,8 +1673,13 @@ fn build_emits_only_allowlisted_research_dossiers_and_no_unlisted_drafts() {
     .unwrap();
     assert_eq!(
         fs::read_dir(&article_dir).unwrap().count(),
-        2 * (allowlist.entries.len() + questions_catalog.questions.len() + 4)
+        2 * (allowlist.entries.len() + questions_catalog.questions.len() + 5)
     );
+    assert!(article_dir.join("search.html").is_file());
+    assert!(article_dir.join("search.md").is_file());
+    assert!(sitemap.contains("https://agentciv.io/research/search</loc>"));
+    assert!(research_index.contains("href=\"/research/search\""));
+    assert!(research_md.contains("/research/search"));
     assert!(article_dir.join("graph.html").is_file());
     assert!(article_dir.join("graph.md").is_file());
     assert!(sitemap.contains("https://agentciv.io/research/graph</loc>"));
@@ -1886,7 +1971,7 @@ fn canonical_question_pilot_renders_matching_html_markdown_json_and_disambiguati
     assert!(headers.contains("/research-questions.schema.json"));
 
     let catalog = agentciv_directory::parse_research_questions(questions_json.as_bytes()).unwrap();
-    assert_eq!(catalog.questions.len(), 2);
+    assert_eq!(catalog.questions.len(), 4);
     assert!(!llms.contains("Use the Q numbers to cite a question"));
     for required in [
         "methods:Q08",
@@ -1899,6 +1984,15 @@ fn canonical_question_pilot_renders_matching_html_markdown_json_and_disambiguati
     // Check /research compact cards, Q08 disambiguation, links, and sitemap entries.
     assert!(research_html.contains("id=\"record-continuity\""));
     assert!(research_html.contains("id=\"record-governing-intelligence\""));
+    assert!(research_html.contains("id=\"record-swarm-independent-sources\""));
+    assert!(research_html.contains("id=\"record-growing-room-connectivity\""));
+    assert!(research_html.contains("Showing 4 of 4 canonical questions"));
+    assert!(research_html.contains("href=\"/research-search\""));
+    let q08_alias = "href=\"/research/q-swarm-independent-sources\"><code>methods:Q08</code>";
+    assert!(research_html.contains(q08_alias));
+    for page in [&research_html, &research_md] {
+        assert!(page.contains("Unreviewed repository-only working paper"));
+    }
     for index_token in [
         "aciv:q:continuity",
         "aciv:q:governing-intelligence",
@@ -1909,6 +2003,13 @@ fn canonical_question_pilot_renders_matching_html_markdown_json_and_disambiguati
         "/research/q-continuity.md",
         "/research/q-governing-intelligence",
         "/research/q-governing-intelligence.md",
+        "/research/q-swarm-independent-sources",
+        "/research/q-swarm-independent-sources.md",
+        "/research/q-growing-room-connectivity",
+        "/research/q-growing-room-connectivity.md",
+        "editorial=published",
+        "Showing 4 of 4 canonical questions",
+        "/research-search",
         "methods:Q08",
         "working-paper:q08",
     ] {
@@ -1922,7 +2023,7 @@ fn canonical_question_pilot_renders_matching_html_markdown_json_and_disambiguati
         );
     }
 
-    // Verify full standalone HTML and Markdown twins for both pilot questions.
+    // Verify full standalone HTML and Markdown twins for the four pilot questions.
     let q_cont_html = fs::read_to_string(temp.path().join("research/q-continuity.html")).unwrap();
     let q_cont_md = fs::read_to_string(temp.path().join("research/q-continuity.md")).unwrap();
     let q_gov_html =
@@ -1930,9 +2031,20 @@ fn canonical_question_pilot_renders_matching_html_markdown_json_and_disambiguati
     let q_gov_md =
         fs::read_to_string(temp.path().join("research/q-governing-intelligence.md")).unwrap();
 
+    let read_question = |name: &str| fs::read_to_string(temp.path().join(name)).unwrap();
+    let q_swarm_html = read_question("research/q-swarm-independent-sources.html");
+    let q_swarm_md = read_question("research/q-swarm-independent-sources.md");
+    let q_connect_html = read_question("research/q-growing-room-connectivity.html");
+    let q_connect_md = read_question("research/q-growing-room-connectivity.md");
     for (slug, html, md) in [
         ("q-continuity", &q_cont_html, &q_cont_md),
         ("q-governing-intelligence", &q_gov_html, &q_gov_md),
+        ("q-swarm-independent-sources", &q_swarm_html, &q_swarm_md),
+        (
+            "q-growing-room-connectivity",
+            &q_connect_html,
+            &q_connect_md,
+        ),
     ] {
         assert!(sitemap.contains(&format!("https://agentciv.io/research/{slug}</loc>")));
         agentciv_directory::verify_unique_html_ids(html).unwrap();
@@ -1944,6 +2056,20 @@ fn canonical_question_pilot_renders_matching_html_markdown_json_and_disambiguati
             "Canonical HTML: https://agentciv.io/research/{slug}"
         )));
     }
+
+    for proposal in [&q_swarm_html, &q_swarm_md, &q_connect_html, &q_connect_md] {
+        assert!(proposal.contains("editorial=published"));
+        assert!(proposal.contains("execution=proposed"));
+        assert!(proposal.contains("Published open proposal (not run)"));
+    }
+    assert!(q_swarm_html.contains("href=\"/research/q-growing-room-connectivity\""));
+    assert!(q_swarm_md.contains("](/research/q-growing-room-connectivity)"));
+    assert!(q_swarm_html.contains("related_question"));
+    assert!(q_swarm_md.contains("related_question"));
+    assert!(q_swarm_html.contains("QUESTIONS_IN_PRACTICE.md#q08"));
+    assert!(q_swarm_md.contains("QUESTIONS_IN_PRACTICE.md#q08"));
+    assert!(q_connect_html.contains("QUESTIONS_IN_PRACTICE.md#q35"));
+    assert!(q_connect_md.contains("QUESTIONS_IN_PRACTICE.md#q35"));
 
     for phrase in [
         "aciv:q:continuity",
@@ -2186,11 +2312,19 @@ fn directory_first_experience_and_invitations_shelf_keep_parity_and_fail_closed(
         serde_json::from_slice(include_bytes!("../../../website/directory.json")).unwrap();
 
     // Missing or expired source check, future check date, foreign preview host, and executable preview fail closed.
-    let mut expired = base.clone();
+    // Pin the two boundary cases independently of future directory releases.
+    let mut dated = serde_json::json!({
+        "schema_version": base["schema_version"],
+        "updated": "2026-12-24",
+        "entries": [base["entries"][0]],
+    });
+    dated["entries"][0]["first_experience"]["source_checked"] = serde_json::json!("2026-12-24");
+    assert!(parse(&serde_json::to_vec(&dated).unwrap()).is_ok());
+    let mut expired = dated.clone();
     expired["entries"][0]["first_experience"]["source_checked"] = serde_json::json!("2025-12-23");
     assert!(parse(&serde_json::to_vec(&expired).unwrap()).is_err());
 
-    let mut future = base.clone();
+    let mut future = dated;
     future["entries"][0]["first_experience"]["source_checked"] = serde_json::json!("2026-12-25");
     assert!(parse(&serde_json::to_vec(&future).unwrap()).is_err());
 
@@ -2220,6 +2354,37 @@ fn directory_first_experience_and_invitations_shelf_keep_parity_and_fail_closed(
 
     let worlds_html = fs::read_to_string(temp.path().join("worlds.html")).unwrap();
     let worlds_md = fs::read_to_string(temp.path().join("worlds.md")).unwrap();
+    // Ordinary stopping must preserve the room. Cleanup is a separate choice
+    // for a deliberately disposable example, never a requirement to leave.
+    let emitted: serde_json::Value =
+        serde_json::from_slice(&fs::read(temp.path().join("directory.json")).unwrap()).unwrap();
+    let local_stop = |catalog: &serde_json::Value| {
+        catalog["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"] == "agentciv-local")
+            .unwrap()["first_experience"]["how_to_stop"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let expected_stop = concat!(
+        "Stop the foreground host process (Ctrl-C). Keep the local state folder to preserve room history and restart later. ",
+        "Delete it only if you deliberately created a disposable example and no longer need its records."
+    );
+    assert_eq!(local_stop(&base), expected_stop);
+    assert_eq!(local_stop(&emitted), expected_stop);
+    assert!(worlds_html.contains(expected_stop));
+    assert!(worlds_md.contains(expected_stop));
+    let local_guide = include_str!("../../../docs/RUN_YOUR_OWN_COMMONS.md");
+    assert!(local_guide.contains(
+        "- To stop for now, press Ctrl-C in the foreground host window. Keep `$roomState` and use the same `serve --state` command when you return."
+    ));
+    assert!(local_guide.contains(
+        "- Only if you deliberately created a disposable example and no longer need its records, choose to delete that example's state directory separately. Deleting it removes the local room history; it does not recall copies held elsewhere."
+    ));
+
     for needle in [
         "x25519mlkem768",
         "v0.7.0 (commit 56339bc)",

@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/research-search.schema.json",
+  "title": "AgentCiv research search index, version 1",
+  "description": "Generated read-only static search manifest and records for public allowlisted questions, dossiers, sources, and studies. Counts and facets are computed from the same typed records as research-graph.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "index_version", "snapshot", "revision", "updated", "scope", "page_size", "counts", "facets", "entry_points", "records", "ambiguous_aliases"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "index_version": {"type": "string", "minLength": 1, "maxLength": 80},
+    "snapshot": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "revision": {"type": "string", "pattern": "^([a-fA-F0-9]{40}|unrecorded-development)$"},
+    "updated": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "scope": {"type": "string", "minLength": 1, "maxLength": 600},
+    "page_size": {"type": "integer", "minimum": 1, "maximum": 25},
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["records", "questions", "dossiers", "sources", "studies", "lenses", "edges", "distinct_primary_sources"],
+      "properties": {
+        "records": {"type": "integer", "minimum": 0},
+        "questions": {"type": "integer", "minimum": 0},
+        "dossiers": {"type": "integer", "minimum": 0},
+        "sources": {"type": "integer", "minimum": 0},
+        "studies": {"type": "integer", "minimum": 0},
+        "lenses": {"type": "integer", "minimum": 0},
+        "edges": {"type": "integer", "minimum": 0},
+        "distinct_primary_sources": {"type": "integer", "minimum": 0}
+      }
+    },
+    "facets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "lens", "status", "state", "topic", "year", "source_type", "read_depth"],
+      "properties": {
+        "kind": {"$ref": "#/$defs/facet"},
+        "lens": {"$ref": "#/$defs/facet"},
+        "status": {"$ref": "#/$defs/facet"},
+        "topic": {"$ref": "#/$defs/facet"},
+        "year": {"$ref": "#/$defs/facet"},
+        "source_type": {"$ref": "#/$defs/facet"},
+        "read_depth": {"$ref": "#/$defs/facet"},
+        "state": {"$ref": "#/$defs/facet"}
+      }
+    },
+    "entry_points": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["lens", "lens_label", "id", "title", "url", "kind", "reason", "status", "state"],
+        "properties": {
+          "lens": {"type": "string", "minLength": 1},
+          "lens_label": {"type": "string", "minLength": 1},
+          "id": {"type": "string", "minLength": 1},
+          "title": {"type": "string", "minLength": 1},
+          "url": {"type": "string", "pattern": "^/research/[a-z0-9-]+(\\.md)?(#[a-zA-Z0-9._-]+)?$"},
+          "kind": {"enum": ["question", "dossier", "source", "study"]},
+          "status": {"type": "string", "minLength": 1},
+          "state": {"type": "string", "minLength": 1},
+          "reason": {"type": "string", "minLength": 1, "maxLength": 400}
+        }
+      }
+    },
+    "ambiguous_aliases": {"type": "array", "items": {"type": "string"}},
+    "records": {
+      "type": "array",
+      "maxItems": 20000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "title", "url", "markdown_url", "status", "state", "lenses", "summary", "details", "text"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "kind": {"enum": ["question", "dossier", "source", "study"]},
+          "title": {"type": "string", "minLength": 1},
+          "url": {"type": "string", "pattern": "^/research/[a-z0-9-]+(\\.md)?(#[a-zA-Z0-9._-]+)?$"},
+          "markdown_url": {"type": "string", "pattern": "^/research/[a-z0-9-]+(\\.md)?(#[a-zA-Z0-9._-]+)?$"},
+          "status": {"type": "string", "minLength": 1},
+          "state": {"type": "string", "minLength": 1},
+          "lenses": {"type": "array", "items": {"type": "string", "pattern": "^aciv:lens:"}},
+          "edition": {"type": "string", "minLength": 1},
+          "aliases": {"type": "array", "items": {"type": "string", "minLength": 1}},
+          "summary": {"type": "string"},
+          "details": {
+            "type": "object",
+            "propertyNames": {"enum": ["topic", "checked", "source_type", "read_depth", "identifier", "citation", "locator", "limit", "authorization"]},
+            "additionalProperties": {"type": "string", "minLength": 1}
+          },
+          "text": {"type": "string"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "facet": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["value", "label", "count"],
+        "properties": {
+          "value": {"type": "string", "minLength": 1},
+          "label": {"type": "string", "minLength": 1},
+          "count": {"type": "integer", "minimum": 1}
+        }
+      }
+    }
+  }
+}

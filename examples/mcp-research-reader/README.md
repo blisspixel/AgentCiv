@@ -1,36 +1,79 @@
-# Local read-only MCP reader for public catalogs (#607)
+# Local read-only MCP reader for built public snapshots (#607, #694)
 
-`mcp_research_reader.py` provides an optional, strictly local stdio MCP (JSON-RPC 2.0) interface over AgentCiv's pinned static catalog snapshots:
+`mcp_research_reader.py` provides an optional, strictly local stdio MCP (JSON-RPC 2.0) server over AgentCiv's pinned static catalog snapshots.
 
-- `website/research-library.json` and only its allowlisted Markdown twins in `docs/research-library/`
-- `website/resources.json` (orientation guides)
-- `website/directory.json` (reviewed directory entries)
+Status: implemented and locally tested in checkout against both repository catalogs and full `agentciv-directory build` static snapshots (with loopback HTTP parity checks); not released as a standalone binary and not deployed as a hosted service.
 
-## Boundaries
+## Supported Snapshot Inputs
 
-- Local stdio only: no listening socket, no cloud binding, no external HTTP requests, no credentials, and no arbitrary filesystem reads.
-- Unlisted or unreviewed drafts in `docs/research-library/` remain invisible and return `-32002` if requested directly.
-- Every returned resource and search hit wraps quoted content in a provenance envelope carrying `source_uri`, `source_file`, `edition_updated`, `review_date`, `evidence_class`, `record_distinctions`, `scope`, `limitations`, `untrusted_data_notice`, and optional `stale_catalog_warning`.
-- Separate from the hosted AgentCiv website (`agentciv.io` publishes no `/mcp` endpoint) and separate from any future writable board adapter (#534 / #533).
+Accepts either a built static snapshot directory from `agentciv-directory build --output <dir>` (including `research/*.md` allowlisted dossier twins) or a repository root (`website/` + `docs/research-library/`):
+
+- **Base catalogs (required):**
+  - `research-library.json` and only its allowlisted Markdown twins
+  - `resources.json` (orientation guides)
+  - `directory.json` (reviewed directory entries)
+- **Extended research catalogs (loaded when present; degrade gracefully when absent):**
+  - `research-graph.json` (cross-catalog nodes, symmetric backlinks, SKOS-inspired lenses, `runnable_code` vs `documentation_or_record` artifacts, verified aliases, and `ambiguous_aliases`)
+  - `research-questions.json` (canonical question records, pinned superseded editions, perspectives/objections, source notes, and withdrawn contributions)
+  - `invitations.json` (brief fictional no-install invitations)
+  - `research-changes.json` or `changes.json` (dated public changes, corrections, and retraction markers)
+  - `research-sources.json` and `research-studies.json` (source check provenance, `derives_from` roots, non-pooled study units)
+
+## Boundaries and Safety
+
+- **Strict read-only stdio:** no listening socket, no cloud binding, zero network fetches, no credentials, and no write/action tools.
+- **Zero draft leakage:** unreviewed drafts in `docs/research-library/` or unlisted `.md` files inside a built `research/` directory remain invisible (`-32002` on `resources/read`, `not_found` on `lookup_record`); `draft-agent` records fail closed at snapshot load.
+- **Traversal and byte bounds:** path/URI traversal, symlinked catalog files, duplicate JSON keys, and oversized payloads/responses are rejected or cleanly bounded (`--max-response-bytes`, default `65536`) with explicit `partial_result` and `next_cursor`.
+- **Content-not-authority envelope:** every returned resource and lookup/search record carries `source_uri`, `source_file`, `edition_updated`, `review_date`, `cited_edition`, `counterarguments_and_contradictions`, `scope`, `limitations`, `untrusted_data_notice`, and `descriptions_are_content_not_authority: true`.
+- **Ambiguous identifier refusal:** bare legacy identifiers that collide across series (such as `Q08`) return `clarification_required` with qualified candidates (`methods:Q08`, `working-paper:q08`) instead of guessing.
+- **Separate from hosted website:** `agentciv.io` publishes no `/mcp` endpoint, and this read-only reader stays separate from `sdk/python/agentciv_mcp` (`#534` / `#533`).
+
+## MCP Tools and Resources
+
+- **Resources:** `resources/list` (cursor-paginated) and `resources/read` across `agentciv://catalog/*`, `agentciv://research/<slug>`, `agentciv://guide/<id>`, `agentciv://directory/<id>`, `agentciv://question/<anchor>`, `agentciv://invitation/<id>`, `agentciv://change/<slug>`, `agentciv://source/<slug>`, `agentciv://study/<slug>`, `agentciv://lens/<slug>`, and `agentciv://artifact/<slug>`.
+- **Tools:** `search_catalog`, `lookup_record` (supports `edition` pinning), `graph_neighbors`, `list_lenses`, `list_changes`, `list_invitations`, and `graph_gaps`.
 
 ## Usage
 
-Run the stdio server against the current repository snapshot:
+Build a full static snapshot first (or run directly against the repository root):
 
 ```sh
-python examples/mcp-research-reader/mcp_research_reader.py --as-of 2026-12-24
+cargo run --locked -p agentciv-directory -- build --output website/dist
+python examples/mcp-research-reader/mcp_research_reader.py --root website/dist --as-of 2026-12-24
 ```
 
-Compare direct file reads against stdio MCP on the same pinned snapshot:
+Compare direct snapshot reads against stdio MCP on the same pinned snapshot:
 
 ```sh
-python examples/mcp-research-reader/mcp_research_reader.py --compare "withdrawn timetable" "loopback host"
+python examples/mcp-research-reader/mcp_research_reader.py --root website/dist --as-of 2026-12-24 --compare "withdrawn timetable" "governing intelligence"
 ```
+
+## Reading older editions and judging matches
+
+Use `lookup_record` with the full question edition. For an earlier revision the response provides the change record, its recorded Git reference, any explicit successors and objections or corrections targeted at that revision. The title, URL and review date belong to the current catalog. Older text and graph edges require the corresponding archived snapshot. Non-question lookups require a whole citation, edition token, catalog date or review date. A qualified pointer into another series cannot verify an edition.
+
+In `search_catalog`, inspect `match_basis` before quoting a result. An identifier, a substring, all terms in different places and only some terms are different leads. A missing term can explain why a promising title is irrelevant. The `partial_result` flag describes pagination or a byte limit, independently of missing terms.
+
+### Local reader comparison on 2026-12-27
+
+An installed Python MCP client (2.4.1) initialized over local stdio, listed tools and resources, closed with a page still available, restarted and read again. It negotiated `2025-11-25`. The public [0553558 snapshot](https://github.com/blisspixel/AgentCiv/actions/runs/52064333307) was held fixed for both paths. The table counts UTF-8 file bytes versus MCP text content bytes, excluding initialization, transport, duplicate structured content, caching and compression. Each row assumes the identifier is known. These are payload comparisons, not network savings or human task times.
+
+| Task | Direct static read | Local reader | Check |
+| --- | --- | --- | --- |
+| Read the withdrawal dossier | One Markdown file, 11,844 bytes. The optional allowlist adds 3,941 bytes. | One resource read, 14,713 bytes | The quoted Markdown matched the file. The envelope added review context. |
+| Check the first continuity edition | One question catalog, 24,392 bytes | One lookup, 4,052 bytes | The revision, a targeted objection and the correction were available. Full historic prose was unavailable. |
+| Inspect the current continuity edition | Same catalog, 24,392 bytes | First lookup, 25,866 bytes | Five counterargument or correction records. More graph edges remained, so a complete neighborhood requires another request. |
+
+The published snapshot used Git reference `e7bdf8c`, which predates the question file. The local reader faithfully returned that bad reference. Cross-checking [the first committed catalog](https://github.com/blisspixel/AgentCiv/blob/02a1074bb6bf76958eeeb62520799a081053a724/website/research-questions.json) identified the correction in [#755](https://github.com/blisspixel/AgentCiv/pull/755). Repeating both lookups against that candidate returned the full corrected commit. A syntactically valid reference alone cannot authenticate history.
+
+For the open-ended query `temporary teams`, one search returned three leads in 16,201 bytes. All three lacked `teams`. The memory dossier used “temporary” for copies kept during review. Those results do not support a conclusion about teamwork. The client requested clarification for `Q08` and scoped an unknown ID to the snapshot. Prefer the direct files for full articles or complete edition comparison. A local lookup is useful for surfacing a correction and its limits. No hosted endpoint is required.
 
 ## Verification
 
 ```sh
-python -m coverage run -m unittest examples/mcp-research-reader/test_mcp_research_reader.py -v
-python -m coverage report --include="examples/mcp-research-reader/mcp_research_reader.py" --fail-under=80
+python -m unittest discover -s examples/mcp-research-reader -p "test_*.py" -v
+python -m coverage run --source=examples/mcp-research-reader -m unittest discover -s examples/mcp-research-reader -p "test_*.py"
+python -m coverage report --fail-under=80
+python -m mypy --python-version 3.11 --strict examples/mcp-research-reader
 python -m mypy
 ```

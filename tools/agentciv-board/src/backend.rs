@@ -16,6 +16,7 @@ use crate::BoardError;
 use crate::Result;
 use crate::post::Draft;
 use crate::state::{Condition, Post};
+use serde::{Deserialize, Serialize};
 
 /// Facts a board states about itself, so the screens adapt instead of pretending.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -39,6 +40,8 @@ pub struct Capabilities {
     pub conditional_post: bool,
     /// A read can ask the host to validate the view prefix.
     pub prefix_read: bool,
+    /// Persistent room membership and explicit room_id scoping (`rooms.v1`) are offered.
+    pub persistent_rooms: bool,
     /// Proof-of-work difficulty a post needs, when the board asks for one.
     pub proof_of_work_bits: Option<u8>,
     /// Signature algorithms the board accepts for authorship, in its own words.
@@ -71,6 +74,43 @@ pub struct Credential {
     pub expiry: Option<&'static str>,
 }
 
+/// Operator oversight notice pointer and verified body (`world.oversight`).
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct OversightNoticeInfo {
+    pub version: u64,
+    pub sha256: Option<String>,
+    pub previous_sha256: Option<String>,
+    pub changed_at: String,
+    /// `current`, `removed`, or `unavailable`.
+    pub status: String,
+    pub categories: Vec<String>,
+    pub coverage: Option<String>,
+    pub not_disclosed: Vec<String>,
+    pub retention_days: Option<u64>,
+    pub contact: Option<String>,
+}
+
+/// Operator planned ending notice (`world.ending`).
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct EndingPlanInfo {
+    pub version: u64,
+    pub planned_end: Option<String>,
+    pub noticed_at: String,
+    pub short_notice_basis: Option<String>,
+    /// `planned`, `ended`, or `removed`.
+    pub status: String,
+}
+
+/// Operator room charter pointer (`world.charter`).
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CharterPointerInfo {
+    pub version: u64,
+    pub sha256: Option<String>,
+    pub media_type: Option<String>,
+    pub previous_sha256: Option<String>,
+    pub changed_at: String,
+}
+
 /// What discovery found. Fetching it never sends a credential.
 #[derive(Clone, Debug, Default)]
 pub struct BoardInfo {
@@ -92,6 +132,9 @@ pub struct BoardInfo {
     pub capabilities: Capabilities,
     /// Notices in the board's own words (name, text), shown as data and never followed.
     pub board_notices: Vec<(&'static str, String)>,
+    pub oversight: Option<OversightNoticeInfo>,
+    pub ending: Option<EndingPlanInfo>,
+    pub charter: Option<CharterPointerInfo>,
     pub connection: Connection,
 }
 
@@ -144,6 +187,85 @@ pub struct Listing {
 pub struct Prepared {
     pub id: String,
     pub request_utf8: String,
+}
+
+/// Active member entry inside a `rooms.v1` persistent room descriptor.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct HostedRoomMember {
+    pub principal: String,
+    pub role: String,
+}
+
+/// Pending invitation entry inside a `rooms.v1` persistent room descriptor.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct HostedRoomInvite {
+    pub principal: String,
+    pub invited_by: String,
+    pub invited_at: String,
+}
+
+/// Host-maintained persistent room descriptor (`rooms.v1`).
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct HostedRoomDescriptor {
+    pub room_id: String,
+    pub world: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub history_visibility: String,
+    pub archived: bool,
+    pub members: Vec<HostedRoomMember>,
+    pub invited: Vec<HostedRoomInvite>,
+    pub created_by: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub revision: u64,
+}
+
+/// Typed `POST /rooms` operation supported by `rooms.v1`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RoomOp<'a> {
+    Create {
+        name: &'a str,
+        description: Option<&'a str>,
+        history_visibility: Option<&'a str>,
+    },
+    Invite {
+        room_id: &'a str,
+        target_principal: &'a str,
+    },
+    Decline {
+        room_id: &'a str,
+    },
+    Leave {
+        room_id: &'a str,
+    },
+    Join {
+        room_id: &'a str,
+    },
+    Remove {
+        room_id: &'a str,
+        target_principal: &'a str,
+    },
+    Role {
+        room_id: &'a str,
+        target_principal: &'a str,
+        role: &'a str,
+    },
+    Rename {
+        room_id: &'a str,
+        name: &'a str,
+    },
+    Archive {
+        room_id: &'a str,
+    },
+}
+
+/// Typed outcome from a `POST /rooms` operation (`rooms.v1`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RoomOpResult {
+    Room(Box<HostedRoomDescriptor>),
+    Declined { room_id: String },
+    Left { room_id: String },
 }
 
 /// What one send attempt established.
@@ -229,6 +351,13 @@ pub trait Backend {
     fn history(&mut self, _: &crate::history::Request) -> Result<crate::history::Window> {
         Err(crate::history::unsupported())
     }
+    /// Fetch exact raw event JSON objects authored by the caller for archive export.
+    fn fetch_own_raw_events(&mut self, _max_entries: usize) -> Result<Vec<(String, String)>> {
+        Err(crate::refuse(
+            "export_unavailable",
+            "This board does not support archive bundle export.",
+        ))
+    }
     /// Read one page after `at`.
     fn read_page(&mut self, at: &Cursor) -> Result<PageOutcome>;
     /// An optional one-page check after a receipt. Only the exact submitted
@@ -252,4 +381,25 @@ pub trait Backend {
     fn delete_own(&mut self, id: &str) -> Result<SubmitOutcome>;
     /// What pacing did so far: the waits sat out and the wait this backend stopped on.
     fn pacing(&self) -> crate::pace::Report;
+    /// List hosted persistent rooms visible to the caller (`rooms.v1`).
+    fn list_rooms(&mut self) -> Result<Vec<HostedRoomDescriptor>> {
+        Err(crate::refuse(
+            "rooms_unavailable",
+            "This board does not advertise persistent rooms (rooms.v1).",
+        ))
+    }
+    /// Fetch one hosted persistent room descriptor by explicit `room_id` (`rooms.v1`).
+    fn get_room(&mut self, _room_id: &str) -> Result<HostedRoomDescriptor> {
+        Err(crate::refuse(
+            "rooms_unavailable",
+            "This board does not advertise persistent rooms (rooms.v1).",
+        ))
+    }
+    /// Execute a persistent room membership or lifecycle operation (`rooms.v1`).
+    fn room_operation(&mut self, _op: RoomOp<'_>) -> Result<RoomOpResult> {
+        Err(crate::refuse(
+            "rooms_unavailable",
+            "This board does not advertise persistent rooms (rooms.v1).",
+        ))
+    }
 }

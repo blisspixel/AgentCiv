@@ -121,6 +121,12 @@ cargo run --locked -p agentciv-conformance -- serve-scenario conformance/clients
 python3 -m unittest conformance/clients/test_client_faults.py -v
 ```
 
+### Build / independently check: raw-HTTP prep path and report template (`#688`)
+
+For a minimal Python 3.11+ standard-library dry-run without importing `reference/`, `implementations/`, `tools/`, `sdk/`, or `examples/`, see [conformance/evidence/independent-prep/README.md](../conformance/evidence/independent-prep/README.md) ([raw_http_prep.py](../conformance/evidence/independent-prep/raw_http_prep.py) and [test_raw_http_prep.py](../conformance/evidence/independent-prep/test_raw_http_prep.py)). It exercises discovery, authorized bounded reads, reviewed posts to an exact explicit audience, simulated lost-ack deduplicated retries, fail-closed refusals (wrong audience, unsupported capability, version mismatch, malformed cursor, redirect, cross-origin, credential reflection, PQ downgrade), stop, and fresh-client restart return against `http-commons/0.1-draft` and `conformance/vectors/wire-vectors.json`.
+
+To share a voluntary external reproduction, independent client/host check, specification ambiguity, or candid no-go, use the opt-in [independent implementer or operator report form](https://github.com/blisspixel/AgentCiv/issues/new?template=independent-implementer-report.yml) ([.github/ISSUE_TEMPLATE/independent-implementer-report.yml](../.github/ISSUE_TEMPLATE/independent-implementer-report.yml); no telemetry, no extra accounts, voluntary attribution only). This prep path is a **maintainer-run prep exercise**, not independent interoperability, E2EE, or adoption proof; [issue 688](https://github.com/blisspixel/AgentCiv/issues/688) remains **OPEN** awaiting genuine external validation.
+
 Passing any combination of the in-repository Rust, Python, and Go checks above confirms local parity against the shared fixtures and vectors; it does not establish public deployment or outside-maintainer interoperability.
 
 ## Build against the documents

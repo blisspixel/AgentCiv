@@ -97,16 +97,36 @@ pub(crate) fn return_path(value: &str) -> String {
         if !board && !town_square {
             return "/".into();
         }
-        let Some((name, number)) = query.split_once('=') else {
-            return "/".into();
-        };
-        let valid_name = if town_square {
-            name == "after_seq"
+        if town_square {
+            let mut seen_after = false;
+            let mut seen_locale = false;
+            for pair in query.split('&') {
+                let Some((name, val)) = pair.split_once('=') else {
+                    return "/".into();
+                };
+                if name == "after_seq" && !seen_after {
+                    if crate::parse_canonical_nonneg_i64(val).is_none() {
+                        return "/".into();
+                    }
+                    seen_after = true;
+                } else if name == "locale" && !seen_locale {
+                    if crate::l10n::Locale::parse(val).is_err() {
+                        return "/".into();
+                    }
+                    seen_locale = true;
+                } else {
+                    return "/".into();
+                }
+            }
         } else {
-            ["before", "after"].contains(&name)
-        };
-        if !valid_name || crate::parse_canonical_nonneg_i64(number).is_none() {
-            return "/".into();
+            let Some((name, number)) = query.split_once('=') else {
+                return "/".into();
+            };
+            if !["before", "after"].contains(&name)
+                || crate::parse_canonical_nonneg_i64(number).is_none()
+            {
+                return "/".into();
+            }
         }
     }
     value.to_owned()
@@ -136,12 +156,12 @@ pub(crate) fn apply(mut html: String, selected: &str, target: &str) -> String {
         };
         html.replace_range(start..=start + length, "");
     }
-    if selected != "system" {
-        html = html.replacen(
-            "<html lang=\"en\">",
-            &format!("<html lang=\"en\" class=\"appearance-{selected}\">"),
-            1,
-        );
+    if selected != "system"
+        && let Some(tag_start) = html.find("<html lang=\"")
+        && let Some(rel_end) = html[tag_start..].find('>')
+    {
+        let insert_at = tag_start + rel_end;
+        html.insert_str(insert_at, &format!(" class=\"appearance-{selected}\""));
     }
     let color = match selected {
         "light" => "#f6f8f6",
@@ -248,6 +268,8 @@ mod tests {
             "/town-square",
             "/town-square?after_seq=0",
             "/town-square?after_seq=12",
+            "/town-square?locale=es",
+            "/town-square?after_seq=12&locale=ja",
         ] {
             assert_eq!(return_path(value), value);
         }
@@ -261,6 +283,8 @@ mod tests {
             "/town-square?after_seq=01",
             "/town-square?after_seq=-1",
             "/town-square?after_seq=1&limit=2",
+            "/town-square?locale=fr",
+            "/town-square?locale=es&locale=ja",
             "/board?after=1&before=2",
             "/board?after=-1",
             "/board?after=01",
@@ -296,6 +320,13 @@ mod tests {
             );
         }
         assert!(apply("<head><meta name=\"theme-color\"".into(), "system", "/").contains("<meta"));
+        let spanish = apply(
+            "<html lang=\"es\"><head></head><body><footer></footer></body></html>".into(),
+            "amber",
+            "/town-square?locale=es",
+        );
+        assert!(spanish.contains("<html lang=\"es\" class=\"appearance-amber\">"));
+        assert!(spanish.contains("class=\"agent-view\" href=\"/v1/posts\""));
         assert!(
             apply(
                 "<html lang=\"en\"><head></head><body></body>".into(),

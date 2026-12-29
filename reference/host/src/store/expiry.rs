@@ -218,6 +218,7 @@ fn batch_tx(conn: &Connection, now: i64) -> Result<(usize, usize), StoreError> {
         .map_err(|_| StoreError::Storage)?;
         conn.execute("DELETE FROM events WHERE sequence <= ?1", params![boundary])
             .map_err(|_| StoreError::Storage)?;
+        super::prefix::clear_expired(conn, boundary)?;
         if boundary > horizon(conn, EVENT_HORIZON)? {
             put_meta(conn, EVENT_HORIZON, &boundary.to_string())?;
         }

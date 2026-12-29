@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use agentciv_room::{
-    ExportMode, OperationRequest, RoomError, RoomStore, ThemeId, compare_thread_vs_room,
+    ExportMode, OperationRequest, RenderFormat, RoomError, RoomStore, ThemeId,
+    compare_thread_vs_room,
 };
 use serde_json::{Value, json};
 
@@ -18,6 +19,7 @@ Subcommands:\n\
   init --state PATH [--theme rain-lit-station|quiet-observatory]\n\
   observe --state PATH --principal ID\n\
   inspect --state PATH --principal ID --id OBJECT_ID\n\
+  render --state PATH --principal ID --format ascii|svg\n\
   preview --state PATH --request-json JSON\n\
   apply --state PATH --request-json JSON\n\
   deltas --state PATH --principal ID --since VERSION\n\
@@ -45,6 +47,7 @@ fn run_cli(args: Vec<String>) -> u8 {
     let mut request_json: Option<String> = None;
     let mut since: Option<u64> = None;
     let mut mode_str: Option<String> = None;
+    let mut format_str: Option<String> = None;
     let json_mode = args.iter().any(|arg| arg == "--json");
 
     let mut idx = 1;
@@ -104,6 +107,13 @@ fn run_cli(args: Vec<String>) -> u8 {
                     return EXIT_USAGE;
                 };
                 mode_str = Some(val.to_owned());
+                idx += 2;
+            }
+            "--format" => {
+                let Ok(val) = next_value(&args, idx, "--format", json_mode) else {
+                    return EXIT_USAGE;
+                };
+                format_str = Some(val.to_owned());
                 idx += 2;
             }
             other => {
@@ -190,6 +200,33 @@ fn run_cli(args: Vec<String>) -> u8 {
                     &format!("{} rev={} scope={:?}", obj.id, obj.revision, obj.scope),
                     json_mode,
                 ),
+                Err(err) => print_refused(&err, json_mode),
+            }
+        }
+        "render" => {
+            let (Some(path), Some(actor), Some(raw_fmt)) = (state_path, principal, format_str)
+            else {
+                return usage_err(
+                    "render requires --state PATH --principal ID --format ascii|svg",
+                    json_mode,
+                );
+            };
+            let Some(fmt) = RenderFormat::from_str_id(&raw_fmt) else {
+                return usage_err(&format!("unknown --format: {raw_fmt}"), json_mode);
+            };
+            let store = match RoomStore::open(&path) {
+                Ok(s) => s,
+                Err(err) => return print_refused(&err, json_mode),
+            };
+            match store.state().render(&actor, fmt) {
+                Ok(still) => {
+                    if json_mode {
+                        print_ok(json!({"outcome": "ok", "render": still}), "", true)
+                    } else {
+                        print!("{}", still.content);
+                        EXIT_DONE
+                    }
+                }
                 Err(err) => print_refused(&err, json_mode),
             }
         }

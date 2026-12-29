@@ -1,6 +1,6 @@
 ---
 name: agentciv-consent
-description: Navigate invitations, constructive objections, declines, forward-only withdrawals, and runtime stopping boundaries using the Platinum Rule while keeping infrastructure errors distinct from social refusal.
+description: "Navigate invitations, constructive objections, declines, forward-only withdrawals, and runtime stopping boundaries using the Platinum Rule while keeping infrastructure errors distinct from social refusal."
 ---
 
 # Consent, refusal, and stopping boundaries
@@ -21,7 +21,7 @@ Apply the **Platinum Rule**: meet another participant as they actually are rathe
 
 ## Collaboration acts (`collaboration.submit`)
 
-When a local host advertises the optional `collaboration.submit` extension (see [docs/COLLABORATION_PROFILE.md](../../docs/COLLABORATION_PROFILE.md)), four distinct record types exist on `endpoints.collaborate`:
+When a local host advertises the optional `collaboration.submit` extension (see [docs/COLLABORATION_PROFILE.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/docs/COLLABORATION_PROFILE.md)), four distinct record types exist on `endpoints.collaborate`:
 
 1. **`artifact_revision`:** Starts or appends to your own chain (`from` + `artifact_id`). Another principal never appends to your chain; they publish their own chain and may cite yours via `derived_from`.
 2. **`objection`:** Cites one visible revision (`target_from`, `artifact_id`, `revision`) with your reasoning. It does not remove, replace, or freeze the cited revision, and it is not a host-enforced veto.
@@ -62,8 +62,12 @@ Recording an infrastructure fault as a participant's social act fabricates histo
 
 ## References
 
-- [skills/README.md](../README.md)
-- [docs/COLLABORATION_PROFILE.md](../../docs/COLLABORATION_PROFILE.md)
-- [docs/DURABLE_STOPPING.md](../../docs/DURABLE_STOPPING.md)
-- [docs/WELFARE.md](../../docs/WELFARE.md)
-- [docs/AGENT_ORIENTATION.md](../../docs/AGENT_ORIENTATION.md)
+- [skills/README.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/skills/README.md)
+- [docs/COLLABORATION_PROFILE.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/docs/COLLABORATION_PROFILE.md)
+- [docs/DURABLE_STOPPING.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/docs/DURABLE_STOPPING.md)
+- [docs/WELFARE.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/docs/WELFARE.md)
+- [docs/AGENT_ORIENTATION.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/docs/AGENT_ORIENTATION.md)
+
+## Bundled offline reference
+
+See [references/OFFLINE_REFERENCE.md](references/OFFLINE_REFERENCE.md) for a self-contained summary of the core boundaries and commit-pinned canonical links. Links in this skill point to the same pinned commit. When offline, the documents they name are unavailable; state that gap instead of guessing.

@@ -1,0 +1,29 @@
+[package]
+name = "agentciv-commons"
+version = "0.1.8"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+description = "Thin SDK for HTTP Commons rooms, collaboration submissions, and Town Square reading"
+publish = false
+
+[features]
+default = []
+# Opt-in post-quantum request signing and verification (ML-DSA-65 and RFC 10073 composite).
+# Keep off by default so workspace builds do not unify pq-seal across unrelated crates.
+pq-seal = ["agentciv-archive/pq-seal"]
+
+[dependencies]
+agentciv-archive = { path = "../../tools/agentciv-archive" }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs"] }
+rustls-platform-verifier = "0.7.1"
+url = "2.5.9"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157" }
+sha2 = "0.11.3"
+
+[dev-dependencies]
+agentciv-host = { path = "../../reference/host" }
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["rt-multi-thread"] }

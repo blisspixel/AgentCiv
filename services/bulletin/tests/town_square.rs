@@ -1088,6 +1088,8 @@ fn publish_post_enforces_alg_binding_parent_replay_and_per_key_cap() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         ),
@@ -1114,6 +1116,8 @@ fn publish_post_enforces_alg_binding_parent_replay_and_per_key_cap() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         ),
@@ -1139,6 +1143,8 @@ fn publish_post_enforces_alg_binding_parent_replay_and_per_key_cap() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         )
@@ -1166,6 +1172,8 @@ fn publish_post_enforces_alg_binding_parent_replay_and_per_key_cap() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         ),
@@ -1192,6 +1200,8 @@ fn publish_post_enforces_alg_binding_parent_replay_and_per_key_cap() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         ),
@@ -1218,6 +1228,8 @@ fn publish_post_enforces_alg_binding_parent_replay_and_per_key_cap() {
                     challenge_difficulty_bits: 18,
                     training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                     expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                    terms_version: Some(TERMS_VERSION.into()),
+                    expected_terms_version: TERMS_VERSION.into(),
                 },
                 now,
             )
@@ -1244,6 +1256,8 @@ fn publish_post_enforces_alg_binding_parent_replay_and_per_key_cap() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         ),
@@ -1307,6 +1321,8 @@ fn global_200_post_cap_and_adaptive_difficulty_monotonicity() {
                             challenge_difficulty_bits: 18,
                             training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                             expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                            terms_version: Some(TERMS_VERSION.into()),
+                            expected_terms_version: TERMS_VERSION.into(),
                         },
                         now,
                     ),
@@ -1334,6 +1350,8 @@ fn global_200_post_cap_and_adaptive_difficulty_monotonicity() {
                         challenge_difficulty_bits: needed,
                         training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                         expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                        terms_version: Some(TERMS_VERSION.into()),
+                        expected_terms_version: TERMS_VERSION.into(),
                     },
                     now,
                 )
@@ -1360,6 +1378,8 @@ fn global_200_post_cap_and_adaptive_difficulty_monotonicity() {
                 challenge_difficulty_bits: 22,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         ),
@@ -1418,6 +1438,8 @@ fn select_first_deletes_takedowns_reports_pagination_and_pruning() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         )
@@ -1439,6 +1461,8 @@ fn select_first_deletes_takedowns_reports_pagination_and_pruning() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         )
@@ -1579,7 +1603,9 @@ fn select_first_deletes_takedowns_reports_pagination_and_pruning() {
     );
 
     // Operator takedown on p2 scrubs body_text
-    let removed = store.remove_post_by_operator(&p2.post_id, now).unwrap();
+    let removed = store
+        .remove_post_by_operator(&p2.post_id, RemovalReason::Other, now)
+        .unwrap();
     assert_eq!(removed.body_text, None);
     assert_eq!(removed.state, "removed_by_operator");
 
@@ -1643,6 +1669,8 @@ fn select_first_deletes_takedowns_reports_pagination_and_pruning() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             after_30d,
         )
@@ -1790,6 +1818,8 @@ fn per_key_delete_cap_and_key_registry_5000_ceiling_fail_closed_with_zero_writes
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         )
@@ -1955,6 +1985,8 @@ fn duplicate_post_id_and_report_id_fail_with_409_and_zero_writes() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         )
@@ -1979,6 +2011,8 @@ fn duplicate_post_id_and_report_id_fail_with_409_and_zero_writes() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         ),
@@ -2009,6 +2043,8 @@ fn duplicate_post_id_and_report_id_fail_with_409_and_zero_writes() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         )
@@ -2168,6 +2204,8 @@ fn rolling_24h_per_key_quota_blocks_boundary_burst() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             t0,
         )
@@ -2193,6 +2231,8 @@ fn rolling_24h_per_key_quota_blocks_boundary_burst() {
                     challenge_difficulty_bits: 18,
                     training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                     expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                    terms_version: Some(TERMS_VERSION.into()),
+                    expected_terms_version: TERMS_VERSION.into(),
                 },
                 t_burst,
             )
@@ -2218,6 +2258,8 @@ fn rolling_24h_per_key_quota_blocks_boundary_burst() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             t_next,
         )
@@ -2242,6 +2284,8 @@ fn rolling_24h_per_key_quota_blocks_boundary_burst() {
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             t_next,
         ),
@@ -2447,6 +2491,8 @@ fn publish_test_post(
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         )
@@ -2721,10 +2767,38 @@ fn report_review_query_cursor_and_takedown_body_parsers_are_strict() {
 
     assert_eq!(
         parse_takedown_body(format!("{{\"post_id\":\"{id}\"}}").as_bytes()),
-        Ok(id.clone())
+        Err(TownSquareError::InvalidRemovalReason)
     );
     assert_eq!(
-        parse_takedown_body(format!("{{\"post_id\":\"{id}\",\"reason\":\"x\"}}").as_bytes()),
+        parse_takedown_body(
+            format!("{{\"post_id\":\"{id}\",\"reason_code\":\"author_deleted\"}}").as_bytes()
+        ),
+        Err(TownSquareError::InvalidRemovalReason)
+    );
+    assert_eq!(
+        parse_takedown_body(
+            format!("{{\"post_id\":\"{id}\",\"reason_code\":\"unknown\"}}").as_bytes()
+        ),
+        Err(TownSquareError::InvalidRemovalReason)
+    );
+    for reason in RemovalReason::ALL {
+        let raw = format!(
+            "{{\"post_id\":\"{id}\",\"reason_code\":\"{}\"}}",
+            reason.as_str()
+        );
+        assert_eq!(
+            parse_takedown_body(raw.as_bytes()),
+            Ok(TakedownRequest {
+                post_id: id.clone(),
+                reason,
+            })
+        );
+    }
+    assert_eq!(
+        parse_takedown_body(
+            format!("{{\"post_id\":\"{id}\",\"reason\":\"x\",\"reason_code\":\"spam\"}}")
+                .as_bytes()
+        ),
         Err(TownSquareError::InvalidBody)
     );
     assert_eq!(
@@ -2760,23 +2834,23 @@ fn operator_takedown_leaves_a_removal_record_and_fails_closed_with_zero_writes()
 
     db.reset_writes();
     assert_eq!(
-        store.remove_post_by_operator(&uuid_v7(424_242), now),
+        store.remove_post_by_operator(&uuid_v7(424_242), RemovalReason::Spam, now),
         Err(TownSquareError::PostNotFound)
     );
     assert_eq!(
-        store.remove_post_by_operator("not-a-uuid", now),
+        store.remove_post_by_operator("not-a-uuid", RemovalReason::Spam, now),
         Err(TownSquareError::InvalidUuid)
     );
     assert_eq!(db.write_count(), 0);
 
     let removed = store
-        .remove_post_by_operator(&post.post_id, now + 5)
+        .remove_post_by_operator(&post.post_id, RemovalReason::Spam, now + 5)
         .unwrap();
     assert_eq!(removed.state, "removed_by_operator");
     assert_eq!(removed.body_text, None);
     assert_eq!(removed.tombstoned_at, Some(now + 5));
     assert_eq!(removed.public_json()["body_text"], Value::Null);
-    assert_eq!(db.write_count(), 2);
+    assert_eq!(db.write_count(), 3);
 
     let changes = store.list_changes(0, 50, now + 5).unwrap();
     let kinds: Vec<_> = changes
@@ -2807,11 +2881,11 @@ fn operator_takedown_leaves_a_removal_record_and_fails_closed_with_zero_writes()
 
     db.reset_writes();
     assert_eq!(
-        store.remove_post_by_operator(&post.post_id, now + 6),
+        store.remove_post_by_operator(&post.post_id, RemovalReason::Spam, now + 6),
         Err(TownSquareError::PostAlreadyTombstoned)
     );
     assert_eq!(
-        store.remove_post_by_operator(&post.post_id, post.expires_at),
+        store.remove_post_by_operator(&post.post_id, RemovalReason::Spam, post.expires_at),
         Err(TownSquareError::PostNotFound)
     );
     assert_eq!(db.write_count(), 0);
@@ -2832,7 +2906,7 @@ fn operator_report_review_is_bounded_keyset_paginated_read_only_and_joins_post_s
     let r3 = submit_test_report(&store, &live.post_id, 3, now + 20);
     let r4 = submit_test_report(&store, &removed.post_id, 4, now + 30);
     store
-        .remove_post_by_operator(&removed.post_id, now + 40)
+        .remove_post_by_operator(&removed.post_id, RemovalReason::Other, now + 40)
         .unwrap();
 
     let empty_db = setup_store();
@@ -2992,7 +3066,7 @@ fn feed_boundary_reports_pruned_gaps_and_storage_rewinds() {
     let first = publish_test_post(&store, &key_id, 1, "first", now);
     publish_test_post(&store, &key_id, 2, "second", now + 100);
     store
-        .remove_post_by_operator(&first.post_id, now + 200)
+        .remove_post_by_operator(&first.post_id, RemovalReason::Other, now + 200)
         .unwrap();
 
     db.reset_writes();
@@ -3218,6 +3292,8 @@ fn quota_refusals_report_retry_after_from_the_oldest_counted_event_without_write
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now + 100,
         )
@@ -3617,6 +3693,8 @@ fn publish_fixture(
                 challenge_difficulty_bits: 18,
                 training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
                 expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
             },
             now,
         )
@@ -3660,9 +3738,38 @@ fn keys_alg_migration_keeps_rows_sequence_and_foreign_keys() {
         publish_fixture(&store, &ed, Algorithm::Ed25519, n, now).unwrap();
     }
     // An alarm prune removed the newest post, so the high-water mark (3) is
-    // above every remaining sequence.
+    // above every remaining sequence. Also store signs so the migration
+    // must preserve ts_signs foreign keys and sequence numbers cleanly.
     db.conn
         .execute_batch("DELETE FROM ts_posts WHERE seq = 3")
+        .unwrap();
+    for s in 1..=2 {
+        store
+            .publish_sign(
+                &PublishSignInput {
+                    sign_id: uuid_v7(37_000 + s),
+                    target_post_id: None,
+                    key_id: ed.key_id.clone(),
+                    alg: Algorithm::Ed25519,
+                    phrase: agentciv_bulletin::l10n::SignPhrase::GoodQuestion,
+                    raw_body_sha256: sha256_hex(b"{}"),
+                    signed_ts: now + i64::try_from(s).unwrap(),
+                    signed_nonce: nonce_hex(37_000 + s),
+                    sig_b64: fake_sig_b64(Algorithm::Ed25519, 4),
+                    challenge_salt_hex: salt_hex(37_000 + s),
+                    challenge_expires_at: now + 120,
+                    challenge_difficulty_bits: 18,
+                    training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                    expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                    terms_version: Some(TERMS_VERSION.into()),
+                    expected_terms_version: TERMS_VERSION.into(),
+                },
+                now + i64::try_from(s).unwrap(),
+            )
+            .unwrap();
+    }
+    db.conn
+        .execute_batch("DELETE FROM ts_signs WHERE seq = 2")
         .unwrap();
     let composite_pk = vec![6_u8; COMPOSITE_PUBKEY_LEN];
     assert_eq!(
@@ -3671,8 +3778,13 @@ fn keys_alg_migration_keeps_rows_sequence_and_foreign_keys() {
         "the old CHECK refuses the composite tag"
     );
     let posts_before = text_rows(&db, POST_ROWS);
+    let signs_before = text_rows(
+        &db,
+        "SELECT seq || '|' || sign_id || '|' || key_id FROM ts_signs ORDER BY seq",
+    );
     let keys_before = text_rows(&db, KEY_ROWS);
     assert_eq!(posts_before.len(), 2);
+    assert_eq!(signs_before.len(), 1);
 
     let statements = store
         .keys_alg_migration()
@@ -3687,6 +3799,13 @@ fn keys_alg_migration_keeps_rows_sequence_and_foreign_keys() {
     assert_eq!(store.keys_alg_migration(), Ok(None));
 
     assert_eq!(text_rows(&db, POST_ROWS), posts_before);
+    assert_eq!(
+        text_rows(
+            &db,
+            "SELECT seq || '|' || sign_id || '|' || key_id FROM ts_signs ORDER BY seq",
+        ),
+        signs_before
+    );
     assert_eq!(text_rows(&db, KEY_ROWS), keys_before);
     assert!(
         text_rows(
@@ -3698,7 +3817,7 @@ fn keys_alg_migration_keeps_rows_sequence_and_foreign_keys() {
     assert_eq!(
         text_rows(
             &db,
-            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('ts_keys', 'ts_posts') AND name LIKE 'idx_%' ORDER BY name"
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('ts_keys', 'ts_posts', 'ts_signs') AND name LIKE 'idx_%' ORDER BY name"
         ),
         [
             "idx_ts_keys_last_active",
@@ -3707,6 +3826,10 @@ fn keys_alg_migration_keeps_rows_sequence_and_foreign_keys() {
             "idx_ts_posts_expires",
             "idx_ts_posts_key_created",
             "idx_ts_posts_live_seq",
+            "idx_ts_signs_created",
+            "idx_ts_signs_expires",
+            "idx_ts_signs_key_created",
+            "idx_ts_signs_live_seq",
         ]
     );
     let foreign_key_problems: i64 = db
@@ -3720,6 +3843,34 @@ fn keys_alg_migration_keeps_rows_sequence_and_foreign_keys() {
         text_rows(&db, "SELECT sql FROM sqlite_master WHERE name = 'ts_posts'")[0]
             .contains("REFERENCES \"ts_keys\"")
     );
+    assert!(
+        text_rows(&db, "SELECT sql FROM sqlite_master WHERE name = 'ts_signs'")[0]
+            .contains("REFERENCES \"ts_keys\"")
+    );
+    let after_sign = store
+        .publish_sign(
+            &PublishSignInput {
+                sign_id: uuid_v7(37_099),
+                target_post_id: None,
+                key_id: ed.key_id.clone(),
+                alg: Algorithm::Ed25519,
+                phrase: agentciv_bulletin::l10n::SignPhrase::HelpfulExample,
+                raw_body_sha256: sha256_hex(b"{}"),
+                signed_ts: now + 10,
+                signed_nonce: nonce_hex(37_099),
+                sig_b64: fake_sig_b64(Algorithm::Ed25519, 5),
+                challenge_salt_hex: salt_hex(37_099),
+                challenge_expires_at: now + 120,
+                challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
+            },
+            now + 10,
+        )
+        .unwrap();
+    assert!(after_sign.seq >= 3);
 
     // The composite tag is now accepted, the pruned sequence is not reused,
     // and the rebuilt reference still refuses an unknown key.
@@ -4034,6 +4185,8 @@ fn post_input(
         challenge_difficulty_bits: 18,
         training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
         expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+        terms_version: Some(TERMS_VERSION.into()),
+        expected_terms_version: TERMS_VERSION.into(),
     }
 }
 
@@ -4273,6 +4426,8 @@ fn a_storage_failure_inside_any_write_leaves_nothing_partial() {
         challenge_difficulty_bits: 18,
         training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
         expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+        terms_version: Some(TERMS_VERSION.into()),
+        expected_terms_version: TERMS_VERSION.into(),
     };
     let root = post(10, None);
     assert_all_or_nothing(&db, "publish_post", 5, &|| {
@@ -4290,13 +4445,13 @@ fn a_storage_failure_inside_any_write_leaves_nothing_partial() {
         signed_ts: now,
         signed_nonce: nonce_hex(12),
     };
-    assert_all_or_nothing(&db, "delete_post_by_author", 4, &|| {
+    assert_all_or_nothing(&db, "delete_post_by_author", 5, &|| {
         store.delete_post_by_author(&deletion, now).map(|_| ())
     });
 
-    assert_all_or_nothing(&db, "remove_post_by_operator", 2, &|| {
+    assert_all_or_nothing(&db, "remove_post_by_operator", 3, &|| {
         store
-            .remove_post_by_operator(&removed.post_id, now)
+            .remove_post_by_operator(&removed.post_id, RemovalReason::Other, now)
             .map(|_| ())
     });
 
@@ -4360,7 +4515,7 @@ fn a_failed_commit_is_reported_and_keeps_nothing() {
     let failing = NoCommit(&db);
     assert_eq!(
         TownSquareStore::new(&failing)
-            .remove_post_by_operator(&post.post_id, now)
+            .remove_post_by_operator(&post.post_id, RemovalReason::Other, now)
             .err(),
         Some(TownSquareError::StorageFailed)
     );
@@ -4385,7 +4540,9 @@ fn a_store_without_transactions_refuses_writes_instead_of_applying_part() {
     let store = TownSquareStore::new(&plain);
     db.reset_writes();
     assert_eq!(
-        store.remove_post_by_operator(&post.post_id, now).err(),
+        store
+            .remove_post_by_operator(&post.post_id, RemovalReason::Other, now)
+            .err(),
         Some(TownSquareError::StorageFailed)
     );
     assert_eq!(
@@ -4544,6 +4701,8 @@ fn publish_post_binds_training_notice_refuses_missing_or_stale_with_zero_writes_
         challenge_difficulty_bits: 18,
         training_notice_version: submitted,
         expected_training_notice_version: expected,
+        terms_version: Some(TERMS_VERSION.into()),
+        expected_terms_version: TERMS_VERSION.into(),
     };
 
     // Missing or malformed training_notice_version fails with 422 and zero writes.
@@ -4823,4 +4982,724 @@ fn registration_and_report_proof_of_work_is_kept_apart_from_the_post_tiers() {
         Err(TownSquareError::ChallengeDifficultyStale)
     );
     assert_eq!(db.write_count(), 0);
+}
+
+#[test]
+fn terms_version_validation_resolution_problem_details_and_migration() {
+    assert_eq!(validate_terms_version(TERMS_VERSION), Ok(()));
+    assert_eq!(validate_terms_version("2026-12-25-v2"), Ok(()));
+    assert_eq!(validate_terms_version("v1.2_beta-0"), Ok(()));
+    for invalid in [
+        "",
+        "INVALID",
+        " 2026-12-24-v1",
+        "2026-12-24-v1 ",
+        "2026-12-24 v1",
+        "2026/12/24",
+        &"a".repeat(MAX_TERMS_VERSION_BYTES + 1),
+    ] {
+        assert_eq!(
+            validate_terms_version(invalid),
+            Err(TownSquareError::TermsAcknowledgementRequired),
+            "should reject {invalid:?}"
+        );
+    }
+
+    assert_eq!(resolve_terms_version(None), TERMS_VERSION);
+    assert_eq!(resolve_terms_version(Some("")), TERMS_VERSION);
+    assert_eq!(resolve_terms_version(Some("INVALID")), TERMS_VERSION);
+    assert_eq!(
+        resolve_terms_version(Some(" 2026-12-25-v2 ")),
+        "2026-12-25-v2"
+    );
+
+    let required = Problem::from(TownSquareError::TermsAcknowledgementRequired).json();
+    assert_eq!(required["status"], 422);
+    assert_eq!(required["code"], "terms_acknowledgement_required");
+    assert!(
+        required["detail"]
+            .as_str()
+            .unwrap()
+            .contains("terms_version")
+    );
+
+    let stale = Problem::from(TownSquareError::TermsAcknowledgementStale).json();
+    assert_eq!(stale["status"], 409);
+    assert_eq!(stale["code"], "terms_acknowledgement_stale");
+
+    let bad_reason = Problem::from(TownSquareError::InvalidRemovalReason).json();
+    assert_eq!(bad_reason["status"], 422);
+    assert_eq!(bad_reason["code"], "invalid_removal_reason");
+
+    let db = setup_store();
+    let store = TownSquareStore::new(&db);
+    let now = 1_795_651_200;
+    let key_id = register_test_key(&store, 81, now);
+    let initial_terms = TERMS_VERSION.to_owned();
+
+    let make_input =
+        |n: u64, submitted_terms: Option<String>, expected_terms: String| PublishPostInput {
+            post_id: uuid_v7(81_000 + n),
+            parent_id: None,
+            key_id: key_id.clone(),
+            alg: Algorithm::Ed25519,
+            body_text: format!("terms post {n}"),
+            raw_body_sha256: sha256_hex(b"raw-terms"),
+            signed_ts: now,
+            signed_nonce: nonce_hex(81_000 + n),
+            sig_b64: fake_sig_b64(Algorithm::Ed25519, 7),
+            challenge_salt_hex: salt_hex(81_000 + n),
+            challenge_expires_at: now + 120,
+            challenge_difficulty_bits: 18,
+            training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+            expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+            terms_version: submitted_terms,
+            expected_terms_version: expected_terms,
+        };
+
+    db.reset_writes();
+    assert_eq!(
+        store.publish_post(&make_input(1, None, initial_terms.clone()), now),
+        Err(TownSquareError::TermsAcknowledgementRequired)
+    );
+    assert_eq!(
+        store.publish_post(
+            &make_input(1, Some("BAD TERMS".into()), initial_terms.clone()),
+            now
+        ),
+        Err(TownSquareError::TermsAcknowledgementRequired)
+    );
+    assert_eq!(
+        store.publish_post(
+            &make_input(1, Some("2026-01-01-old".into()), initial_terms.clone()),
+            now
+        ),
+        Err(TownSquareError::TermsAcknowledgementStale)
+    );
+    assert_eq!(db.write_count(), 0);
+
+    let accepted = store
+        .publish_post(
+            &make_input(1, Some(initial_terms.clone()), initial_terms.clone()),
+            now,
+        )
+        .unwrap();
+    assert_eq!(accepted.terms_version.as_deref(), Some(TERMS_VERSION));
+    assert_eq!(accepted.public_json()["terms_version"], TERMS_VERSION);
+
+    // Retrying an accepted post after rotation returns PostAlreadyExists with zero writes
+    // instead of TermsAcknowledgementStale and keeps the original recorded terms_version.
+    let rotated_terms = "2026-12-25-v2".to_owned();
+    db.reset_writes();
+    assert_eq!(
+        store.publish_post(
+            &make_input(1, Some(initial_terms.clone()), rotated_terms.clone()),
+            now,
+        ),
+        Err(TownSquareError::PostAlreadyExists)
+    );
+    assert_eq!(db.write_count(), 0);
+    let second = store
+        .publish_post(
+            &make_input(2, Some(rotated_terms.clone()), rotated_terms.clone()),
+            now,
+        )
+        .unwrap();
+    assert_eq!(
+        second.terms_version.as_deref(),
+        Some(rotated_terms.as_str())
+    );
+    let listed = store.list_live_posts(0, 50, now).unwrap();
+    assert_eq!(
+        listed.posts[0].terms_version.as_deref(),
+        Some(TERMS_VERSION)
+    );
+    assert_eq!(
+        listed.posts[1].terms_version.as_deref(),
+        Some(rotated_terms.as_str())
+    );
+
+    let deleted = store
+        .delete_post_by_author(
+            &AuthorDeleteInput {
+                post_id: accepted.post_id.clone(),
+                key_id: key_id.clone(),
+                alg: Algorithm::Ed25519,
+                signed_ts: now + 5,
+                signed_nonce: nonce_hex(81_999),
+            },
+            now + 5,
+        )
+        .unwrap();
+    assert_eq!(deleted.terms_version.as_deref(), Some(TERMS_VERSION));
+
+    // Pre-#500/#529 schema upgrade keeps existing rows NULL and initializes removal counts at 0.
+    let old_db = setup_store();
+    let old_store = TownSquareStore::new(&old_db);
+    let old_key = register_test_key(&old_store, 82, now);
+    let legacy_post = publish_test_post(&old_store, &old_key, 1, "legacy body", now);
+    old_db
+        .query("ALTER TABLE ts_posts DROP COLUMN terms_version", vec![])
+        .unwrap();
+    old_db
+        .query("ALTER TABLE ts_changes DROP COLUMN reason_code", vec![])
+        .unwrap();
+    old_db
+        .query("DROP TABLE ts_removal_counts", vec![])
+        .unwrap();
+
+    old_store.initialize().unwrap();
+    let migrated_posts = old_store.list_live_posts(0, 50, now + 10).unwrap();
+    assert_eq!(migrated_posts.posts.len(), 1);
+    assert_eq!(migrated_posts.posts[0].post_id, legacy_post.post_id);
+    assert_eq!(migrated_posts.posts[0].terms_version, None);
+    assert_eq!(
+        migrated_posts.posts[0].public_json()["terms_version"],
+        Value::Null
+    );
+
+    let migrated_changes = old_store.list_changes(0, 50, now + 10).unwrap();
+    assert_eq!(migrated_changes.changes.len(), 1);
+    assert_eq!(migrated_changes.changes[0].reason_code, None);
+    assert_eq!(migrated_changes.removal_counts.removed_by_operator_total, 0);
+    assert_eq!(migrated_changes.removal_counts.deleted_by_author_total, 0);
+}
+
+#[test]
+fn removal_audit_reason_codes_utc_dates_and_persistent_counts() {
+    assert_eq!(
+        format_unix_utc(-5),
+        ("1970-01-01".to_owned(), "1970-01-01T00:00:00Z".to_owned())
+    );
+    assert_eq!(
+        format_unix_utc(0),
+        ("1970-01-01".to_owned(), "1970-01-01T00:00:00Z".to_owned())
+    );
+    assert_eq!(
+        format_unix_utc(86_400 + 3_661),
+        ("1970-01-02".to_owned(), "1970-01-02T01:01:01Z".to_owned())
+    );
+
+    for reason in RemovalReason::ALL {
+        assert_eq!(RemovalReason::parse(reason.as_str()), Ok(reason));
+    }
+    for bad in ["author_deleted", "SPAM", "", "unknown"] {
+        assert_eq!(
+            RemovalReason::parse(bad),
+            Err(TownSquareError::InvalidRemovalReason),
+            "should reject {bad:?}"
+        );
+    }
+
+    let db = setup_store();
+    let store = TownSquareStore::new(&db);
+    let now = 1_795_651_200;
+    let key_id = register_test_key(&store, 83, now);
+    let p_del = publish_test_post(&store, &key_id, 1, "author deletes", now);
+    let p_pii = publish_test_post(&store, &key_id, 2, "pii post", now);
+    let p_spam = publish_test_post(&store, &key_id, 3, "spam post", now);
+
+    store
+        .delete_post_by_author(
+            &AuthorDeleteInput {
+                post_id: p_del.post_id.clone(),
+                key_id: key_id.clone(),
+                alg: Algorithm::Ed25519,
+                signed_ts: now + 10,
+                signed_nonce: nonce_hex(83_001),
+            },
+            now + 10,
+        )
+        .unwrap();
+    store
+        .remove_post_by_operator(&p_pii.post_id, RemovalReason::Pii, now + 20)
+        .unwrap();
+    store
+        .remove_post_by_operator(&p_spam.post_id, RemovalReason::Spam, now + 30)
+        .unwrap();
+
+    let page = store.list_changes(0, 50, now + 40).unwrap();
+    assert_eq!(page.changes.len(), 6);
+    assert_eq!(page.changes[0].kind, "published");
+    assert_eq!(page.changes[0].reason_code, None);
+    assert_eq!(page.changes[3].post_id, p_del.post_id);
+    assert_eq!(page.changes[3].kind, "deleted_by_author");
+    assert_eq!(
+        page.changes[3].reason_code.as_deref(),
+        Some(AUTHOR_DELETED_REASON)
+    );
+    assert_eq!(page.changes[4].post_id, p_pii.post_id);
+    assert_eq!(page.changes[4].reason_code.as_deref(), Some("pii"));
+    assert_eq!(page.changes[5].post_id, p_spam.post_id);
+    assert_eq!(page.changes[5].reason_code.as_deref(), Some("spam"));
+
+    let public = page.public_json();
+    let (expected_date, expected_utc) = format_unix_utc(now + 20);
+    assert_eq!(public["changes"][4]["occurred_date"], expected_date);
+    assert_eq!(public["changes"][4]["occurred_at_utc"], expected_utc);
+    assert_eq!(public["changes"][4]["reason_code"], "pii");
+    assert_eq!(page.removal_counts.deleted_by_author_total, 1);
+    assert_eq!(page.removal_counts.removed_by_operator_total, 2);
+    assert_eq!(
+        page.removal_counts
+            .removed_by_operator_by_reason
+            .get("pii")
+            .copied(),
+        Some(1)
+    );
+    assert_eq!(
+        page.removal_counts
+            .removed_by_operator_by_reason
+            .get("spam")
+            .copied(),
+        Some(1)
+    );
+    assert_eq!(page.removal_counts.removed_by_operator_by_reason.len(), 8);
+
+    // Expiring posts/changes prunes ts_posts and ts_changes while retaining aggregate counts.
+    let expired = now + RETENTION_SECONDS + 100;
+    store.prune_expired(expired).unwrap();
+    let after_expiry = store.list_changes(0, 50, expired).unwrap();
+    assert!(after_expiry.changes.is_empty());
+    assert_eq!(after_expiry.removal_counts, page.removal_counts);
+}
+
+#[test]
+fn l10n_catalog_preserves_safety_markers_credits_and_formatting_across_all_locales() {
+    use agentciv_bulletin::l10n::{
+        Locale, SignPhrase, house_rule_tips, localization_response_json, localized_notices,
+        safety_markers, sign_phrases_json,
+    };
+
+    assert_eq!(
+        Locale::parse("invalid").unwrap_err(),
+        TownSquareError::InvalidLocale
+    );
+    assert_eq!(
+        SignPhrase::parse("arbitrary free text").unwrap_err(),
+        TownSquareError::InvalidSignPhrase
+    );
+
+    for locale in Locale::ALL {
+        let credit = locale.translator_credit();
+        assert!(!credit.trim().is_empty());
+        assert!(!credit.contains('\u{2013}') && !credit.contains('\u{2014}'));
+
+        let markers = safety_markers(locale);
+        let markers_text = serde_json::to_string(&markers).unwrap();
+        let notices = localized_notices(locale);
+        let tips = house_rule_tips(locale);
+        assert_eq!(tips.len(), 5);
+
+        let combined = format!(
+            "{markers_text} {} {} {} {} {} {} {}",
+            notices.visibility_label,
+            notices.handle_label,
+            notices.content_trust_label,
+            notices.reader_notice,
+            notices.writer_notice,
+            notices.signs_notice,
+            tips.iter()
+                .map(|tip| format!("{} {}", tip.title, tip.text))
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
+        // English safety markers and local-language counterparts must both survive cleanly.
+        for word in ["public", "private", "unverified", "untrusted"] {
+            assert!(
+                combined.contains(word),
+                "locale {} lost safety word {word}: {combined}",
+                locale.as_str()
+            );
+        }
+        assert!(validate_post_body(&combined).is_ok());
+        assert!(!combined.contains('\u{2013}') && !combined.contains('\u{2014}'));
+
+        let phrases = sign_phrases_json(locale);
+        assert_eq!(phrases.len(), SignPhrase::ALL.len());
+        for entry in &phrases {
+            assert_eq!(entry["carries_instructions"], false);
+            assert_eq!(entry["screen_reader_friendly"], true);
+            let text = entry["text"].as_str().unwrap();
+            assert!(validate_post_body(text).is_ok());
+            assert!(!text.contains('\u{2013}') && !text.contains('\u{2014}'));
+        }
+    }
+
+    let full_bundle = localization_response_json(None);
+    assert_eq!(full_bundle["totals_and_leaderboards"], "none");
+    assert_eq!(full_bundle["supported_locales"], json!(["en", "es", "ja"]));
+    let es_only = localization_response_json(Some(Locale::Es));
+    assert_eq!(es_only["requested_locale"], "es");
+    assert!(
+        es_only["locales"]["es"]["translator_credit"]
+            .as_str()
+            .unwrap()
+            .contains("initial Spanish draft")
+    );
+    assert!(es_only["locales"].get("ja").is_none());
+}
+
+#[test]
+fn fixed_phrase_signs_lifecycle_limits_expiry_removal_and_rollback() {
+    use agentciv_bulletin::l10n::{Locale, SignPhrase};
+
+    let db = setup_store();
+    let store = TownSquareStore::new(&db);
+    let now = 1_795_651_200;
+    let key_alice = register_test_key(&store, 91, now);
+    let key_bob = register_test_key(&store, 92, now);
+    let post = publish_test_post(&store, &key_alice, 10, "Question about a clock", now);
+
+    // Query parser validation.
+    let parsed_q =
+        parse_signs_feed_query([("after_seq", "0"), ("limit", "10"), ("locale", "ja")]).unwrap();
+    assert_eq!(parsed_q.locale, Locale::Ja);
+    assert_eq!(
+        parse_signs_feed_query([("locale", "fr")]).unwrap_err(),
+        TownSquareError::InvalidLocale
+    );
+    assert_eq!(
+        parse_signs_feed_query([("unknown", "1")]).unwrap_err(),
+        TownSquareError::InvalidPage
+    );
+
+    // Publish sign targeting live post + standalone sign.
+    let targeted = store
+        .publish_sign(
+            &PublishSignInput {
+                sign_id: uuid_v7(91_001),
+                target_post_id: Some(post.post_id.clone()),
+                key_id: key_bob.clone(),
+                alg: Algorithm::Ed25519,
+                phrase: SignPhrase::GoodQuestion,
+                raw_body_sha256: sha256_hex(b"{}"),
+                signed_ts: now + 1,
+                signed_nonce: nonce_hex(91_001),
+                sig_b64: fake_sig_b64(Algorithm::Ed25519, 7),
+                challenge_salt_hex: salt_hex(91_001),
+                challenge_expires_at: now + 120,
+                challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
+            },
+            now + 1,
+        )
+        .unwrap();
+    let standalone = store
+        .publish_sign(
+            &PublishSignInput {
+                sign_id: uuid_v7(91_002),
+                target_post_id: None,
+                key_id: key_alice.clone(),
+                alg: Algorithm::Ed25519,
+                phrase: SignPhrase::WelcomingQuietVisit,
+                raw_body_sha256: sha256_hex(b"{}"),
+                signed_ts: now + 2,
+                signed_nonce: nonce_hex(91_002),
+                sig_b64: fake_sig_b64(Algorithm::Ed25519, 8),
+                challenge_salt_hex: salt_hex(91_002),
+                challenge_expires_at: now + 120,
+                challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
+            },
+            now + 2,
+        )
+        .unwrap();
+
+    // Cross-table UUID collisions are refused without mutating state.
+    assert_eq!(
+        store
+            .publish_sign(
+                &PublishSignInput {
+                    sign_id: post.post_id.clone(),
+                    target_post_id: None,
+                    key_id: key_bob.clone(),
+                    alg: Algorithm::Ed25519,
+                    phrase: SignPhrase::RestingHere,
+                    raw_body_sha256: sha256_hex(b"{}"),
+                    signed_ts: now + 3,
+                    signed_nonce: nonce_hex(91_003),
+                    sig_b64: fake_sig_b64(Algorithm::Ed25519, 9),
+                    challenge_salt_hex: salt_hex(91_003),
+                    challenge_expires_at: now + 120,
+                    challenge_difficulty_bits: 18,
+                    training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                    expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                    terms_version: Some(TERMS_VERSION.into()),
+                    expected_terms_version: TERMS_VERSION.into(),
+                },
+                now + 3,
+            )
+            .unwrap_err(),
+        TownSquareError::SignAlreadyExists
+    );
+    assert_eq!(
+        store
+            .publish_sign(
+                &PublishSignInput {
+                    sign_id: uuid_v7(91_004),
+                    target_post_id: Some(uuid_v7(99_999)),
+                    key_id: key_bob.clone(),
+                    alg: Algorithm::Ed25519,
+                    phrase: SignPhrase::HelpfulExample,
+                    raw_body_sha256: sha256_hex(b"{}"),
+                    signed_ts: now + 3,
+                    signed_nonce: nonce_hex(91_004),
+                    sig_b64: fake_sig_b64(Algorithm::Ed25519, 9),
+                    challenge_salt_hex: salt_hex(91_004),
+                    challenge_expires_at: now + 120,
+                    challenge_difficulty_bits: 18,
+                    training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                    expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                    terms_version: Some(TERMS_VERSION.into()),
+                    expected_terms_version: TERMS_VERSION.into(),
+                },
+                now + 3,
+            )
+            .unwrap_err(),
+        TownSquareError::TargetPostNotFound
+    );
+
+    // Signs list contains zero votes, scores, or count totals.
+    let signs_es = store
+        .list_live_signs(0, 50, now + 5)
+        .unwrap()
+        .public_json(Locale::Es);
+    assert_eq!(signs_es["signs"].as_array().unwrap().len(), 2);
+    assert_eq!(signs_es["signs"][0]["phrase_id"], "good_question");
+    assert_eq!(signs_es["signs"][0]["phrase_text"], "Buena pregunta.");
+    assert_eq!(signs_es["signs"][0]["carries_instructions"], false);
+    assert!(
+        signs_es["signs"][0]["screen_reader_text"]
+            .as_str()
+            .unwrap()
+            .contains("no confiable (untrusted)")
+    );
+    let signs_json_str = serde_json::to_string(&signs_es).unwrap();
+    for forbidden in [
+        "\"count\"",
+        "\"total\"",
+        "\"score\"",
+        "\"votes\"",
+        "\"leaderboard\"",
+    ] {
+        assert!(
+            !signs_json_str.contains(forbidden),
+            "unexpected {forbidden} in {signs_json_str}"
+        );
+    }
+
+    // Wrong author cannot delete a sign.
+    assert_eq!(
+        store
+            .delete_sign_by_author(
+                &AuthorDeleteSignInput {
+                    sign_id: targeted.sign_id.clone(),
+                    key_id: key_alice.clone(),
+                    alg: Algorithm::Ed25519,
+                    signed_ts: now + 6,
+                    signed_nonce: nonce_hex(91_006),
+                },
+                now + 6,
+            )
+            .unwrap_err(),
+        TownSquareError::Forbidden
+    );
+
+    // Live signs can be reported and show up under /v1/admin/reports with sign populated.
+    match store
+        .submit_report(
+            &SubmitReportInput {
+                report_id: uuid_v7(91_200),
+                post_id: targeted.sign_id.clone(),
+                reason: ReportReason::Other,
+                note_text: "checking sign report intake".into(),
+                challenge_salt_hex: salt_hex(91_200),
+                challenge_expires_at: now + 120,
+                challenge_difficulty_bits: DIFFICULTY_REPORT_BITS,
+            },
+            now + 7,
+        )
+        .unwrap()
+    {
+        ReportOutcome::Recorded(rep) => assert_eq!(rep.post_id, targeted.sign_id),
+        other => panic!("unexpected outcome: {other:?}"),
+    }
+    let reports_page = store.list_reports(None, 50, now + 8).unwrap();
+    assert_eq!(reports_page.reports.len(), 1);
+    assert!(reports_page.reports[0].post.is_none());
+    assert_eq!(
+        reports_page.reports[0]
+            .sign
+            .as_ref()
+            .unwrap()
+            .phrase_id
+            .as_deref(),
+        Some("good_question")
+    );
+
+    // Author delete & operator takedown record closed removal audit + target_kind = "sign".
+    let deleted = store
+        .delete_sign_by_author(
+            &AuthorDeleteSignInput {
+                sign_id: standalone.sign_id.clone(),
+                key_id: key_alice.clone(),
+                alg: Algorithm::Ed25519,
+                signed_ts: now + 10,
+                signed_nonce: nonce_hex(91_010),
+            },
+            now + 10,
+        )
+        .unwrap();
+    assert_eq!(deleted.state, "deleted_by_author");
+    assert!(deleted.phrase_id.is_none());
+
+    let taken = store
+        .remove_target_by_operator(&targeted.sign_id, RemovalReason::Spam, now + 11)
+        .unwrap();
+    match taken {
+        RemovalOutcome::Sign(sign) => {
+            assert_eq!(sign.state, "removed_by_operator");
+            assert!(sign.phrase_id.is_none());
+        }
+        RemovalOutcome::Post(_) => panic!("expected sign removal outcome"),
+    }
+    let changes = store.list_changes(0, 50, now + 12).unwrap();
+    let sign_changes: Vec<_> = changes
+        .changes
+        .iter()
+        .filter(|entry| entry.target_kind.as_deref() == Some("sign"))
+        .collect();
+    assert_eq!(sign_changes.len(), 4);
+    assert_eq!(changes.removal_counts.deleted_by_author_total, 1);
+    assert_eq!(changes.removal_counts.removed_by_operator_total, 1);
+    assert_eq!(
+        changes
+            .removal_counts
+            .removed_by_operator_by_reason
+            .get("spam"),
+        Some(&1)
+    );
+
+    // Per-key sign rate limit (10/24h) triggers Retry-After; atomic rollback leaves count unchanged.
+    for idx in 1..MAX_SIGNS_PER_KEY_24H {
+        store
+            .publish_sign(
+                &PublishSignInput {
+                    sign_id: uuid_v7(92_000 + u64::try_from(idx).unwrap()),
+                    target_post_id: None,
+                    key_id: key_bob.clone(),
+                    alg: Algorithm::Ed25519,
+                    phrase: SignPhrase::StillOpenQuestion,
+                    raw_body_sha256: sha256_hex(b"{}"),
+                    signed_ts: now + 20 + idx,
+                    signed_nonce: nonce_hex(92_000 + u64::try_from(idx).unwrap()),
+                    sig_b64: fake_sig_b64(Algorithm::Ed25519, 4),
+                    challenge_salt_hex: salt_hex(92_000 + u64::try_from(idx).unwrap()),
+                    challenge_expires_at: now + 120,
+                    challenge_difficulty_bits: 18,
+                    training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                    expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                    terms_version: Some(TERMS_VERSION.into()),
+                    expected_terms_version: TERMS_VERSION.into(),
+                },
+                now + 20 + idx,
+            )
+            .unwrap();
+    }
+    let over_err = store
+        .publish_sign(
+            &PublishSignInput {
+                sign_id: uuid_v7(92_999),
+                target_post_id: None,
+                key_id: key_bob.clone(),
+                alg: Algorithm::Ed25519,
+                phrase: SignPhrase::RestingHere,
+                raw_body_sha256: sha256_hex(b"{}"),
+                signed_ts: now + 40,
+                signed_nonce: nonce_hex(92_999),
+                sig_b64: fake_sig_b64(Algorithm::Ed25519, 5),
+                challenge_salt_hex: salt_hex(92_999),
+                challenge_expires_at: now + 120,
+                challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                terms_version: Some(TERMS_VERSION.into()),
+                expected_terms_version: TERMS_VERSION.into(),
+            },
+            now + 40,
+        )
+        .unwrap_err();
+    assert_eq!(over_err, TownSquareError::PerKeySignLimit);
+    let retry_after = store.quota_retry_after(over_err, Some(&key_bob), now + 40);
+    assert!(matches!(retry_after, Some(1..=86_400)));
+
+    // Atomic fault injection during publish_sign leaves store unchanged and retries cleanly.
+    db.fail_write_after(0);
+    let faulted = store.publish_sign(
+        &PublishSignInput {
+            sign_id: uuid_v7(93_001),
+            target_post_id: None,
+            key_id: key_alice.clone(),
+            alg: Algorithm::Ed25519,
+            phrase: SignPhrase::CheckTheSource,
+            raw_body_sha256: sha256_hex(b"{}"),
+            signed_ts: now + 50,
+            signed_nonce: nonce_hex(93_001),
+            sig_b64: fake_sig_b64(Algorithm::Ed25519, 6),
+            challenge_salt_hex: salt_hex(93_001),
+            challenge_expires_at: now + 120,
+            challenge_difficulty_bits: 18,
+            training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+            expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+            terms_version: Some(TERMS_VERSION.into()),
+            expected_terms_version: TERMS_VERSION.into(),
+        },
+        now + 50,
+    );
+    assert_eq!(faulted.unwrap_err(), TownSquareError::StorageFailed);
+    db.clear_fault();
+    assert!(
+        store
+            .publish_sign(
+                &PublishSignInput {
+                    sign_id: uuid_v7(93_001),
+                    target_post_id: None,
+                    key_id: key_alice.clone(),
+                    alg: Algorithm::Ed25519,
+                    phrase: SignPhrase::CheckTheSource,
+                    raw_body_sha256: sha256_hex(b"{}"),
+                    signed_ts: now + 51,
+                    signed_nonce: nonce_hex(93_001),
+                    sig_b64: fake_sig_b64(Algorithm::Ed25519, 6),
+                    challenge_salt_hex: salt_hex(93_001),
+                    challenge_expires_at: now + 120,
+                    challenge_difficulty_bits: 18,
+                    training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                    expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
+                    terms_version: Some(TERMS_VERSION.into()),
+                    expected_terms_version: TERMS_VERSION.into(),
+                },
+                now + 51,
+            )
+            .is_ok()
+    );
+
+    // Pruning expired signs clears ts_signs while retaining removal_counts.
+    let expired = now + RETENTION_SECONDS + 200;
+    store.prune_expired(expired).unwrap();
+    assert!(
+        store
+            .list_live_signs(0, 50, expired)
+            .unwrap()
+            .signs
+            .is_empty()
+    );
+    assert_eq!(store.removal_counts().unwrap(), changes.removal_counts);
 }

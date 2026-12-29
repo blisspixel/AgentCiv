@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+import hashlib
 import json
+import re
+from dataclasses import dataclass
 from pathlib import Path
-import sys
 from typing import Any
 
+DEFAULT_ALLOWLIST = Path(__file__).resolve().parents[2] / "website" / "research-library.json"
 REQUIRED_TOP_KEYS = (
     "schema_version",
     "updated",
@@ -37,7 +39,7 @@ class ResolutionOutcome:
 
 
 def load_graph(path: Path) -> dict[str, Any]:
-    """Load and parse a built research-graph.json file without duplicate JSON keys."""
+    """Load a graph or its public library without duplicate JSON keys."""
     def unique_pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
         out: dict[str, Any] = {}
         for k, v in items:
@@ -49,16 +51,75 @@ def load_graph(path: Path) -> dict[str, Any]:
     raw = path.read_text(encoding="utf-8")
     parsed: object = json.loads(raw, object_pairs_hook=unique_pairs)
     if not isinstance(parsed, dict):
-        raise GraphVerificationError("graph root must be a JSON object")
+        raise GraphVerificationError("catalog root must be a JSON object")
     return parsed
 
 
-def verify_graph(graph: dict[str, Any], allowlist_path: Path | None = None) -> dict[str, Any]:
+def _check_dossiers(nodes: dict[str, dict[str, Any]], allowlist_path: Path) -> None:
+    """Compare the public dossier projection with a separately trusted library."""
+    library = load_graph(allowlist_path)
+    entries = library.get("entries")
+    if (
+        type(library.get("schema_version")) is not int
+        or library["schema_version"] != 1
+        or not isinstance(entries, list)
+    ):
+        raise GraphVerificationError("expected a version 1 research library")
+    approved: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise GraphVerificationError("invalid dossier allowlist entry")
+        slug = entry.get("slug")
+        if (
+            not isinstance(slug, str)
+            or len(slug) > 96
+            or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug)
+        ):
+            raise GraphVerificationError("invalid dossier allowlist slug")
+        if any(
+            not isinstance(entry.get(k), str) or not entry[k].strip()
+            for k in ("title", "summary", "evidence_state")
+        ):
+            raise GraphVerificationError("missing reviewed dossier metadata")
+        nid = f"dossier:{slug}"
+        if nid in approved:
+            raise GraphVerificationError("duplicate dossier allowlist slug")
+        approved[nid] = entry
+
+    for nid, node in nodes.items():
+        if node["node_kind"] != "dossier" and not nid.lower().startswith("dossier:"):
+            continue
+        if nid not in approved:
+            raise GraphVerificationError("dossier not present on allowlist")
+        reviewed = approved[nid]
+        # Match the dossier projection in agentciv-directory/src/graph.rs.
+        lenses = node.get("lenses")
+        if not isinstance(lenses, list) or any(
+            not isinstance(lens, str) or nodes.get(lens, {}).get("node_kind") != "lens"
+            for lens in lenses
+        ):
+            raise GraphVerificationError("unknown dossier lens")
+        expected = {
+            "id": nid,
+            "node_kind": "dossier",
+            "url": "/research/" + reviewed["slug"],
+            "editorial_status": "published",
+            "publication_scope": "public_site",
+            "title": reviewed["title"],
+            "summary": reviewed["summary"],
+            "evidence_state": reviewed["evidence_state"],
+            "lenses": lenses,
+        }
+        if node != expected:
+            raise GraphVerificationError("dossier differs from reviewed public fields")
+
+
+def verify_graph(graph: dict[str, Any], allowlist_path: Path = DEFAULT_ALLOWLIST) -> dict[str, Any]:
     """Verify schema shape, no draft-agent leakage, symmetric backlinks, and artifact classification."""
     for key in REQUIRED_TOP_KEYS:
         if key not in graph:
             raise GraphVerificationError(f"missing required top-level key `{key}`")
-    if graph.get("schema_version") != 1:
+    if type(graph.get("schema_version")) is not int or graph["schema_version"] != 1:
         raise GraphVerificationError("schema_version must equal 1")
 
     nodes_list = graph["nodes"]
@@ -84,13 +145,13 @@ def verify_graph(graph: dict[str, Any], allowlist_path: Path | None = None) -> d
             raise GraphVerificationError("node missing string id")
         if nid in nodes_by_id:
             raise GraphVerificationError(f"duplicate node id `{nid}`")
-        if kind not in VALID_NODE_KINDS:
+        if not isinstance(kind, str) or kind not in VALID_NODE_KINDS:
             raise GraphVerificationError(f"{nid}: invalid node_kind `{kind}`")
         if node.get("editorial_status") == "draft-agent":
             raise GraphVerificationError(f"{nid}: draft-agent node must not appear in public graph")
         if kind == "artifact":
             akind = node.get("artifact_kind")
-            if akind not in VALID_ARTIFACT_KINDS:
+            if not isinstance(akind, str) or akind not in VALID_ARTIFACT_KINDS:
                 raise GraphVerificationError(f"{nid}: artifact missing valid artifact_kind `{akind}`")
         if kind == "source":
             url = node.get("url")
@@ -100,14 +161,7 @@ def verify_graph(graph: dict[str, Any], allowlist_path: Path | None = None) -> d
                 seen_source_urls.add(url)
         nodes_by_id[nid] = node
 
-    if allowlist_path is not None:
-        allow_doc = json.loads(allowlist_path.read_text(encoding="utf-8"))
-        allowed_dossiers = {
-            f"dossier:{entry['slug']}" for entry in allow_doc.get("entries", []) if isinstance(entry, dict)
-        }
-        for nid, node in nodes_by_id.items():
-            if node.get("node_kind") == "dossier" and nid not in allowed_dossiers:
-                raise GraphVerificationError(f"{nid}: dossier not present on allowlist")
+    _check_dossiers(nodes_by_id, allowlist_path)
 
     expected_backlinks: dict[str, set[tuple[str, str, str, str]]] = {nid: set() for nid in nodes_by_id}
     for edge in edges_list:
@@ -239,6 +293,98 @@ def collect_gaps(graph: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def collect_landscape(graph: dict[str, Any], sources: dict[str, Any]) -> dict[str, Any]:
+    """Describe a verified graph and its source register without pooling studies."""
+    entries = sources.get("sources")
+    if type(sources.get("schema_version")) is not int or sources["schema_version"] != 1 or not isinstance(entries, list):
+        raise GraphVerificationError("expected version 1 research-sources.json")
+    nodes = {node["id"]: node for node in graph["nodes"]}
+    source_ids = {key for key, node in nodes.items() if node["node_kind"] == "source"}
+    groups: dict[str, dict[str, list[str]]] = {}
+    arxiv: dict[str, dict[str, list[str]]] = {}
+    seen: set[str] = set()
+
+    def add(field: str, value: object, key: str) -> None:
+        if not isinstance(value, str) or not value.strip():
+            raise GraphVerificationError(f"{key}: missing {field}")
+        groups.setdefault(field, {}).setdefault(value, []).append(key)
+
+    for key, node in sorted(nodes.items()):
+        kind = node["node_kind"]
+        add("node_kind", kind, key)
+        if kind == "study":
+            add("execution_state", node.get("execution_state"), key)
+            add("authorization_state", node.get("authorization_state"), key)
+        if kind == "artifact":
+            add("artifact_kind", node.get("artifact_kind"), key)
+        if kind == "question":
+            if node.get("editorial_status") not in ("reviewed", "published"):
+                raise GraphVerificationError(f"{key}: question outside public review scope")
+            add("question_edition", node.get("edition"), key)
+        if kind in ("study", "question", "source", "dossier"):
+            lenses = node.get("lenses")
+            if not isinstance(lenses, list) or not all(isinstance(lens, str) for lens in lenses):
+                raise GraphVerificationError(f"{key}: invalid lenses")
+            for lens in sorted(set(lenses)):
+                if nodes.get(lens, {}).get("node_kind") != "lens":
+                    raise GraphVerificationError(f"{key}: unresolved lens")
+                add("lens_membership", lens, key)
+
+    for source in entries:
+        if not isinstance(source, dict):
+            raise GraphVerificationError("invalid source note")
+        key = source.get("id")
+        if not isinstance(key, str) or key not in source_ids or key in seen:
+            raise GraphVerificationError("duplicate or unmatched source note")
+        seen.add(key)
+        node = nodes[key]
+        state = source.get("review_state")
+        depth = source.get("read_depth")
+        if (state not in ("cited", "checked") or state != node.get("editorial_status")
+                or source.get("title") != node.get("title")
+                or node.get("evidence_state") != f"{depth} ({source.get('link_retraction_state')})"):
+            raise GraphVerificationError(f"{key}: source register and graph disagree")
+        add("source_review", state, key)
+        add("read_depth", depth, key)
+        add("source_type", source.get("source_type"), key)
+        identifier = source.get("identifier")
+        add("identifier", identifier, key)
+        # Normalize only the modern arXiv IDs we recognize. Preserve all other labels.
+        match = re.fullmatch(r"arXiv:([0-9]{4}\.[0-9]{4,5})(v[1-9][0-9]*)?", str(identifier))
+        if match:
+            family, version = match.groups()
+            arxiv.setdefault(family, {}).setdefault(version or "unspecified", []).append(key)
+        else:
+            add("unresolved_work_identifiers", identifier, key)
+
+    if seen != source_ids:
+        raise GraphVerificationError("source register omits a graph source")
+
+    def fingerprint(doc: dict[str, Any]) -> str:
+        data = json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+        return hashlib.sha256(data.encode("ascii")).hexdigest()
+
+    return {
+        "schema_version": 1,
+        "graph_updated": graph["updated"],
+        "graph_json_sha256": fingerprint(graph),
+        "sources_json_sha256": fingerprint(sources),
+        "scope": "One public graph. Lens memberships overlap. Group members are record IDs.",
+        "limits": (
+            "An identifier family can span editions. Distinct families can share data. "
+            "Independent reviews, replications and approval to run new studies cannot be inferred."
+        ),
+        "groups": {
+            field: {label: {"count": len(ids), "ids": sorted(ids)} for label, ids in sorted(rows.items())}
+            for field, rows in sorted(groups.items())
+        },
+        "arxiv_families": {
+            family: {version: sorted(ids) for version, ids in sorted(versions.items())}
+            for family, versions in sorted(arxiv.items())
+        },
+    }
+
+
 def _emit(payload: object, as_json: bool) -> None:
     if as_json:
         print(json.dumps(payload, indent=2))
@@ -250,37 +396,44 @@ def _emit(payload: object, as_json: bool) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Verify and navigate research-graph.json offline.")
+    parser = argparse.ArgumentParser(
+        description="Verify and navigate research-graph.json offline."
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_verify = sub.add_parser("verify", help="Verify invariants of a built research-graph.json")
-    p_verify.add_argument("--graph", type=Path, required=True)
-    p_verify.add_argument("--allowlist", type=Path, default=None)
-    p_verify.add_argument("--json", action="store_true")
+    p_verify = sub.add_parser(
+        "verify", help="Verify invariants of a built research-graph.json"
+    )
 
     p_lenses = sub.add_parser("lenses", help="List disciplinary lenses and node counts")
-    p_lenses.add_argument("--graph", type=Path, required=True)
-    p_lenses.add_argument("--json", action="store_true")
 
     p_node = sub.add_parser("node", help="Inspect one node and its bidirectional links")
     p_node.add_argument("query")
-    p_node.add_argument("--graph", type=Path, required=True)
-    p_node.add_argument("--json", action="store_true")
 
-    p_cite = sub.add_parser("citation", help="Show pinned citation and provenance summary")
+    p_cite = sub.add_parser(
+        "citation", help="Show pinned citation and provenance summary"
+    )
     p_cite.add_argument("query")
-    p_cite.add_argument("--graph", type=Path, required=True)
-    p_cite.add_argument("--json", action="store_true")
 
     p_gaps = sub.add_parser("gaps", help="Show unindexed source links, open proposals, and derived collapses")
-    p_gaps.add_argument("--graph", type=Path, required=True)
-    p_gaps.add_argument("--json", action="store_true")
+
+    p_landscape = sub.add_parser("landscape", help="Count records by status and source family")
+    p_landscape.add_argument("--sources", type=Path, required=True, help="Matching research-sources.json")
+
+    for command in (p_verify, p_lenses, p_node, p_cite, p_gaps, p_landscape):
+        command.add_argument("--graph", type=Path, required=True)
+        command.add_argument("--allowlist", type=Path, default=DEFAULT_ALLOWLIST,
+                             help="Trusted research-library.json for this edition (default: checkout)")
+        command.add_argument("--json", action="store_true")
 
     args = parser.parse_args(argv)
     try:
         graph = load_graph(args.graph)
-        summary = verify_graph(graph, getattr(args, "allowlist", None))
-    except (OSError, json.JSONDecodeError, GraphVerificationError) as err:
+        summary = verify_graph(graph, args.allowlist)
+        if args.command == "landscape":
+            _emit(collect_landscape(graph, load_graph(args.sources)), args.json)
+            return 0
+    except (OSError, UnicodeError, json.JSONDecodeError, GraphVerificationError) as err:
         _emit({"error": str(err)}, getattr(args, "json", False))
         return 1
 

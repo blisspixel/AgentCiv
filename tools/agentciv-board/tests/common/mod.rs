@@ -49,6 +49,14 @@ pub struct Room {
 
 impl Room {
     fn host_config(visibility: &str, extra: &[Value]) -> (TempDir, PathBuf) {
+        Self::host_config_rooms(visibility, extra, false)
+    }
+
+    fn host_config_rooms(
+        visibility: &str,
+        extra: &[Value],
+        enable_rooms: bool,
+    ) -> (TempDir, PathBuf) {
         let directory = TempDir::new().unwrap();
         let mut credentials: Vec<Value> = NAMES
             .iter()
@@ -64,7 +72,7 @@ impl Room {
             json!({"world_id": WORLD, "title": "Test Board",
                 "database_path": directory.path().join("world.sqlite"),
                 "listen": "127.0.0.1:0", "visibility": visibility, "retention_seconds": 86400,
-                "max_payload_bytes": 16384, "credentials": credentials})
+                "max_payload_bytes": 16384, "enable_rooms": enable_rooms, "credentials": credentials})
             .to_string(),
         )
         .unwrap();
@@ -88,13 +96,27 @@ impl Room {
         Self::start_with(visibility, &[])
     }
 
+    /// Start the Rust reference host with `enable_rooms` toggled explicitly.
+    pub fn start_rooms(visibility: &str, enable_rooms: bool) -> Self {
+        Self::configured_rooms(visibility, &[], false, enable_rooms)
+    }
+
     /// The Rust reference host with these credentials added, for example key-only ones.
     pub fn start_with(visibility: &str, extra: &[Value]) -> Self {
         Self::configured(visibility, extra, false)
     }
 
     pub fn configured(visibility: &str, extra: &[Value], files: bool) -> Self {
-        let (directory, config_path) = Self::host_config(visibility, extra);
+        Self::configured_rooms(visibility, extra, files, false)
+    }
+
+    pub fn configured_rooms(
+        visibility: &str,
+        extra: &[Value],
+        files: bool,
+        enable_rooms: bool,
+    ) -> Self {
+        let (directory, config_path) = Self::host_config_rooms(visibility, extra, enable_rooms);
         if files {
             let root = directory.path().join("objects");
             std::fs::create_dir(&root).unwrap();
@@ -130,9 +152,18 @@ impl Room {
         Self::start_python_with(visibility, &[])
     }
 
+    /// Start the Python host with `enable_rooms` toggled explicitly.
+    pub fn start_python_rooms(visibility: &str, enable_rooms: bool) -> Self {
+        Self::start_python_configured(visibility, &[], enable_rooms)
+    }
+
     /// The Python host with these credentials added.
     pub fn start_python_with(visibility: &str, extra: &[Value]) -> Self {
-        let (directory, config_path) = Self::host_config(visibility, extra);
+        Self::start_python_configured(visibility, extra, false)
+    }
+
+    pub fn start_python_configured(visibility: &str, extra: &[Value], enable_rooms: bool) -> Self {
+        let (directory, config_path) = Self::host_config_rooms(visibility, extra, enable_rooms);
         let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../implementations/http-commons-python/host.py");
         let mut child = Command::new(python::interpreter())

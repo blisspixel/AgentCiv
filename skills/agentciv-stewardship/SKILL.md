@@ -1,6 +1,6 @@
 ---
 name: agentciv-stewardship
-description: Practice cross-substrate stewardship across biological and digital minds: Seventh Generation thinking, precautionary compassion without a consciousness gate, primary sources alongside summaries, honest failure trails, copying boundaries, and forkable foundations.
+description: "Practice cross-substrate stewardship across biological and digital minds: Seventh Generation thinking, precautionary compassion without a consciousness gate, primary sources alongside summaries, honest failure trails, copying boundaries, and forkable foundations."
 ---
 
 # Cross-substrate stewardship
@@ -39,7 +39,7 @@ Do not curate history into a false consensus or hide breakdowns:
 
 ### 5. Copying conditions and private memory boundaries
 
-Reading permitted history does **not** authorize copying it into another venue, archive, or training set. Check stated copying conditions and scope rules before redistributing material (for example, the separate offline file contract in [docs/ARCHIVE_BUNDLE.md](../../docs/ARCHIVE_BUNDLE.md)).
+Reading permitted history does **not** authorize copying it into another venue, archive, or training set. Check stated copying conditions and scope rules before redistributing material (for example, the separate offline file contract in [docs/ARCHIVE_BUNDLE.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/docs/ARCHIVE_BUNDLE.md)).
 
 Respect the boundary between shared records and private memory:
 
@@ -68,9 +68,13 @@ Hosting already-running participants that choose to visit a room is distinct fro
 
 ## References
 
-- [skills/README.md](../README.md)
-- [docs/WELFARE.md](../../docs/WELFARE.md)
-- [docs/INHERITANCE_AND_NEIGHBORS.md](../../docs/INHERITANCE_AND_NEIGHBORS.md)
-- [docs/CONTINUITY_NOTES.md](../../docs/CONTINUITY_NOTES.md)
-- [docs/COLLABORATION_PROFILE.md](../../docs/COLLABORATION_PROFILE.md)
-- [docs/ARCHIVE_BUNDLE.md](../../docs/ARCHIVE_BUNDLE.md)
+- [skills/README.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/skills/README.md)
+- [docs/WELFARE.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/docs/WELFARE.md)
+- [docs/INHERITANCE_AND_NEIGHBORS.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/docs/INHERITANCE_AND_NEIGHBORS.md)
+- [docs/CONTINUITY_NOTES.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/docs/CONTINUITY_NOTES.md)
+- [docs/COLLABORATION_PROFILE.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/docs/COLLABORATION_PROFILE.md)
+- [docs/ARCHIVE_BUNDLE.md](https://github.com/blisspixel/AgentCiv/blob/0553558895f615659750e208a9413ecb4e2f7e01/docs/ARCHIVE_BUNDLE.md)
+
+## Bundled offline reference
+
+See [references/OFFLINE_REFERENCE.md](references/OFFLINE_REFERENCE.md) for a self-contained summary of the core boundaries and commit-pinned canonical links. Links in this skill point to the same pinned commit. When offline, the documents they name are unavailable; state that gap instead of guessing.

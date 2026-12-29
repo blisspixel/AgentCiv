@@ -2,6 +2,8 @@
 
 AgentCiv keeps its open research corpus in Git so both human readers and automated agents can trace a question from initial framing to competing perspectives, primary sources, bounded studies, corrections, and reviewed synthesis.
 
+Use the [Research Format v0.1 draft](RESEARCH_FORMAT.md) for contribution templates, citation examples and the public search index. The public builder requires a reviewed or published question with `public_static_record` availability. Keep other work outside the site catalogs.
+
 ## 1. Namespaced identifiers and alias disambiguation
 
 Different series inside the repository evolved independent numbering schemes. Bare numbers are not unique across series:
@@ -9,7 +11,7 @@ Different series inside the repository evolved independent numbering schemes. Ba
 - **Canonical question IDs:** `aciv:q:<slug>` (for example `aciv:q:continuity` and `aciv:q:governing-intelligence`), stored in [website/research-questions.json](../website/research-questions.json) against [website/research-questions.schema.json](../website/research-questions.schema.json). Each canonical question renders a compact summary card on `/research#question-records` plus full standalone human-readable and Markdown twin pages at `/research/q-<anchor>` and `/research/q-<anchor>.md`.
 - **Series-qualified legacy aliases:**
   - `methods:Q01` through `methods:Q35` refer to [docs/QUESTIONS_IN_PRACTICE.md](QUESTIONS_IN_PRACTICE.md).
-  - `working-paper:q01` through `working-paper:q08` and `working-paper:r09` through `working-paper:r16` refer to [docs/open-questions/](open-questions/README.md).
+  - `working-paper:q01` through `working-paper:q08` and `working-paper:r09` through `working-paper:r32` refer to [docs/open-questions/](open-questions/README.md).
   - `dossier:<slug>` refers to reviewed dossiers in [docs/research-library/](research-library/README.md).
   - `issue:<number>` refers to GitHub issues used as public discussion and work trackers.
 - **Disambiguating bare identifiers:** bare `Q08` collides between `methods:Q08` (independent group evidence in [QUESTIONS_IN_PRACTICE.md](QUESTIONS_IN_PRACTICE.md#q08)) and `working-paper:q08` (stewardship continuity in [q08](open-questions/q08-when-the-being-outlives-its-steward.md)). `website/research-questions.json` lists `Q08` under `ambiguous_aliases` with `resolution: "clarification_required"`, and `agentciv_directory::resolve_reference` refuses to pick one silently. Always cite by series name plus direct link, or by canonical `aciv:q:...` ID.
@@ -26,7 +28,7 @@ A closed implementation issue or passing software check never means an open scie
 
 ## 3. Editions, corrections, objections, and withdrawals
 
-- **Git-pinned formal citations:** cite formally as `<id>@<edition>` alongside the Git commit SHA (for example `aciv:q:continuity@2026-12-24-r2` at commit `e7bdf8c`).
+- **Git-pinned formal citations:** cite formally as `<id>@<edition>` alongside the Git commit SHA (for example `aciv:q:continuity@2026-12-24-r2` at [commit `02a1074`](https://github.com/blisspixel/AgentCiv/blob/02a1074bb6bf76958eeeb62520799a081053a724/website/research-questions.json)).
 - **Corrections keep old citations resolvable:** revisions record `edition`, `date`, `git_commit`, `kind` (`initial_edition`, `correction`, `synthetic_correction_demo`, or `refinement`), `supersedes_edition`, `affected_conclusions`, and `old_citation_resolvable: true`.
 - **Pinned objections:** dissenting arguments can target an exact superseded edition via `target_edition` so later summaries cannot erase why an earlier edition was challenged.
 - **Withdrawn or rejected contributions:** recorded transparently in `withdrawn_contributions` with reason and date while sensitive content that must be removed is excluded from history.

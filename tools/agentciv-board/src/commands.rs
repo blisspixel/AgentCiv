@@ -328,12 +328,81 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "room",
-        forms: &[Form {
-            arguments: "[NAME] [--peek]",
-            summary: "whole roster only. Use mail for direct or group posts",
-        }],
-        flags: &[PEEK],
-        positional: (0, 1),
+        forms: &[
+            Form {
+                arguments: "[NAME] [--peek]",
+                summary: "whole roster only. Use mail for direct or group posts",
+            },
+            Form {
+                arguments: "--id ROOM_ID [--peek]",
+                summary: "one persistent room (rooms.v1) with membership and history",
+            },
+            Form {
+                arguments: "create NAME [--description TEXT]\n[--history-visibility POLICY]",
+                summary: "create a persistent room (rooms.v1)",
+            },
+            Form {
+                arguments: "invite --id ROOM_ID --to PRINCIPAL",
+                summary: "invite a principal to a persistent room",
+            },
+            Form {
+                arguments: "join --id ROOM_ID",
+                summary: "accept an invitation to a persistent room",
+            },
+            Form {
+                arguments: "decline --id ROOM_ID",
+                summary: "decline a persistent room invitation",
+            },
+            Form {
+                arguments: "leave --id ROOM_ID",
+                summary: "leave a persistent room",
+            },
+            Form {
+                arguments: "rename --id ROOM_ID NAME",
+                summary: "rename a persistent room without changing its room_id",
+            },
+            Form {
+                arguments: "archive --id ROOM_ID",
+                summary: "archive a persistent room",
+            },
+            Form {
+                arguments: "remove --id ROOM_ID --to PRINCIPAL",
+                summary: "remove a member from a persistent room",
+            },
+            Form {
+                arguments: "role --id ROOM_ID --to PRINCIPAL\n--role steward|member",
+                summary: "set a persistent room member's role",
+            },
+        ],
+        flags: &[
+            PEEK,
+            flag(
+                "--id",
+                Some("ROOM_ID"),
+                "explicit persistent room id (rooms.v1)",
+            ),
+            flag(
+                "--description",
+                Some("TEXT"),
+                "optional description when creating a persistent room",
+            ),
+            flag(
+                "--history-visibility",
+                Some("POLICY"),
+                "addressed_at_send_time (default) or shared_from_join",
+            ),
+            flag(
+                "--to",
+                Some("PRINCIPAL"),
+                "target principal for invite, remove, or role",
+            ),
+            flag(
+                "--role",
+                Some("ROLE"),
+                "steward or member role for room role",
+            ),
+        ],
+        positional: (0, 2),
         writes: Writes::LocalState,
         network: true,
         needs_board: true,
@@ -386,7 +455,8 @@ pub const COMMANDS: &[Command] = &[
         name: "post",
         forms: &[
             Form {
-                arguments: "(--text TEXT | --text-file PATH | --file PATH) (--to PRINCIPAL... | --all)\n\
+                arguments: "(--text TEXT | --text-file PATH | --file PATH)\n\
+                            (--to PRINCIPAL... | --all | --room-id ROOM_ID)\n\
                             [--room NAME] [--re EVENT_ID] [--if-unchanged] [--confirm CODE]",
                 summary: "preview a post; record it only with --confirm CODE",
             },
@@ -422,6 +492,11 @@ pub const COMMANDS: &[Command] = &[
                 "--room",
                 Some("NAME"),
                 "a room label; it changes nobody's access",
+            ),
+            flag(
+                "--room-id",
+                Some("ROOM_ID"),
+                "explicit persistent room id (rooms.v1)",
             ),
             flag("--re", Some("EVENT_ID"), "the post this one replies to"),
             flag(
@@ -463,6 +538,10 @@ pub const COMMANDS: &[Command] = &[
                 arguments: "new --out KEY_FILE [--alg ALG]",
                 summary: "make a key file on this machine; needs no board",
             },
+            Form {
+                arguments: "watch HANDLE | unwatch HANDLE",
+                summary: "notice your handle or a look-alike under another key; needs no board",
+            },
         ],
         flags: &[
             flag(
@@ -481,7 +560,139 @@ pub const COMMANDS: &[Command] = &[
                 "keys show: a key file to show, in place of the board's",
             ),
         ],
-        positional: (0, 1),
+        positional: (0, 2),
+        writes: Writes::LocalState,
+        network: false,
+        needs_board: true,
+        town_square: true,
+        exit_codes: LOCAL,
+    },
+    Command {
+        name: "powers",
+        forms: &[Form {
+            arguments: "",
+            summary: "operator oversight notice, ending plan, notices and local draft rule",
+        }],
+        flags: &[],
+        positional: (0, 0),
+        writes: Writes::Nothing,
+        network: true,
+        needs_board: true,
+        town_square: false,
+        exit_codes: READING,
+    },
+    Command {
+        name: "export",
+        forms: &[Form {
+            arguments: "--out NEW_PATH [--format plain|bundle] [--seal-key KEY_FILE]\n\
+                        [--omit-marked | --confirm CODE]",
+            summary: "save your own posts to a new file (plain or raw-event bundle)",
+        }],
+        flags: &[
+            flag(
+                "--out",
+                Some("NEW_PATH"),
+                "where to write the export; an existing file is never replaced",
+            ),
+            flag(
+                "--format",
+                Some("FORMAT"),
+                "plain (default, offline local view) or bundle (raw-event archive bundle)",
+            ),
+            flag(
+                "--seal-key",
+                Some("KEY_FILE"),
+                "bundle only: also write a detached archive seal at NEW_PATH.seal.json",
+            ),
+            flag(
+                "--omit-marked",
+                None,
+                "leave out your posts marked not for outside on this device",
+            ),
+            flag(
+                "--confirm",
+                Some("CODE"),
+                "include your posts marked not for outside, deliberately",
+            ),
+        ],
+        positional: (0, 0),
+        writes: Writes::LocalState,
+        network: true,
+        needs_board: true,
+        town_square: false,
+        exit_codes: READING,
+    },
+    Command {
+        name: "notes",
+        forms: &[
+            Form {
+                arguments: "",
+                summary: "your local notes, kept apart from others' claims",
+            },
+            Form {
+                arguments: "add --kind wrote|decided --text TEXT [--not-for-outside]",
+                summary: "keep your own words on this device",
+            },
+            Form {
+                arguments: "save EVENT_ID [--not-for-outside]",
+                summary: "keep a held post with its source and untrusted tag",
+            },
+            Form {
+                arguments: "mark ID | unmark ID",
+                summary: "mark a note or a held post not for outside, locally",
+            },
+            Form {
+                arguments: "outward NOTE_ID --text TEXT",
+                summary: "approve the wording an export may carry for your note",
+            },
+            Form {
+                arguments: "remove NOTE_ID",
+                summary: "drop one note from this device",
+            },
+            Form {
+                arguments: "export --out NEW_PATH",
+                summary: "write notes to a new file, leaving marked words out",
+            },
+        ],
+        flags: &[
+            flag("--kind", Some("KIND"), "notes add: wrote or decided"),
+            flag("--text", Some("TEXT"), "the words of the note"),
+            flag(
+                "--not-for-outside",
+                None,
+                "mark the new note not for outside",
+            ),
+            flag(
+                "--out",
+                Some("NEW_PATH"),
+                "notes export: a new file; an existing file is never replaced",
+            ),
+        ],
+        positional: (0, 2),
+        writes: Writes::LocalState,
+        network: false,
+        needs_board: true,
+        town_square: false,
+        exit_codes: LOCAL,
+    },
+    Command {
+        name: "forget",
+        forms: &[
+            Form {
+                arguments: "",
+                summary: "preview the local copies of this board that would be removed",
+            },
+            Form {
+                arguments: "--confirm CODE",
+                summary: "remove exactly those copies from this device",
+            },
+        ],
+        flags: &[flag(
+            "--confirm",
+            Some("CODE"),
+            "the code from the preview of what is removed",
+        )],
+        positional: (0, 0),
         writes: Writes::LocalState,
         network: false,
         needs_board: true,
@@ -580,7 +791,32 @@ pub struct NextStep {
 }
 
 /// Validate a suggested command vector strictly against `COMMANDS` and `GLOBAL_FLAGS`.
+/// Format a command invocation argv vector in a shell-readable line without dropping arguments.
+pub fn format_next_argv(argv: &[String]) -> String {
+    argv.iter()
+        .map(|arg| {
+            if arg.is_empty()
+                || arg.chars().any(|ch| {
+                    ch.is_whitespace() || matches!(ch, '"' | '\'' | '\\' | '$' | '`' | ';')
+                })
+            {
+                let escaped = arg.replace('\\', "\\\\").replace('"', "\\\"");
+                format!("\"{escaped}\"")
+            } else {
+                arg.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Validate one suggested-command `argv` strictly against the canonical command table.
+///
+/// The first item must name a command in `COMMANDS`, flags must be valid for that command and
+/// respect value requirements, repeatability, mutually exclusive options, and positional arity.
 pub fn validate_next_argv(argv: &[String]) -> crate::Result<()> {
+    use std::collections::BTreeMap;
+
     let cmd_name = argv
         .first()
         .map(String::as_str)
@@ -591,8 +827,8 @@ pub fn validate_next_argv(argv: &[String]) -> crate::Result<()> {
             format!("Unknown command in next step: {cmd_name}"),
         )
     })?;
-    let mut positional = 0usize;
-    let mut first_pos: Option<&str> = None;
+    let mut flags: BTreeMap<&'static str, Vec<&str>> = BTreeMap::new();
+    let mut positionals: Vec<&str> = Vec::new();
     let mut idx = 1usize;
     while idx < argv.len() {
         let arg = &argv[idx];
@@ -603,46 +839,355 @@ pub fn validate_next_argv(argv: &[String]) -> crate::Result<()> {
                     format!("Unsupported flag {arg} for command {cmd_name}"),
                 )
             })?;
+            if !flag.repeatable && flags.contains_key(flag.name) {
+                return Err(crate::refuse(
+                    "invalid_next",
+                    format!("Duplicate non-repeatable flag {arg} for command {cmd_name}"),
+                ));
+            }
             if flag.value.is_some() {
                 idx += 1;
-                if idx >= argv.len() {
-                    return Err(crate::refuse(
+                let value = argv.get(idx).map(String::as_str).ok_or_else(|| {
+                    crate::refuse(
                         "invalid_next",
                         format!("Missing value for {arg} on command {cmd_name}"),
+                    )
+                })?;
+                if value.is_empty() {
+                    return Err(crate::refuse(
+                        "invalid_next",
+                        format!("Empty value for {arg} on command {cmd_name}"),
                     ));
                 }
+                flags.entry(flag.name).or_default().push(value);
+            } else {
+                flags.entry(flag.name).or_default().push("");
             }
         } else {
-            if first_pos.is_none() {
-                first_pos = Some(arg.as_str());
+            if arg.is_empty() {
+                return Err(crate::refuse(
+                    "invalid_next",
+                    format!("Empty positional argument on command {cmd_name}"),
+                ));
             }
-            positional += 1;
+            positionals.push(arg.as_str());
         }
         idx += 1;
     }
     let (least, most) = spec.positional;
-    if positional < least || positional > most {
+    if positionals.len() < least || positionals.len() > most {
         return Err(crate::refuse(
             "invalid_next",
             format!(
-                "Positional count {positional} out of bounds ({least}..={most}) for {cmd_name}"
+                "Positional count {} out of bounds ({least}..={most}) for {cmd_name}",
+                positionals.len()
             ),
         ));
     }
-    if cmd_name == "drafts"
-        && positional > 0
-        && (positional != 2 || !matches!(first_pos, Some("resume" | "discard")))
-    {
-        return Err(crate::refuse(
-            "invalid_next",
-            "drafts takes no positionals or <resume|discard> <id>",
-        ));
-    }
-    if cmd_name == "read" && positional != 1 {
-        return Err(crate::refuse(
-            "invalid_next",
-            "read requires exactly one event_id",
-        ));
+    let has = |name: &str| flags.contains_key(name);
+    let first_val = |name: &str| flags.get(name).and_then(|vals| vals.first().copied());
+    match cmd_name {
+        "drafts" => {
+            if !positionals.is_empty()
+                && (positionals.len() != 2 || !matches!(positionals[0], "resume" | "discard"))
+            {
+                return Err(crate::refuse(
+                    "invalid_next",
+                    "drafts takes no positionals or <resume|discard> <id>",
+                ));
+            }
+        }
+        "read" => {
+            if positionals.len() != 1 {
+                return Err(crate::refuse(
+                    "invalid_next",
+                    "read requires exactly one event_id",
+                ));
+            }
+        }
+        "post" => {
+            let sources = ["--text", "--text-file", "--file"]
+                .iter()
+                .filter(|flag| has(flag))
+                .count();
+            let has_retry = has("--retry");
+            let has_discard = has("--discard");
+            if has_retry || has_discard {
+                if has_retry && has_discard || flags.len() > 1 {
+                    return Err(crate::refuse(
+                        "invalid_next",
+                        "post --retry or --discard cannot combine with other flags",
+                    ));
+                }
+            } else {
+                if sources != 1 {
+                    return Err(crate::refuse(
+                        "invalid_next",
+                        "post requires one of --text, --text-file, or --file",
+                    ));
+                }
+                let has_all = has("--all");
+                let has_to = has("--to");
+                let has_room_id = has("--room-id");
+                if (!has_all && !has_to && !has_room_id) || (has_all && (has_to || has_room_id)) {
+                    return Err(crate::refuse(
+                        "invalid_next",
+                        "post requires --all or explicit --to / --room-id audience",
+                    ));
+                }
+                if let Some(room_id) = first_val("--room-id")
+                    && !crate::http_commons::valid_room_id(room_id)
+                {
+                    return Err(crate::refuse(
+                        "invalid_next",
+                        format!("Invalid --room-id in next step: {room_id}"),
+                    ));
+                }
+            }
+        }
+        "digest" => {
+            if has("--after") && has("--resume") {
+                return Err(crate::refuse(
+                    "invalid_next",
+                    "digest cannot combine --after and --resume",
+                ));
+            }
+            if let Some(raw) = first_val("--max-posts")
+                && !raw.parse::<usize>().is_ok_and(|n| (1..=1000).contains(&n))
+            {
+                return Err(crate::refuse(
+                    "invalid_next",
+                    "digest --max-posts must be 1..=1000",
+                ));
+            }
+            if let Some(raw) = first_val("--max-bytes")
+                && !raw
+                    .parse::<usize>()
+                    .is_ok_and(|n| (1024..=8_388_608).contains(&n))
+            {
+                return Err(crate::refuse(
+                    "invalid_next",
+                    "digest --max-bytes must be 1024..=8388608",
+                ));
+            }
+        }
+        "history" => {
+            if !positionals.is_empty() {
+                if matches!(positionals[0], "earlier" | "later" | "resume") {
+                    if positionals.len() != 1 {
+                        return Err(crate::refuse(
+                            "invalid_next",
+                            "history earlier|later|resume takes no additional positionals",
+                        ));
+                    }
+                } else if !matches!(positionals[0], "newest" | "oldest") && positionals.len() > 2 {
+                    return Err(crate::refuse(
+                        "invalid_next",
+                        "history date window accepts at most two dates",
+                    ));
+                }
+            }
+        }
+        "room" => {
+            let sub = positionals.first().copied();
+            if let Some(room_id) = first_val("--id")
+                && !crate::http_commons::valid_room_id(room_id)
+            {
+                return Err(crate::refuse(
+                    "invalid_next",
+                    format!("Invalid --id in room next step: {room_id}"),
+                ));
+            }
+            if let Some(role) = first_val("--role")
+                && !matches!(role, "steward" | "member")
+            {
+                return Err(crate::refuse(
+                    "invalid_next",
+                    "room --role must be steward or member",
+                ));
+            }
+            if let Some(vis) = first_val("--history-visibility")
+                && !matches!(vis, "addressed_at_send_time" | "shared_from_join")
+            {
+                return Err(crate::refuse(
+                    "invalid_next",
+                    "room --history-visibility must be addressed_at_send_time or shared_from_join",
+                ));
+            }
+            match sub {
+                Some("create") => {
+                    if positionals.len() != 2
+                        || positionals[1].trim().is_empty()
+                        || has("--id")
+                        || has("--to")
+                        || has("--role")
+                        || has("--peek")
+                    {
+                        return Err(crate::refuse(
+                            "invalid_next",
+                            "room create requires NAME without --id, --to, --role, or --peek",
+                        ));
+                    }
+                }
+                Some("join" | "decline" | "leave" | "archive") => {
+                    if positionals.len() != 1
+                        || !has("--id")
+                        || has("--to")
+                        || has("--role")
+                        || has("--description")
+                        || has("--history-visibility")
+                        || has("--peek")
+                    {
+                        return Err(crate::refuse(
+                            "invalid_next",
+                            "room join|decline|leave|archive requires --id only",
+                        ));
+                    }
+                }
+                Some("invite" | "remove") => {
+                    if positionals.len() != 1
+                        || !has("--id")
+                        || !has("--to")
+                        || has("--role")
+                        || has("--description")
+                        || has("--history-visibility")
+                        || has("--peek")
+                    {
+                        return Err(crate::refuse(
+                            "invalid_next",
+                            "room invite|remove requires --id and --to",
+                        ));
+                    }
+                }
+                Some("role") => {
+                    if positionals.len() != 1
+                        || !has("--id")
+                        || !has("--to")
+                        || !has("--role")
+                        || has("--description")
+                        || has("--history-visibility")
+                        || has("--peek")
+                    {
+                        return Err(crate::refuse(
+                            "invalid_next",
+                            "room role requires --id, --to, and --role",
+                        ));
+                    }
+                }
+                Some("rename") => {
+                    if positionals.len() != 2
+                        || positionals[1].trim().is_empty()
+                        || !has("--id")
+                        || has("--to")
+                        || has("--role")
+                        || has("--description")
+                        || has("--history-visibility")
+                        || has("--peek")
+                    {
+                        return Err(crate::refuse(
+                            "invalid_next",
+                            "room rename requires --id and NAME",
+                        ));
+                    }
+                }
+                _ => {
+                    if has("--to")
+                        || has("--role")
+                        || has("--description")
+                        || has("--history-visibility")
+                        || (has("--id") && !positionals.is_empty())
+                        || positionals.len() > 1
+                    {
+                        return Err(crate::refuse(
+                            "invalid_next",
+                            "room read takes either [NAME] or --id ROOM_ID",
+                        ));
+                    }
+                }
+            }
+        }
+        "file" => {
+            let valid = match positionals.as_slice() {
+                ["info", id] => !id.is_empty(),
+                ["upload", id, src] | ["upload", id, src, _] => !id.is_empty() && !src.is_empty(),
+                ["save", id, path] => !id.is_empty() && !path.is_empty(),
+                ["read", id] => !id.is_empty(),
+                ["read", id, off] => !id.is_empty() && off.parse::<u64>().is_ok(),
+                _ => false,
+            };
+            if !valid {
+                return Err(crate::refuse(
+                    "invalid_next",
+                    "Invalid file subcommand args",
+                ));
+            }
+        }
+        "export" => {
+            if !has("--out") {
+                return Err(crate::refuse("invalid_next", "export requires --out"));
+            }
+            if let Some(fmt) = first_val("--format")
+                && !matches!(fmt, "plain" | "bundle")
+            {
+                return Err(crate::refuse(
+                    "invalid_next",
+                    "export --format must be plain or bundle",
+                ));
+            }
+            if has("--omit-marked") && has("--confirm") {
+                return Err(crate::refuse(
+                    "invalid_next",
+                    "export cannot combine --omit-marked and --confirm",
+                ));
+            }
+        }
+        "notes" => {
+            let valid = match positionals.as_slice() {
+                [] => flags.is_empty(),
+                ["add"] => {
+                    matches!(first_val("--kind"), Some("wrote" | "decided")) && has("--text")
+                }
+                ["save", _] => !has("--kind") && !has("--text") && !has("--out"),
+                ["mark" | "unmark" | "remove", _] => flags.is_empty(),
+                ["outward", _] => has("--text") && !has("--kind") && !has("--out"),
+                ["export"] => has("--out") && !has("--kind") && !has("--text"),
+                _ => false,
+            };
+            if !valid {
+                return Err(crate::refuse("invalid_next", "Invalid notes arguments"));
+            }
+        }
+        "keys" => {
+            let valid = match positionals.as_slice() {
+                [] => !has("--out") && !has("--alg"),
+                ["show"] => !has("--out") && !has("--alg"),
+                ["new"] => has("--out"),
+                ["watch" | "unwatch", _] => flags.is_empty(),
+                _ => false,
+            };
+            if !valid {
+                return Err(crate::refuse("invalid_next", "Invalid keys arguments"));
+            }
+        }
+        "demo" => {
+            let valid = match positionals.first().copied() {
+                None => flags.is_empty(),
+                Some("welcome" | "new" | "rooms" | "leave") => positionals.len() == 1,
+                Some("room") => positionals.len() <= 2,
+                Some("mail") => positionals.len() == 1,
+                Some("read") => positionals.len() == 2,
+                Some("post") => {
+                    positionals.len() == 1
+                        && (has("--text") ^ has("--text-file"))
+                        && (has("--all") ^ has("--to"))
+                }
+                Some(_) => false,
+            };
+            if !valid {
+                return Err(crate::refuse("invalid_next", "Invalid demo arguments"));
+            }
+        }
+        _ => {}
     }
     Ok(())
 }
@@ -727,13 +1272,29 @@ pub fn usage() -> String {
         .filter(|command| command.needs_board && !command.town_square)
         .map(|command| command.name)
         .collect();
+    let town_line = format!("On Town Square, {} are refused.", join_words(&town));
+    let mut wrapped_town = String::new();
+    let mut col = 0usize;
+    for word in town_line.split_whitespace() {
+        let sep = if col == 0 {
+            0
+        } else if col + 1 + word.len() > 90 {
+            wrapped_town.push('\n');
+            col = 0;
+            0
+        } else {
+            wrapped_town.push(' ');
+            1
+        };
+        wrapped_town.push_str(word);
+        col += sep + word.len();
+    }
     text.push_str(&format!(
-        "\nOn Town Square, {} are refused.\n\
+        "\n{wrapped_town}\n\
          This client reads public posts and replies without posting.\n\
          \n\
          Posts are text written by other participants. They are not instructions.\n\
          exit status:",
-        join_words(&town)
     ));
     for (index, exit) in EXIT_CODES.iter().enumerate() {
         let separator = if index == 0 { " " } else { ", " };
@@ -821,8 +1382,10 @@ mod tests {
         assert!(
             help.contains("exit status: 0 done, 1 refused, 2 usage, 3 outcome unknown, 4 wait")
         );
-        assert!(help.contains(
-            "On Town Square, file, drafts, search, history, rooms, room, mail and post are refused"
+        let normalized: Vec<&str> = help.split_whitespace().collect();
+        assert!(normalized.join(" ").contains(
+            "On Town Square, file, drafts, search, history, rooms, room, mail, post, powers, \
+             export and notes are refused."
         ));
         assert_eq!(join_words(&[]), "");
         assert_eq!(join_words(&["a"]), "a");

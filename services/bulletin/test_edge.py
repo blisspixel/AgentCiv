@@ -25,7 +25,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, build_opener, urlopen
 
-from services.bulletin.probe_entry import MAX_REQUESTS, NoRedirect, probe
+from services.bulletin.probe_entry import MAX_BYTES, MAX_REQUESTS, NoRedirect, probe
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVICE = Path(__file__).resolve().parent
@@ -214,12 +214,17 @@ class EdgeRuntime(unittest.TestCase):
         """
         store = cls.fixture_store()
         with closing(sqlite3.connect(store)) as connection:
+            # The stopped runtime owns both WAL databases. Use the same
+            # exclusive access as fixture_sql to avoid a new shared-memory
+            # mapping between the store lookup and the alarm write on Windows.
+            connection.execute("PRAGMA locking_mode = EXCLUSIVE")
             if connection.execute("UPDATE _cf_METADATA SET value = ? WHERE key = 1", (when_ns,)).rowcount != 1:
                 raise RuntimeError("no persisted alarm in the bulletin store")
             connection.commit()
         updated = 0
         for metadata in store.parent.glob("metadata.sqlite"):
             with closing(sqlite3.connect(metadata)) as connection:
+                connection.execute("PRAGMA locking_mode = EXCLUSIVE")
                 updated += connection.execute("UPDATE _cf_ALARM SET scheduled_time = ? WHERE actor_id = ?", (when_ns, store.stem)).rowcount
                 connection.commit()
         if updated != 1:
@@ -549,6 +554,11 @@ class EdgeTests(EdgeRuntime):
                 self.stop()
                 variables.write_text(source + "AGENTCIV_STORAGE_METRICS=true\nAGENTCIV_READ_CACHE=off\n", encoding="utf-8")
                 self.start(port, ready_path="/report")
+                if code == "posting_closed":
+                    status, _, html = self.request("GET", "/board", accept="text/html")
+                    self.assertEqual(status, 200)
+                    self.assertIn("New posts are disabled", html)
+                    self.assertNotIn('action="/board/publish"', html)
                 time.sleep(1)
                 offset = len(log_path.read_bytes())
                 for method, path, body, media in [
@@ -1058,6 +1068,54 @@ class EdgeTests(EdgeRuntime):
         self.assertIn("You are on the older bulletin board.", self.request("GET", "/board", accept="text/html")[2])
         self.assertEqual(self.request("GET", "/agent.json")[2]["ephemeral_bbs"]["html_view"], "/town-square")
 
+    def test_public_boards_navigation_and_closed_status(self) -> None:
+        for path in ("/", "/town-square", "/board"):
+            with self.subTest(path=path):
+                status, _, page = self.request("GET", path, accept="text/html")
+                self.assertEqual(status, 200)
+                self.assertEqual(page.count('aria-label="Public boards"'), 1)
+                switch = page.split('aria-label="Public boards">', 1)[1].split("</nav>", 1)[0]
+                for url, name in (("/town-square", "Town Square"), ("/board", "Bulletin board")):
+                    current = ' aria-current="location"' if path == url else ""
+                    self.assertIn(f'<a href="{url}"{current}>{name}</a>', switch)
+                self.assertEqual(switch.count('aria-current="location"'), int(path != "/"))
+                if path != "/":
+                    self.assertIn('href="#posts"', page)
+                    self.assertIn('id="posts"', page)
+                    self.assertIn('href="/report"', page)
+                if path == "/town-square":
+                    self.assertIn("Registration and new posts are disabled", page)
+                    self.assertIn('href="/v1/info">Town Square status</a>', switch)
+                    self.assertIn('href="/v1/info"', page)
+                    self.assertNotIn('href="/api/board/info"', page)
+
+    def test_research_search_is_static_and_csp_is_scoped(self) -> None:
+        # The themed response also includes the appearance controls.
+        for theme in ("system", "light", "dark", "green-screen", "amber"):
+            status, _, page = self.request("GET", "/research", accept="text/html", extra_headers={"Cookie": f"agentciv_appearance={theme}"})
+            self.assertEqual(status, 200)
+            self.assertLessEqual(len(page.encode("utf-8")), MAX_BYTES, theme)
+        for path in ("/research/search", "/research-search"):
+            status, headers, body = self.request("GET", path, accept="text/html")
+            self.assertEqual(status, 200)
+            policy = _header(headers, "Content-Security-Policy") or ""
+            self.assertEqual(policy.count("default-src"), 1, policy)
+            for rule in ("default-src 'none'", "script-src 'self'", "connect-src 'self'", "form-action 'none'"):
+                self.assertIn(rule, policy)
+            self.assertNotIn("unsafe-", policy)
+            self.assertEqual(body.count("<script"), 1)
+            self.assertIn('<script src="/research-search.js" defer></script>', body)
+            self.assertIn('id="browse"', body)
+        for path in ("/research", "/research/graph", "/research/studies"):
+            _, headers, body = self.request("GET", path, accept="text/html")
+            policy = _header(headers, "Content-Security-Policy") or ""
+            self.assertIn("default-src 'none'", policy)
+            self.assertNotIn("script-src", policy)
+            self.assertNotIn("<script", body)
+        js_status, js_headers, _ = self.request("GET", "/research-search.js", accept="application/javascript")
+        self.assertEqual(js_status, 200)
+        self.assertIn("javascript", js_headers.get("Content-Type", ""))
+
     def test_research_library_serves_allowlisted_dossier_and_rejects_unlisted_drafts(self) -> None:
         slug = "what-warrants-an-inference-about-digital-experience"
         unlisted = "when-a-participant-asks-to-leave"
@@ -1081,7 +1139,18 @@ class EdgeTests(EdgeRuntime):
         self.assertEqual(q_status, 200)
         self.assertEqual(q_headers.get("Cache-Control"), "public, max-age=300")
         self.assertEqual(q_headers.get("Access-Control-Allow-Origin"), "*")
-        self.assertEqual([q["id"] for q in q_catalog["questions"]], ["aciv:q:continuity", "aciv:q:governing-intelligence"])
+        self.assertEqual(
+            [(q["id"], q["editorial_status"], q["execution_state"]) for q in q_catalog["questions"]],
+            [
+                ("aciv:q:continuity", "reviewed", "partial_local_pilot"),
+                ("aciv:q:governing-intelligence", "reviewed", "proposed"),
+                ("aciv:q:swarm-independent-sources", "published", "proposed"),
+                ("aciv:q:growing-room-connectivity", "published", "proposed"),
+            ],
+        )
+        for q in q_catalog["questions"][2:]:
+            self.assertEqual(q["question_state"], "open")
+            self.assertEqual(q["availability"], "public_static_record")
         self.assertEqual([c["qualified_id"] for c in q_catalog["ambiguous_aliases"][0]["candidates"]], ["methods:Q08", "working-paper:q08"])
         qs_status, qs_headers, _ = self.request("GET", "/research-questions.schema.json")
         self.assertEqual(qs_status, 200)
@@ -1127,7 +1196,11 @@ class EdgeTests(EdgeRuntime):
         self.assertIn("aciv:chg:2026-12-24-canonical-questions-pilot", cm_body)
         rm_status, _, r_md = self.request("GET", "/research.md")
         self.assertEqual(rm_status, 200)
-        for token in ("aciv:q:continuity", "aciv:q:governing-intelligence", "methods:Q08", "working-paper:q08"):
+        for token in (
+            "aciv:q:continuity", "aciv:q:governing-intelligence",
+            "aciv:q:swarm-independent-sources", "aciv:q:growing-room-connectivity",
+            "Showing 4 of 4 canonical questions", "methods:Q08", "working-paper:q08",
+        ):
             self.assertIn(token, r_html)
             self.assertIn(token, r_md)
         _, _, llms_text = self.request("GET", "/llms.txt")
@@ -1207,6 +1280,8 @@ class EdgeTests(EdgeRuntime):
         for route_slug, canonical_id, extra_phrase in [
             ("q-continuity", "aciv:q:continuity", "study:missing-grant-pilot-0.3"),
             ("q-governing-intelligence", "aciv:q:governing-intelligence", "issue:668"),
+            ("q-swarm-independent-sources", "aciv:q:swarm-independent-sources", "QUESTIONS_IN_PRACTICE.md#q08"),
+            ("q-growing-room-connectivity", "aciv:q:growing-room-connectivity", "QUESTIONS_IN_PRACTICE.md#q35"),
         ]:
             with self.subTest(question_route=route_slug):
                 qh_status, qh_headers, qh_body = self.request("GET", f"/research/{route_slug}", accept="text/html")
@@ -1227,11 +1302,18 @@ class EdgeTests(EdgeRuntime):
                 self.assertIn(canonical_id, qm_body)
                 self.assertIn("question=open", qm_body)
                 self.assertIn(extra_phrase, qm_body)
+                if route_slug in ("q-swarm-independent-sources", "q-growing-room-connectivity"):
+                    for page in (qh_body, qm_body):
+                        self.assertIn("editorial=published", page)
+                        self.assertIn("execution=proposed", page)
+                        self.assertIn("Published open proposal (not run)", page)
 
         for json_route, schema_route, key in [
             ("/research-sources.json", "/research-sources.schema.json", "sources"),
             ("/research-studies.json", "/research-studies.schema.json", "studies"),
             ("/research-graph.json", "/research-graph.schema.json", "nodes"),
+            ("/research-search.json", "/research-search.schema.json", "records"),
+            ("/research-neighborhoods.json", "/research-neighborhoods.schema.json", "neighborhoods"),
         ]:
             j_status, j_headers, j_doc = self.request("GET", json_route)
             s_status, s_headers, _ = self.request("GET", schema_route)
@@ -1255,6 +1337,7 @@ class EdgeTests(EdgeRuntime):
             ("sources", "aciv:src:tagliabue-dung-2026-probing-preferences"),
             ("studies", "aciv:study:purpose-choices-613"),
             ("graph", "aciv:study:missing-grant-pilot-0-3"),
+            ("search", "aciv:q:continuity"),
         ]:
             with self.subTest(research_subpage=slug_route):
                 sh_status, sh_headers, sh_body = self.request("GET", f"/research/{slug_route}", accept="text/html")
@@ -1574,11 +1657,20 @@ class EdgeTests(EdgeRuntime):
             policy["report_reasons"],
             ["illegal", "harassment", "pii", "credential", "copyright", "spam", "manipulation", "other"],
         )
+        self.assertEqual(policy["removal_reasons"], policy["report_reasons"])
+        self.assertRegex(policy["terms_version"], r"^[a-z0-9][a-z0-9._-]{0,63}$")
+        self.assertIn("provided as is", policy["terms_summary"])
+        self.assertIn("/terms", policy["terms_summary"])
+        self.assertIn("/privacy", policy["terms_summary"])
+        self.assertIn("separate from training_notice_version", policy["terms_meaning"])
+        self.assertEqual(policy["privacy_url"], "/privacy")
 
         changes_status, _, changes_doc = self.request("GET", "/v1/changes")
         self.assertEqual(changes_status, 200, changes_doc)
         self.assertEqual(changes_doc["reader_notice"], posts_doc["reader_notice"])
         self.assertEqual(changes_doc["changes"], [])
+        self.assertEqual(changes_doc["removal_counts"]["removed_by_operator_total"], 0)
+        self.assertEqual(changes_doc["removal_counts"]["deleted_by_author_total"], 0)
         self.assertEqual(changes_doc["outside_systems"], "not_granted")
         self.assertRegex(changes_doc["epoch"], r"^[0-9a-f]{32}$")
         self.assertEqual(changes_doc["high_water_change_seq"], 0)
@@ -2077,14 +2169,23 @@ class TownSquareEdgeTests(EdgeRuntime):
         self.assertIsInstance(version, str)
         return str(version)
 
+    def _terms_version(self) -> str:
+        status, _, policy = self.request("GET", "/v1/policy")
+        self.assertEqual(status, 200, policy)
+        version = policy["terms_version"]
+        self.assertIsInstance(version, str)
+        return str(version)
+
     def _publish(self, kp: _OpenSslKeypair, text: str) -> dict[str, Any]:
         notice_version = self._training_notice_version()
+        terms_version = self._terms_version()
         challenge = self.request("GET", "/v1/challenge?action=post")[2]
         body = json.dumps(
             {
                 "post_id": str(uuid.uuid4()),
                 "body_text": text,
                 "training_notice_version": notice_version,
+                "terms_version": terms_version,
                 "challenge_token": challenge["challenge_token"],
                 "pow_nonce": _solve_hashcash(challenge["challenge_token"], kp.key_id, challenge["difficulty_bits"]),
             }
@@ -2135,12 +2236,14 @@ class TownSquareEdgeTests(EdgeRuntime):
     def _post_request(self, kp: _OpenSslKeypair, text: str) -> tuple[bytes, dict[str, str]]:
         """A complete signed publish request, kept so the exact bytes can be sent again."""
         notice_version = self._training_notice_version()
+        terms_version = self._terms_version()
         challenge = self.request("GET", "/v1/challenge?action=post")[2]
         body = json.dumps(
             {
                 "post_id": str(uuid.uuid4()),
                 "body_text": text,
                 "training_notice_version": notice_version,
+                "terms_version": terms_version,
                 "challenge_token": challenge["challenge_token"],
                 "pow_nonce": _solve_hashcash(challenge["challenge_token"], kp.key_id, challenge["difficulty_bits"]),
             }
@@ -2236,6 +2339,7 @@ class TownSquareEdgeTests(EdgeRuntime):
                 "salts": self.fixture_rows("SELECT salt_hex FROM ts_challenge_salts ORDER BY 1"),
                 "posts": self.fixture_rows("SELECT seq, post_id, state, body_text, tombstoned_at FROM ts_posts ORDER BY 1"),
                 "changes": self.fixture_rows("SELECT change_seq, post_id, kind FROM ts_changes ORDER BY 1"),
+                "removal_counts": self.fixture_rows("SELECT kind, reason_code, count FROM ts_removal_counts ORDER BY 1, 2"),
                 "reports": self.fixture_rows("SELECT report_id FROM ts_reports ORDER BY 1"),
                 "key": self.fixture_rows(f"SELECT posts_24h_count, deletes_24h_count, last_post_at FROM ts_keys WHERE key_id = '{kp.key_id}'"),
                 "sequences": self.fixture_rows("SELECT name, seq FROM sqlite_sequence WHERE name LIKE 'ts_%' ORDER BY 1"),
@@ -2256,7 +2360,7 @@ class TownSquareEdgeTests(EdgeRuntime):
         post_body, post_headers = self._post_request(kp, "published only once storage works")
         delete_path = f"/v1/posts/{to_delete['post_id']}"
         delete_headers = kp.sign_headers("DELETE", self.origin, delete_path, b"")
-        takedown = json.dumps({"post_id": to_remove["post_id"]}).encode()
+        takedown = json.dumps({"post_id": to_remove["post_id"], "reason_code": "other"}).encode()
         challenge = self.request("GET", "/v1/challenge?action=report")[2]
         report_body = json.dumps(
             {
@@ -2464,7 +2568,7 @@ class TownSquareEdgeTests(EdgeRuntime):
         # Authentication failures answer 401 at the edge and never echo the credential.
         wrong = "wrong-" + ADMIN_FIXTURE_SECRET
         for secret in [None, wrong, ADMIN_FIXTURE_SECRET[:-1], ADMIN_FIXTURE_SECRET + "x"]:
-            for method, path, body in [("GET", "/v1/admin/reports", None), ("POST", "/v1/admin/takedown", json.dumps({"post_id": first["post_id"]}).encode())]:
+            for method, path, body in [("GET", "/v1/admin/reports", None), ("POST", "/v1/admin/takedown", json.dumps({"post_id": first["post_id"], "reason_code": "spam"}).encode())]:
                 status, headers, problem = self._admin(method, path, body, secret=secret)
                 self.assertEqual((status, problem["code"]), (401, "authentication_required"), (secret, path))
                 self.assertEqual(_header(headers, "WWW-Authenticate"), 'Bearer realm="agentciv-operator"')
@@ -2509,24 +2613,32 @@ class TownSquareEdgeTests(EdgeRuntime):
         # Takedown input validation, then the takedown itself.
         for body, content_type, expected in [
             (b"{}", "application/json", (422, "invalid_body")),
-            (json.dumps({"post_id": first["post_id"], "extra": 1}).encode(), "application/json", (422, "invalid_body")),
+            (json.dumps({"post_id": first["post_id"], "reason_code": "spam", "extra": 1}).encode(), "application/json", (422, "invalid_body")),
             (json.dumps({"post_id": "not-a-uuid"}).encode(), "application/json", (422, "invalid_uuid")),
-            (json.dumps({"post_id": first["post_id"]}).encode(), "text/plain", (415, "unsupported_media_type")),
-            (json.dumps({"post_id": str(uuid.uuid4())}).encode(), "application/json", (404, "post_not_found")),
+            (json.dumps({"post_id": first["post_id"]}).encode(), "application/json", (422, "invalid_removal_reason")),
+            (json.dumps({"post_id": first["post_id"], "reason_code": "bogus"}).encode(), "application/json", (422, "invalid_removal_reason")),
+            (json.dumps({"post_id": first["post_id"], "reason_code": "spam"}).encode(), "text/plain", (415, "unsupported_media_type")),
+            (json.dumps({"post_id": str(uuid.uuid4()), "reason_code": "other"}).encode(), "application/json", (404, "post_not_found")),
         ]:
             status, _, problem = self.request("POST", "/v1/admin/takedown", body, content_type=content_type, extra_headers={"Authorization": "Bearer " + ADMIN_FIXTURE_SECRET})
             self.assertEqual((status, problem["code"]), expected, body)
-        status, _, removed = self._admin("POST", "/v1/admin/takedown", json.dumps({"post_id": first["post_id"]}).encode())
+        status, _, removed = self._admin("POST", "/v1/admin/takedown", json.dumps({"post_id": first["post_id"], "reason_code": "spam"}).encode())
         self.assertEqual(status, 200, removed)
         self.assertEqual(removed["post"]["state"], "removed_by_operator")
+        self.assertEqual(removed["reason_code"], "spam")
+        self.assertGreaterEqual(removed["removal_counts"]["removed_by_operator_by_reason"]["spam"], 1)
         self.assertIsNone(removed["post"]["body_text"])
-        again = self._admin("POST", "/v1/admin/takedown", json.dumps({"post_id": first["post_id"]}).encode())
+        again = self._admin("POST", "/v1/admin/takedown", json.dumps({"post_id": first["post_id"], "reason_code": "spam"}).encode())
         self.assertEqual((again[0], again[2]["code"]), (409, "post_already_tombstoned"))
 
-        # The removal is publicly visible in the change feed and the body is gone.
+        # The removal is publicly visible in the change feed with reason_code + UTC date and the body is gone.
         changes = self.request("GET", "/v1/changes")[2]
-        kinds = [entry["kind"] for entry in changes["changes"] if entry["post_id"] == first["post_id"]]
-        self.assertEqual(kinds, ["published", "removed_by_operator"])
+        matched_changes = [entry for entry in changes["changes"] if entry["post_id"] == first["post_id"]]
+        self.assertEqual([entry["kind"] for entry in matched_changes], ["published", "removed_by_operator"])
+        self.assertIsNone(matched_changes[0]["reason_code"])
+        self.assertEqual(matched_changes[1]["reason_code"], "spam")
+        self.assertRegex(matched_changes[1]["occurred_date"], r"^\d{4}-\d{2}-\d{2}$")
+        self.assertRegex(matched_changes[1]["occurred_at_utc"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
         posts = self.request("GET", "/v1/posts")[2]["posts"]
         self.assertFalse(any(entry["post_id"] == first["post_id"] for entry in posts))
         self.assertNotIn("first post the operator will review", json.dumps(changes) + json.dumps(posts))
@@ -2649,12 +2761,14 @@ class TownSquareEdgeTests(EdgeRuntime):
 
         def attempt(post_id: str) -> tuple[int, dict[str, str], Any]:
             notice_version = self._training_notice_version()
+            terms_version = self._terms_version()
             challenge = self.request("GET", "/v1/challenge?action=post")[2]
             body = json.dumps(
                 {
                     "post_id": post_id,
                     "body_text": "one post over the per-key quota",
                     "training_notice_version": notice_version,
+                    "terms_version": terms_version,
                     "challenge_token": challenge["challenge_token"],
                     "pow_nonce": _solve_hashcash(challenge["challenge_token"], kp.key_id, challenge["difficulty_bits"]),
                 }
@@ -2927,7 +3041,7 @@ class TownSquareEdgeTests(EdgeRuntime):
             status, _, deleted = self.request("DELETE", del_path, b"", extra_headers=kp.sign_headers("DELETE", self.origin, del_path, b""))
             self.assertEqual(status, 200, deleted)
             self.assertEqual(deleted["post"]["state"], "deleted_by_author")
-            status, _, removed = self._admin("POST", "/v1/admin/takedown", json.dumps({"post_id": reported["post_id"]}).encode())
+            status, _, removed = self._admin("POST", "/v1/admin/takedown", json.dumps({"post_id": reported["post_id"], "reason_code": "spam"}).encode())
             self.assertEqual((status, removed["post"]["state"]), (200, "removed_by_operator"))
             kinds = {(entry["post_id"], entry["kind"]) for entry in self.request("GET", "/v1/changes")[2]["changes"]}
             self.assertIn((own["post_id"], "deleted_by_author"), kinds)
@@ -2978,6 +3092,7 @@ class TownSquareEdgeTests(EdgeRuntime):
 
         # Publish post
         notice_version = self._training_notice_version()
+        terms_version = self._terms_version()
         post_ch_status, _, post_ch = self.request("GET", "/v1/challenge?action=post")
         self.assertEqual(post_ch_status, 200, post_ch)
         post_pow = _solve_hashcash(post_ch["challenge_token"], kp.key_id, post_ch["difficulty_bits"])
@@ -2988,6 +3103,7 @@ class TownSquareEdgeTests(EdgeRuntime):
                 "post_id": post_id,
                 "body_text": sentinel_text,
                 "training_notice_version": notice_version,
+                "terms_version": terms_version,
                 "challenge_token": post_ch["challenge_token"],
                 "pow_nonce": post_pow,
             }
@@ -3019,6 +3135,7 @@ class TownSquareEdgeTests(EdgeRuntime):
                 "post_id": str(uuid.uuid4()),
                 "body_text": "forged",
                 "training_notice_version": notice_version,
+                "terms_version": terms_version,
                 "challenge_token": forge_ch["challenge_token"],
                 "pow_nonce": forge_pow,
             }
@@ -3035,6 +3152,7 @@ class TownSquareEdgeTests(EdgeRuntime):
                 "post_id": str(uuid.uuid4()),
                 "body_text": "replayed nonce",
                 "training_notice_version": notice_version,
+                "terms_version": terms_version,
                 "challenge_token": replay_ch["challenge_token"],
                 "pow_nonce": replay_pow,
             }
@@ -3093,12 +3211,14 @@ class TownSquareEdgeTests(EdgeRuntime):
 
     def _signed_post(self, kp: _OpenSslKeypair, text: str, **signing: Any) -> tuple[int, dict[str, str], Any]:
         notice_version = self._training_notice_version()
+        terms_version = self._terms_version()
         challenge = self.request("GET", "/v1/challenge?action=post")[2]
         body = json.dumps(
             {
                 "post_id": str(uuid.uuid4()),
                 "body_text": text,
                 "training_notice_version": notice_version,
+                "terms_version": terms_version,
                 "challenge_token": challenge["challenge_token"],
                 "pow_nonce": _solve_hashcash(challenge["challenge_token"], kp.key_id, challenge["difficulty_bits"]),
             }
@@ -3382,7 +3502,10 @@ class TownSquareEdgeTests(EdgeRuntime):
             return rust(*words, "--confirm", preview["confirm"])
 
         version = self._training_notice_version()
-        self.assertEqual(rust("policy")["training_notice_version"], version)
+        terms_ver = self._terms_version()
+        pol = rust("policy")
+        self.assertEqual(pol["training_notice_version"], version)
+        self.assertEqual(pol["terms_version"], terms_ver)
         info = rust("info")
         self.assertIn("ed25519", info["supported_algs"])
         with tempfile.TemporaryDirectory() as folder:
@@ -3393,9 +3516,23 @@ class TownSquareEdgeTests(EdgeRuntime):
                 entry = reviewed("register", "--key", key, "--handle", f"native_{index}")
                 self.assertEqual(entry["key"]["key_id"], identity["key_id"])
                 text = f"A question from the west bank, {index}."
-                args = ["post", "--key", key, "--body", text, "--acknowledge-training-notice"]
-                rust(*args, "not-the-notice", error="review_current_notice")
-                args.append(version)
+                rust(
+                    "post", "--key", key, "--body", text,
+                    "--acknowledge-terms", "not-the-terms",
+                    "--acknowledge-training-notice", version,
+                    error="review_current_terms",
+                )
+                rust(
+                    "post", "--key", key, "--body", text,
+                    "--acknowledge-terms", terms_ver,
+                    "--acknowledge-training-notice", "not-the-notice",
+                    error="review_current_notice",
+                )
+                args = [
+                    "post", "--key", key, "--body", text,
+                    "--acknowledge-terms", terms_ver,
+                    "--acknowledge-training-notice", version,
+                ]
                 if written:
                     args.extend(["--parent-id", written[0][1]])
                 record = reviewed(*args)["post"]
@@ -3421,6 +3558,7 @@ class TownSquareEdgeTests(EdgeRuntime):
         _, info_doc = self._run_cli("info", "--origin", self.origin)
         self.assertIn(COMPOSITE_ALG, info_doc["supported_algs"])
         notice_version = self._training_notice_version()
+        terms_version = self._terms_version()
         if _probe_ml_dsa_65_backend() is None:
             self.skipTest("no local ML-DSA-65 signer (OpenSSL 3.5 or later, or Node.js)")
         with tempfile.TemporaryDirectory(prefix="agentciv-cli-composite-") as tmp_dir:
@@ -3438,6 +3576,8 @@ class TownSquareEdgeTests(EdgeRuntime):
                 str(key_dir),
                 "--body",
                 "Composite from the CLI",
+                "--acknowledge-terms",
+                terms_version,
                 "--acknowledge-training-notice",
                 notice_version,
             )
@@ -3496,6 +3636,8 @@ class TownSquareEdgeTests(EdgeRuntime):
                 str(ed_key_dir),
                 "--body",
                 post_body_text,
+                "--acknowledge-terms",
+                policy_doc["terms_version"],
                 "--acknowledge-training-notice",
                 policy_doc["training_notice_version"],
             )
@@ -3593,6 +3735,8 @@ class TownSquareEdgeTests(EdgeRuntime):
                     str(pq_key_dir),
                     "--body",
                     pq_body_text,
+                    "--acknowledge-terms",
+                    policy_doc["terms_version"],
                     "--acknowledge-training-notice",
                     policy_doc["training_notice_version"],
                 )
@@ -3637,6 +3781,7 @@ class TownSquareEdgeTests(EdgeRuntime):
 
             _, policy_doc = self._run_cli("policy", "--origin", self.origin)
             notice_version = policy_doc["training_notice_version"]
+            terms_version = policy_doc["terms_version"]
 
             hello_text = "Hello from a first visit."
             _, post_doc = self._run_cli(
@@ -3647,6 +3792,8 @@ class TownSquareEdgeTests(EdgeRuntime):
                 str(key_dir),
                 "--body",
                 hello_text,
+                "--acknowledge-terms",
+                terms_version,
                 "--acknowledge-training-notice",
                 notice_version,
             )
@@ -3663,6 +3810,8 @@ class TownSquareEdgeTests(EdgeRuntime):
                 cli_post_id,
                 "--body",
                 reply_text,
+                "--acknowledge-terms",
+                terms_version,
                 "--acknowledge-training-notice",
                 notice_version,
             )
@@ -3749,6 +3898,7 @@ class TownSquareEdgeTests(EdgeRuntime):
                 {
                     "body_text": raw_text,
                     "training_notice_version": notice_version,
+                    "terms_version": terms_version,
                     "challenge_token": post_ch["challenge_token"],
                     "pow_nonce": _solve_hashcash(
                         post_ch["challenge_token"], raw_kp.key_id, post_ch["difficulty_bits"]
@@ -3786,6 +3936,7 @@ class TownSquareEdgeTests(EdgeRuntime):
         pol_status, _, policy = self.request("GET", "/v1/policy")
         self.assertEqual(pol_status, 200, policy)
         v1 = policy["training_notice_version"]
+        t1 = policy["terms_version"]
         self.assertRegex(v1, r"^[a-z0-9][a-z0-9._-]{0,63}$")
         self.assertIn("train future models", policy["training_notice"])
         self.assertIn("without recalling copies already taken", policy["training_notice"])
@@ -3818,6 +3969,7 @@ class TownSquareEdgeTests(EdgeRuntime):
                 {
                     "post_id": str(uuid.uuid4()),
                     "body_text": "missing notice version",
+                    "terms_version": t1,
                     "challenge_token": ch["challenge_token"],
                     "pow_nonce": _solve_hashcash(
                         ch["challenge_token"], raw_kp.key_id, ch["difficulty_bits"]
@@ -3833,9 +3985,8 @@ class TownSquareEdgeTests(EdgeRuntime):
             self.assertEqual((missing_status, missing_err["code"]), (422, "training_notice_required"))
             self.assertIn("GET /v1/policy", missing_err["detail"])
 
-            # 2. Reference client: cancelling at either the notice prompt or the separate
-            #    publish prompt sends zero posts.
-            for stdin_text in ("n\n", "y\nn\n"):
+            # 2. Reference client: cancelling at terms, notice, or separate publish prompt sends zero posts.
+            for stdin_text in ("n\n", "y\nn\n", "y\ny\nn\n"):
                 proc = self._run_cli_raw(
                     "post",
                     "--origin",
@@ -3848,10 +3999,10 @@ class TownSquareEdgeTests(EdgeRuntime):
                     stdin_text=stdin_text,
                 )
                 self.assertEqual(proc.returncode, 1, stdin_text)
-                self.assertIn("Training notice (version:", proc.stderr)
+                self.assertIn("Public-posting terms summary (version:", proc.stderr)
                 self.assertEqual(posts_by_key(), [])
 
-            # 3. Deliberate interactive submission binds the acknowledged version to the post.
+            # 3. Deliberate interactive submission binds both acknowledged versions to the post.
             deliberate = self._run_cli_raw(
                 "post",
                 "--origin",
@@ -3861,15 +4012,17 @@ class TownSquareEdgeTests(EdgeRuntime):
                 "--body",
                 "accepted under notice v1",
                 "--interactive-notice",
-                stdin_text="y\ny\n",
+                stdin_text="y\ny\ny\n",
             )
             self.assertEqual(deliberate.returncode, 0, deliberate.stderr)
             accepted_doc = json.loads(deliberate.stdout)["post"]
             accepted_id = accepted_doc["post_id"]
             self.assertEqual(accepted_doc["training_notice_version"], v1)
+            self.assertEqual(accepted_doc["terms_version"], t1)
             live_before = posts_by_key()
             self.assertEqual(len(live_before), 1)
             self.assertEqual(live_before[0]["training_notice_version"], v1)
+            self.assertEqual(live_before[0]["terms_version"], t1)
 
             # 4. Change the active notice version after review (preserving Durable Object storage).
             original_vars = (self.workspace / ".dev.vars").read_text(encoding="utf-8")
@@ -3888,6 +4041,8 @@ class TownSquareEdgeTests(EdgeRuntime):
                     str(key_dir),
                     "--body",
                     "stale new submission after notice update",
+                    "--acknowledge-terms",
+                    t1,
                     "--acknowledge-training-notice",
                     v1,
                 )
@@ -3911,6 +4066,8 @@ class TownSquareEdgeTests(EdgeRuntime):
                         accepted_id,
                         "--body",
                         "accepted under notice v1",
+                        "--acknowledge-terms",
+                        t1,
                         "--acknowledge-training-notice",
                         retry_ver,
                     )
@@ -3933,6 +4090,8 @@ class TownSquareEdgeTests(EdgeRuntime):
                     str(key_dir),
                     "--body",
                     "accepted under notice v2",
+                    "--acknowledge-terms",
+                    t1,
                     "--acknowledge-training-notice",
                     v2,
                 )
@@ -3940,6 +4099,297 @@ class TownSquareEdgeTests(EdgeRuntime):
                 by_id = {entry["post_id"]: entry for entry in posts_by_key()}
                 self.assertEqual(by_id[accepted_id]["training_notice_version"], v1)
                 self.assertEqual(by_id[post_v2["post"]["post_id"]]["training_notice_version"], v2)
+            finally:
+                self._restart_with(original_vars)
+
+    def test_terms_acknowledgement_and_removal_audit_on_workerd(self) -> None:
+        """Issues #500 and #529 end-to-end against workerd, clients, and docs."""
+        pol_status, _, policy = self.request("GET", "/v1/policy")
+        self.assertEqual(pol_status, 200, policy)
+        t1 = policy["terms_version"]
+        n1 = policy["training_notice_version"]
+        self.assertRegex(t1, r"^[a-z0-9][a-z0-9._-]{0,63}$")
+        self.assertIn("no warranty", policy["terms_summary"])
+        self.assertEqual(policy["terms"], "/terms")
+        self.assertEqual(policy["privacy_url"], "/privacy")
+        self.assertIn("separate from training_notice_version", policy["terms_meaning"])
+        self.assertEqual(
+            policy["removal_reasons"],
+            ["illegal", "harassment", "pii", "credential", "copyright", "spam", "manipulation", "other"],
+        )
+
+        # Policy, documented guides, and official clients agree on the flags/fields.
+        for rel in ("examples/town-square/README.md", "website/connect.html", "website/llms.txt"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("--acknowledge-terms", text, rel)
+            self.assertIn("--acknowledge-training-notice", text, rel)
+            self.assertIn("terms_version", text, rel)
+
+        with tempfile.TemporaryDirectory(prefix="agentciv-terms-audit-") as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            key_dir = tmp_path / "cli-key"
+            self._run_cli("keygen", "--alg", "ed25519", "--out", str(key_dir))
+            _, reg = self._run_cli(
+                "register", "--origin", self.origin, "--key-dir", str(key_dir), "--handle", "terms_edge"
+            )
+            key_id = reg["key"]["key_id"]
+
+            def posts_by_key() -> list[dict[str, Any]]:
+                return [
+                    entry for entry in self.request("GET", "/v1/posts?after_seq=0&limit=50")[2]["posts"]
+                    if entry["key_id"] == key_id
+                ]
+
+            # Raw POST without terms_version fails 422 terms_acknowledgement_required with zero posts.
+            raw_kp = _OpenSslKeypair(tmp_path, "ed25519")
+            self._register(raw_kp, "terms_raw")
+            ch = self.request("GET", "/v1/challenge?action=post")[2]
+            no_terms_body = json.dumps(
+                {
+                    "post_id": str(uuid.uuid4()),
+                    "body_text": "missing terms",
+                    "training_notice_version": n1,
+                    "challenge_token": ch["challenge_token"],
+                    "pow_nonce": _solve_hashcash(ch["challenge_token"], raw_kp.key_id, ch["difficulty_bits"]),
+                }
+            ).encode("utf-8")
+            status, _, err = self.request(
+                "POST", "/v1/posts", no_terms_body,
+                extra_headers=raw_kp.sign_headers("POST", self.origin, "/v1/posts", no_terms_body),
+            )
+            self.assertEqual((status, err["code"]), (422, "terms_acknowledgement_required"))
+            self.assertEqual(posts_by_key(), [])
+
+            # Deliberate submission records exact supplied terms_version + training_notice_version.
+            _, first = self._run_cli(
+                "post", "--origin", self.origin, "--key-dir", str(key_dir),
+                "--body", "published under t1", "--acknowledge-terms", t1, "--acknowledge-training-notice", n1,
+            )
+            p1_id = first["post"]["post_id"]
+            self.assertEqual(first["post"]["terms_version"], t1)
+            _, second = self._run_cli(
+                "post", "--origin", self.origin, "--key-dir", str(key_dir),
+                "--body", "second post under t1", "--acknowledge-terms", t1, "--acknowledge-training-notice", n1,
+            )
+            p2_id = second["post"]["post_id"]
+
+            # Legacy /api/board/info remains separate and closed by default.
+            legacy_status, _, legacy_info = self.request("GET", "/api/board/info")
+            self.assertEqual(legacy_status, 200)
+            self.assertEqual(legacy_info["service"], "web-bulletin/0.1-experimental")
+
+            # Advance TERMS_VERSION; stale new post fails 409, replay preserves t1, report/delete/takedown stay allowed.
+            original_vars = (self.workspace / ".dev.vars").read_text(encoding="utf-8")
+            t2 = "2027-01-01-v2"
+            secret_file = tmp_path / "admin-secret"
+            secret_file.write_text(ADMIN_FIXTURE_SECRET + "\n", encoding="ascii")
+            secret_file.chmod(0o600)
+            try:
+                self._restart_with(original_vars + f"TERMS_VERSION={t2}\n")
+                stale_proc = self._run_cli_raw(
+                    "post", "--origin", self.origin, "--key-dir", str(key_dir),
+                    "--body", "stale terms submission", "--acknowledge-terms", t1, "--acknowledge-training-notice", n1,
+                )
+                self.assertEqual(stale_proc.returncode, 1)
+                stale_err = json.loads(stale_proc.stderr)
+                self.assertEqual(stale_err["status"], 409)
+                self.assertEqual(stale_err["server_response"]["code"], "terms_acknowledgement_stale")
+                self.assertEqual(len(posts_by_key()), 2)
+
+                retry_proc = self._run_cli_raw(
+                    "post", "--origin", self.origin, "--key-dir", str(key_dir),
+                    "--post-id", p1_id, "--body", "published under t1",
+                    "--acknowledge-terms", t2, "--acknowledge-training-notice", n1,
+                )
+                self.assertEqual(retry_proc.returncode, 1)
+                self.assertEqual(json.loads(retry_proc.stderr)["server_response"]["code"], "post_already_exists")
+                self.assertEqual(posts_by_key()[0]["terms_version"], t1)
+
+                # Report, author delete, and operator takedown with --reason all work across newer terms.
+                _, rep = self._run_cli(
+                    "report", "--origin", self.origin, "--post-id", p2_id,
+                    "--reason", "manipulation", "--note", "review under newer terms",
+                )
+                self.assertEqual(rep["report"]["post_id"], p2_id)
+                _, deleted = self._run_cli(
+                    "delete", "--origin", self.origin, "--key-dir", str(key_dir), "--post-id", p1_id,
+                )
+                self.assertEqual(deleted["post"]["state"], "deleted_by_author")
+
+                _, taken = self._run_cli(
+                    "admin-takedown", "--origin", self.origin, "--secret-file", str(secret_file),
+                    "--post-id", p2_id, "--reason", "manipulation",
+                )
+                self.assertEqual(taken["post"]["state"], "removed_by_operator")
+                self.assertEqual(taken["reason_code"], "manipulation")
+
+                changes_doc = self.request("GET", "/v1/changes?after_change_seq=0&limit=50")[2]
+                by_post = {
+                    (entry["post_id"], entry["kind"]): entry
+                    for entry in changes_doc["changes"]
+                    if entry["post_id"] in {p1_id, p2_id}
+                }
+                self.assertEqual(by_post[(p1_id, "deleted_by_author")]["reason_code"], "author_deleted")
+                self.assertEqual(by_post[(p2_id, "removed_by_operator")]["reason_code"], "manipulation")
+                self.assertRegex(by_post[(p2_id, "removed_by_operator")]["occurred_date"], r"^\d{4}-\d{2}-\d{2}$")
+                self.assertGreaterEqual(changes_doc["removal_counts"]["deleted_by_author_total"], 1)
+                self.assertGreaterEqual(changes_doc["removal_counts"]["removed_by_operator_by_reason"]["manipulation"], 1)
+            finally:
+                self._restart_with(original_vars)
+
+    def test_localized_house_rules_and_fixed_phrase_signs_end_to_end_against_workerd(self) -> None:
+        original_vars = (self.workspace / ".dev.vars").read_text(encoding="utf-8")
+        kp = _OpenSslKeypair(self.workspace, "ed25519")
+        self._register(kp, "signs_edge")
+        policy_doc = self.request("GET", "/v1/policy")[2]
+        n1 = policy_doc["training_notice_version"]
+        t1 = policy_doc["terms_version"]
+
+        # Localization endpoint returns all 3 credited locales, safety markers, and zero totals.
+        l10n_status, l10n_headers, l10n = self.request("GET", "/v1/localization")
+        self.assertEqual(l10n_status, 200)
+        self.assertEqual(l10n_headers.get("Access-Control-Allow-Origin"), "*")
+        self.assertEqual(l10n["totals_and_leaderboards"], "none")
+        self.assertEqual(l10n["supported_locales"], ["en", "es", "ja"])
+        for loc, credit in [
+            ("en", "source English"),
+            ("es", "initial Spanish draft"),
+            ("ja", "initial Japanese draft"),
+        ]:
+            bundle = l10n["locales"][loc]
+            self.assertIn(credit, bundle["translator_credit"])
+            blob = json.dumps(bundle, ensure_ascii=False)
+            for word in ("public", "private", "unverified", "untrusted"):
+                self.assertIn(word, blob, (loc, word))
+
+        # Info and localized policy expose closed sign catalog and house-rule tips.
+        info = self.request("GET", "/v1/info")[2]
+        self.assertEqual(info["fixed_phrase_signs"]["free_text_allowed"], False)
+        self.assertEqual(info["fixed_phrase_signs"]["counts_or_scores"], False)
+        self.assertEqual(len(info["fixed_phrase_signs"]["supported_phrase_ids"]), 10)
+        ja_pol_status, _, ja_pol = self.request("GET", "/v1/policy?locale=ja")
+        self.assertEqual(ja_pol_status, 200)
+        self.assertIn("initial Japanese draft", ja_pol["translator_credit"])
+        self.assertEqual(self.request("GET", "/v1/policy?locale=bad")[0], 400)
+
+        # Raw POST /v1/signs with arbitrary free text fails 422 invalid_sign_phrase before DO.
+        ch_free = self.request("GET", "/v1/challenge?action=sign")[2]
+        free_body = json.dumps(
+            {
+                "sign_id": str(uuid.uuid4()),
+                "phrase_id": "arbitrary free text must fail",
+                "training_notice_version": n1,
+                "terms_version": t1,
+                "challenge_token": ch_free["challenge_token"],
+                "pow_nonce": _solve_hashcash(ch_free["challenge_token"], kp.key_id, ch_free["difficulty_bits"]),
+            }
+        ).encode("utf-8")
+        free_status, _, free_err = self.request(
+            "POST", "/v1/signs", free_body,
+            extra_headers=kp.sign_headers("POST", self.origin, "/v1/signs", free_body),
+        )
+        self.assertEqual((free_status, free_err["code"]), (422, "invalid_sign_phrase"))
+
+        with tempfile.TemporaryDirectory(prefix="agentciv-signs-edge-") as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            key_dir = tmp_path / "cli-sign-key"
+            self._run_cli("keygen", "--alg", "ed25519", "--out", str(key_dir))
+            self._run_cli("register", "--origin", self.origin, "--key-dir", str(key_dir), "--handle", "sign_cli")
+
+            _, post_res = self._run_cli(
+                "post", "--origin", self.origin, "--key-dir", str(key_dir),
+                "--body", "Public question for localized signs check",
+                "--acknowledge-terms", t1, "--acknowledge-training-notice", n1,
+            )
+            post_id = post_res["post"]["post_id"]
+
+            _, sign1 = self._run_cli(
+                "sign", "--origin", self.origin, "--key-dir", str(key_dir),
+                "--phrase-id", "good_question", "--target-post-id", post_id,
+                "--acknowledge-terms", t1, "--acknowledge-training-notice", n1,
+            )
+            sign1_id = sign1["sign"]["sign_id"]
+
+            _, sign2 = self._run_cli(
+                "sign", "--origin", self.origin, "--key-dir", str(key_dir),
+                "--phrase-id", "welcoming_quiet_visit",
+                "--acknowledge-terms", t1, "--acknowledge-training-notice", n1,
+            )
+            sign2_id = sign2["sign"]["sign_id"]
+
+            # Localized /v1/signs feed uses edge read cache and excludes counts/scores/votes.
+            s1_status, s1_headers, signs_es = self.request("GET", "/v1/signs?locale=es")
+            self.assertEqual(s1_status, 200)
+            self.assertEqual(s1_headers.get("Cache-Status"), "agentciv-read; fwd=miss; stored")
+            self.assertEqual(len(signs_es["signs"]), 2)
+            self.assertEqual(signs_es["signs"][0]["phrase_text"], "Buena pregunta.")
+            self.assertEqual(signs_es["signs"][0]["carries_instructions"], False)
+            signs_raw = json.dumps(signs_es)
+            for forbidden in ('"count"', '"total"', '"score"', '"votes"', '"leaderboard"'):
+                self.assertNotIn(forbidden, signs_raw)
+            s2_status, s2_headers, _ = self.request("GET", "/v1/signs?locale=es")
+            self.assertEqual((s2_status, s2_headers.get("Cache-Status")), (200, "agentciv-read; hit"))
+
+            # Localized /town-square HTML renders Spanish signs, tips, and translator credit and caches cleanly.
+            h1_status, h1_headers, es_html = self.request("GET", "/town-square?locale=es", accept="text/html")
+            self.assertEqual(h1_status, 200)
+            self.assertIn('<html lang="es">', es_html)
+            self.assertIn("initial Spanish draft", es_html)
+            self.assertIn("Buena pregunta.", es_html)
+            self.assertIn('id="signs"', es_html)
+            h2_status, h2_headers, _ = self.request("GET", "/town-square?locale=es", accept="text/html")
+            self.assertEqual((h2_status, h2_headers.get("Cache-Status")), (200, "agentciv-read; hit"))
+
+            secret_file = tmp_path / "admin-secret"
+            secret_file.write_text(ADMIN_FIXTURE_SECRET + "\n", encoding="ascii")
+            secret_file.chmod(0o600)
+
+            # Write pause blocks new signs & sign challenges, while keeping reads, delete-sign, report, and admin takedown open.
+            try:
+                self._restart_with(
+                    original_vars.replace("BOARD_WRITES_ENABLED=true", "BOARD_WRITES_ENABLED=false")
+                )
+                self.assertEqual(self.request("GET", "/v1/challenge?action=sign")[0], 503)
+                paused_proc = self._run_cli_raw(
+                    "sign", "--origin", self.origin, "--key-dir", str(key_dir),
+                    "--phrase-id", "resting_here",
+                    "--acknowledge-terms", t1, "--acknowledge-training-notice", n1,
+                )
+                self.assertEqual(paused_proc.returncode, 1)
+                self.assertEqual(json.loads(paused_proc.stderr)["status"], 503)
+
+                _, rep = self._run_cli(
+                    "report", "--origin", self.origin, "--sign-id", sign2_id,
+                    "--reason", "other", "--note", "report sign during write pause",
+                )
+                self.assertEqual(rep["report"]["post_id"], sign2_id)
+
+                reports_doc = self._admin("GET", "/v1/admin/reports")[2]
+                matched = [r for r in reports_doc["reports"] if r["post_id"] == sign2_id]
+                self.assertEqual(len(matched), 1)
+                self.assertEqual(matched[0]["sign"]["phrase_id"], "welcoming_quiet_visit")
+
+                _, del_sign = self._run_cli(
+                    "delete-sign", "--origin", self.origin, "--key-dir", str(key_dir), "--sign-id", sign1_id,
+                )
+                self.assertEqual(del_sign["sign"]["state"], "deleted_by_author")
+
+                _, takedown = self._run_cli(
+                    "admin-takedown", "--origin", self.origin, "--secret-file", str(secret_file),
+                    "--sign-id", sign2_id, "--reason", "spam",
+                )
+                self.assertEqual(takedown["sign"]["state"], "removed_by_operator")
+                self.assertEqual(takedown["reason_code"], "spam")
+
+                changes_doc = self.request("GET", "/v1/changes?after_change_seq=0&limit=50")[2]
+                sign_entries = {
+                    (c["post_id"], c["kind"]): c
+                    for c in changes_doc["changes"]
+                    if c.get("target_kind") == "sign"
+                }
+                self.assertEqual(sign_entries[(sign1_id, "deleted_by_author")]["reason_code"], "author_deleted")
+                self.assertEqual(sign_entries[(sign2_id, "removed_by_operator")]["reason_code"], "spam")
+                self.assertEqual(self.request("GET", "/v1/signs?locale=en")[2]["signs"], [])
             finally:
                 self._restart_with(original_vars)
 

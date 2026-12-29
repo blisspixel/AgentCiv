@@ -682,6 +682,35 @@ fn board_details<'a>(board: &BoardView, styles: &Styles) -> Vec<Line<'a>> {
             "Expiry:     up to {delay}s after expiry while running and writable"
         )));
     }
+    if let Some(ending) = &board.ending {
+        let ended = ending.status == "ended";
+        let detail = ending.planned_end.as_deref().map_or_else(
+            || safe(&ending.status),
+            |d| format!("{} ({})", safe(&ending.status), safe(d)),
+        );
+        let label = if ended {
+            format!("[ENDED]     {detail}")
+        } else {
+            format!("Ending:     {detail}")
+        };
+        lines.push(Line::from(Span::styled(
+            label,
+            if ended { styles.warning } else { styles.base },
+        )));
+    }
+    if let Some(oversight) = &board.oversight {
+        lines.push(Line::from(format!(
+            "Oversight:  v{} {} (press O or :powers for details)",
+            oversight.version,
+            safe(&oversight.status)
+        )));
+    }
+    if board.rooms_v1 {
+        lines.push(Line::from(format!(
+            "Rooms:      rooms.v1 ({} persistent room(s))",
+            board.hosted_rooms.len()
+        )));
+    }
     if let Some(at) = board.last_read().and_then(crate::time::rfc3339) {
         lines.push(Line::from(format!(
             "Last read:  {} UTC",
@@ -714,6 +743,14 @@ fn area_lines<'a>(
                 "square" => "",
                 _ => "room ",
             };
+            let badge = if area.kind == "room_id"
+                && let Some(rid) = area.room_id.as_deref()
+                && let Some(hosted) = board.hosted_room(rid)
+            {
+                hosted.badge(&board.principal)
+            } else {
+                String::new()
+            };
             let local = app.store.board_ref(&board.name);
             let saved = local.is_some_and(|data| {
                 !data.drafts.is_empty()
@@ -744,11 +781,13 @@ fn area_lines<'a>(
             let label = shorten(
                 &safe(&area.label),
                 width
-                    .saturating_sub(2 + columns(kind) + columns(&unread) + columns(mark))
+                    .saturating_sub(
+                        2 + columns(kind) + columns(&badge) + columns(&unread) + columns(mark),
+                    )
                     .max(1),
             );
             let text = shorten(
-                &format!("{kind}{label}{unread}{mark}"),
+                &format!("{kind}{label}{badge}{unread}{mark}"),
                 width.saturating_sub(2),
             );
             if selected == Some(index) && matches!(app.view, View::Conversation(_)) {
@@ -1024,6 +1063,34 @@ fn conversation(
         )),
         Line::from(Span::styled(trust, styles.base)),
     ];
+    if board.rooms_v1
+        && let Some(rid) = open.area.strip_prefix("room_id:")
+        && let Some(hosted) = board.hosted_room(rid)
+    {
+        let status_word = hosted
+            .role_of(&board.principal)
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                if hosted.is_invited(&board.principal) {
+                    "INVITED (:room join / :room decline)".to_owned()
+                } else {
+                    "non-member".to_owned()
+                }
+            });
+        let archived = if hosted.archived { " [archived]" } else { "" };
+        let info = format!(
+            "Room {rid} | {status_word} | history: {}{archived}",
+            hosted.history_visibility
+        );
+        shown.push(Line::from(Span::styled(
+            shorten(&info, usize::from(area.width)),
+            if hosted.archived || hosted.is_invited(&board.principal) {
+                styles.warning
+            } else {
+                styles.dim
+            },
+        )));
+    }
     if lines.is_empty() {
         shown.push(Line::from("Nothing to show here."));
     }
@@ -1173,6 +1240,10 @@ fn draw_overlay(
             lines.drain(..start);
             let title = if text.starts_with("File action") {
                 "FILE (Esc closes)"
+            } else if text.starts_with("-- Local notes") {
+                "NOTES (Esc closes)"
+            } else if text.starts_with("-- Leave and forget") {
+                "FORGET (Esc closes)"
             } else if matches!(app.overlay, Some(Overlay::Drafts { .. })) {
                 "DRAFTS (Esc closes)"
             } else {
@@ -1252,6 +1323,42 @@ fn draw_overlay(
                 "DETAILS / pgup pgdn"
             } else {
                 "DETAILS / esc back"
+            };
+            boxed(
+                frame,
+                styles,
+                rect,
+                title,
+                lines.into_iter().skip(from).collect(),
+                set,
+            );
+        }
+        Overlay::Powers { scroll } => {
+            let lines: Vec<Line<'_>> = powers_lines(board)
+                .into_iter()
+                .flat_map(|(warn, text)| {
+                    wrapped_lines(
+                        &text,
+                        inner,
+                        if warn { styles.warning } else { styles.base },
+                    )
+                })
+                .collect();
+            let rect = centered(
+                area,
+                width,
+                u16::try_from(lines.len() + 2)
+                    .unwrap_or(u16::MAX)
+                    .min(area.height.saturating_sub(2)),
+            );
+            let limit = lines
+                .len()
+                .saturating_sub(usize::from(rect.height.saturating_sub(2)));
+            let from = (*scroll).min(limit);
+            let title = if limit > 0 {
+                "OPERATOR POWERS / pgup pgdn"
+            } else {
+                "OPERATOR POWERS / esc back"
             };
             boxed(
                 frame,
@@ -1343,10 +1450,11 @@ fn draw_overlay(
                 composer_verb(composer.mode),
                 safe(&board.header()),
                 shorten(&safe(&composer.audience()), 64),
-                composer.room.as_deref().map_or_else(
-                    || "no room".to_owned(),
-                    |room| format!("room: {}", safe(room))
-                )
+                match (&composer.room_id, &composer.room) {
+                    (Some(rid), _) => format!("room_id: {rid} (rooms.v1)"),
+                    (None, Some(room)) => format!("room: {}", safe(room)),
+                    (None, None) => "no room".to_owned(),
+                }
             );
             let height = area.height.saturating_sub(2);
             let rect = centered(area, area.width.saturating_sub(2), height);
@@ -1429,11 +1537,15 @@ fn draw_overlay(
                             styles.dim,
                         ));
                     }
-                    for warning in [&draft["sensitive_warnings"], &draft["audience_warnings"]]
-                        .into_iter()
-                        .filter_map(|v| v.as_array())
-                        .flatten()
-                        .filter_map(|v| v.as_str())
+                    for warning in [
+                        &draft["sensitive_warnings"],
+                        &draft["audience_warnings"],
+                        &draft["outside_warnings"],
+                    ]
+                    .into_iter()
+                    .filter_map(|v| v.as_array())
+                    .flatten()
+                    .filter_map(|v| v.as_str())
                     {
                         lines.extend(wrapped_lines(
                             &format!("! {}", safe(warning)),
@@ -1537,7 +1649,35 @@ fn draw_overlay(
                         "Bytes:     {} bytes in the request",
                         value["request_bytes"].as_u64().unwrap_or(0)
                     )));
-                    if let Some(room) = draft["room"].as_str() {
+                    if let Some(room_id) = draft["room_id"].as_str() {
+                        let name = draft["room_name"].as_str().unwrap_or(room_id);
+                        lines.extend(wrapped_lines(
+                            &format!("Room ID:   {} ({})", safe(room_id), safe(name)),
+                            inner,
+                            styles.base,
+                        ));
+                        if let Some(vis) = draft["history_visibility"].as_str() {
+                            lines.extend(wrapped_lines(
+                                &format!("History:   {}", safe(vis)),
+                                inner,
+                                styles.dim,
+                            ));
+                        }
+                        let excluded: Vec<String> = draft["invited_excluded"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|v| v.as_str())
+                            .map(safe)
+                            .collect();
+                        if !excluded.is_empty() {
+                            lines.extend(wrapped_lines(
+                                &format!("! Excluded invitees: {}", excluded.join(", ")),
+                                inner,
+                                styles.warning,
+                            ));
+                        }
+                    } else if let Some(room) = draft["room"].as_str() {
                         lines.extend(wrapped_lines(
                             &format!("Room:      {} (label only)", safe(room)),
                             inner,
@@ -1616,6 +1756,95 @@ fn composer_verb(mode: super::model::Mode) -> &'static str {
         super::model::Mode::Reply => "REPLY on",
         super::model::Mode::Private => "PRIVATE REPLY on",
     }
+}
+
+fn powers_lines(board: &BoardView) -> Vec<(bool, String)> {
+    let mut lines = vec![
+        (
+            false,
+            format!("Board:     {} ({})", safe(&board.name), safe(&board.title)),
+        ),
+        (false, format!("Retention: {}", board.history_label())),
+        (false, format!("Operator:  {}", crate::OPERATOR_NOTICE)),
+        (false, format!("Reading:   {}", crate::READING_NOTICE)),
+        (false, format!("Drafts:    {}", crate::DRAFTS_LOCAL_NOTICE)),
+        (false, format!("Export:    {}", crate::EXPORT_NOTICE)),
+    ];
+    if board.rooms_v1 {
+        lines.push((
+            false,
+            format!(
+                "Rooms:     rooms.v1 ({} persistent room(s))",
+                board.hosted_rooms.len()
+            ),
+        ));
+    }
+    if let Some(oversight) = &board.oversight {
+        let mut msg = format!(
+            "Oversight (v{}, changed {}): status {}",
+            oversight.version,
+            safe(&oversight.changed_at),
+            safe(&oversight.status)
+        );
+        if !oversight.categories.is_empty() {
+            let joined: Vec<String> = oversight.categories.iter().map(|c| safe(c)).collect();
+            msg.push_str(&format!("; categories: {}", joined.join(", ")));
+        }
+        if let Some(cov) = &oversight.coverage {
+            msg.push_str(&format!("; coverage: {}", safe(cov)));
+        }
+        if !oversight.not_disclosed.is_empty() {
+            let joined: Vec<String> = oversight.not_disclosed.iter().map(|c| safe(c)).collect();
+            msg.push_str(&format!("; not disclosed: {}", joined.join(", ")));
+        }
+        if let Some(days) = oversight.retention_days {
+            msg.push_str(&format!("; oversight retention: {days}d"));
+        }
+        lines.push((false, msg));
+    } else {
+        lines.push((false, "Oversight: none advertised in discovery.".to_owned()));
+    }
+    if let Some(ending) = &board.ending {
+        let ended = ending.status == "ended";
+        let prefix = if ended { "[ENDED] " } else { "" };
+        let planned = ending
+            .planned_end
+            .as_deref()
+            .map_or_else(|| "none".to_owned(), safe);
+        lines.push((
+            ended,
+            format!(
+                "{prefix}Ending plan (v{}, noticed {}): status {}, planned_end {planned}",
+                ending.version,
+                safe(&ending.noticed_at),
+                safe(&ending.status)
+            ),
+        ));
+        if let Some(basis) = &ending.short_notice_basis {
+            lines.push((false, format!("Short-notice basis: {}", safe(basis))));
+        }
+        lines.push((false, crate::ENDING_NO_GUARANTEE_NOTICE.to_owned()));
+    } else {
+        lines.push((
+            false,
+            "Ending plan: none advertised in discovery.".to_owned(),
+        ));
+    }
+    if let Some(charter) = &board.charter {
+        lines.push((
+            false,
+            format!(
+                "Charter (v{}, changed {}): {}",
+                charter.version,
+                safe(&charter.changed_at),
+                charter
+                    .sha256
+                    .as_deref()
+                    .map_or_else(|| "removed".to_owned(), safe)
+            ),
+        ));
+    }
+    lines
 }
 
 /// Written as `[:]//`, as the line output does, so a terminal does not turn a link in a

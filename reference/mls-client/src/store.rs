@@ -102,7 +102,7 @@ pub const PREVIOUS_STATE_FORMAT: &str = "agentciv-mls-state/0.1";
 /// reads, recorded in every saved state as `mls_engine`. `Cargo.toml` asks for these releases as
 /// minimums, so a lock update can move to a later one; a test then fails until this value names
 /// the locked releases and someone decides whether the earlier value stays compatible.
-pub const MLS_ENGINE: &str = "openmls 0.10.0-rc.3; openmls_libcrux_crypto 0.5.0-rc.3";
+pub const MLS_ENGINE: &str = "openmls 0.10.0; openmls_libcrux_crypto 0.5.0";
 /// Every `mls_engine` value this build loads. Another value is refused with
 /// [`StoreError::Incompatible`]: an upgrade adds an earlier value here only after a test shows
 /// that state written by that release still works.
@@ -2118,10 +2118,15 @@ mod tests {
         previous["surprise"] = serde_json::json!(1);
         fs::write(&file, previous.to_string()).expect("write");
         assert_eq!(dir.load().err(), Some(StoreError::Incompatible));
-        let mut engine = sample();
-        engine.mls_engine = "openmls 0.9.2; openmls_libcrux_crypto 0.4.0".to_owned();
-        fs::write(&file, serde_json::to_vec(&engine).expect("json")).expect("write");
-        assert_eq!(dir.load().err(), Some(StoreError::Incompatible));
+        for older_engine in [
+            "openmls 0.9.2; openmls_libcrux_crypto 0.4.0",
+            "openmls 0.10.0-rc.3; openmls_libcrux_crypto 0.5.0-rc.3",
+        ] {
+            let mut engine = sample();
+            engine.mls_engine = older_engine.to_owned();
+            fs::write(&file, serde_json::to_vec(&engine).expect("json")).expect("write");
+            assert_eq!(dir.load().err(), Some(StoreError::Incompatible));
+        }
         let mut missing = serde_json::to_value(sample()).expect("json");
         missing
             .as_object_mut()
