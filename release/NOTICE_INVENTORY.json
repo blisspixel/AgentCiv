@@ -1,9 +1,9 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "53e2b71e96fcd014325b9dfed8bad3761822f6e217ad3873b821edc1c29dbb62",
+  "source_lock_sha256": "0cd531cd1d2d7aee0adfea5ad44fe66a733965e5f1d0048695c9c4fc39440927",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
-  "notices_sha256": "3b747dd20926145e2a18979b63af8f1d55bbe0e870e62ec2648dcbad15d1666d",
+  "notices_sha256": "27bc8decf87956b39fb296fca0a87e995167130a4953fe5551e67466998e0d82",
   "scope": "All 742 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host, and a Unicode confusables.txt data subset embedded in agentciv-board (non_crate_sources). Project MIT does not relicense third-party components.",
   "source_method": {
     "full_metadata_command": "cargo metadata --offline --locked --format-version 1",
@@ -12192,28 +12192,28 @@
     },
     {
       "name": "keyring-core",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "281c851dbae0de36d405299dd463126df4826dc32665c1314e931696b8cdee77",
+      "registry_archive_sha256": "b62474079ee378452204a211fd13a2ba8fe769f6e57505bdf6265cc60aa951a2",
       "source_available": true,
       "license": "MIT OR Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "3621d574dac918c49e6d0f75065d951a35e975afd7663337d0581659446c8d24"
+        "sha256": "2ef8f0ef6dc2f30c34cff8eaa47d512afb7c20bbd00d29edef3248b27b6de8d2"
       },
       "source_notices": [
         {
           "filename": "LICENSE-APACHE",
           "sha256": "78ebc2ea2a1cec9cbec2e1a6fc15e73474fe22bdad7575518e7f4628651d49c4",
-          "byte_offset": 21544765,
+          "byte_offset": 25711589,
           "byte_length": 10842,
           "kind": "license_text"
         },
         {
           "filename": "LICENSE-MIT",
           "sha256": "157cc607717b1b372a69f6b4526f6ad18c1279af9f3267835cca2943f37bc07d",
-          "byte_offset": 21555654,
+          "byte_offset": 25722478,
           "byte_length": 1062,
           "kind": "license_text"
         }
@@ -41554,13 +41554,32 @@
     "refreshed": "2026-12-29",
     "method": "release/refresh_notices.py",
     "previous_lock_sha256": "a3722208faa1ed3fa60cdae518fcba208df2c1040216ea25e82745e186b20090",
-    "current_lock_sha256": "53e2b71e96fcd014325b9dfed8bad3761822f6e217ad3873b821edc1c29dbb62",
+    "current_lock_sha256": "0cd531cd1d2d7aee0adfea5ad44fe66a733965e5f1d0048695c9c4fc39440927",
     "previous_notices_sha256": "3b747dd20926145e2a18979b63af8f1d55bbe0e870e62ec2648dcbad15d1666d",
     "previous_notices_bytes": 25711540,
-    "current_notices_bytes": 25711540,
-    "new_or_updated_packages": [],
-    "removed_or_superseded_packages": [],
-    "retained_superseded_sections": [],
+    "current_notices_bytes": 25723541,
+    "new_or_updated_packages": [
+      "keyring-core:1.1.1"
+    ],
+    "removed_or_superseded_packages": [
+      "keyring-core:1.1.0"
+    ],
+    "retained_superseded_sections": [
+      {
+        "package": "keyring-core:1.1.0",
+        "filename": "LICENSE-APACHE",
+        "byte_offset": 21544765,
+        "byte_length": 10842,
+        "sha256": "78ebc2ea2a1cec9cbec2e1a6fc15e73474fe22bdad7575518e7f4628651d49c4"
+      },
+      {
+        "package": "keyring-core:1.1.0",
+        "filename": "LICENSE-MIT",
+        "byte_offset": 21555654,
+        "byte_length": 1062,
+        "sha256": "157cc607717b1b372a69f6b4526f6ad18c1279af9f3267835cca2943f37bc07d"
+      }
+    ],
     "packages_without_selected_notice_files": [],
     "native_windows_membership_changed": [],
     "compiler_change": null,
