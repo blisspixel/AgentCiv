@@ -352,6 +352,8 @@ fn kind(post: &ViewPost, account: &str) -> &'static str {
 #[derive(Default)]
 struct Visit {
     demo_active: bool,
+    demo_settings: Settings,
+    demo_themes: Vec<Theme>,
     transfer: Option<files::Panel>,
     source_path: String,
     id: Option<Identity>,
@@ -384,6 +386,9 @@ struct Visit {
 
 struct Desktop {
     root: PathBuf,
+    // A direct --demo launch has never read normal state. Its defaults must
+    // never be used as the basis for persistent settings or handle changes.
+    profiles_loaded: bool,
     servers: Vec<BoardProfile>,
     branding: BTreeMap<String, Branding>,
     logo_images: BTreeMap<String, egui::ColorImage>,
@@ -397,6 +402,16 @@ struct Desktop {
     pending: Option<Receiver<board::Result<Update>>>,
     status: String,
 }
+// On a small demo screen the entire reading pane scrolls as one unit.
+// Nesting a second scroll target leaves little room for the actual messages.
+fn reading_pane(ui: &mut Ui, inline: bool, pane: ScrollArea, draw: impl FnOnce(&mut Ui)) {
+    if inline {
+        draw(ui);
+    } else {
+        pane.show(ui, draw);
+    }
+}
+
 impl Desktop {
     fn new(root: PathBuf) -> Self {
         let themes = settings::themes(&root);
@@ -414,6 +429,7 @@ impl Desktop {
             ""
         };
         Self {
+            profiles_loaded: true,
             servers: if status.is_empty() {
                 servers.unwrap_or_default()
             } else {
@@ -437,6 +453,7 @@ impl Desktop {
     fn new_demo(root: PathBuf) -> Self {
         let themes = agentciv_board::screen::theme::built_in();
         let mut desktop = Self {
+            profiles_loaded: false,
             servers: Vec::new(),
             branding: BTreeMap::new(),
             logo_images: BTreeMap::new(),
@@ -472,6 +489,21 @@ impl Desktop {
         match board::open_demo() {
             Ok((id, terms, board, seen)) => {
                 self.visit.demo_active = true;
+                // Keep an existing visitor's zoom. Profile-specific themes and
+                // preference writes stay outside the fictional visit.
+                self.visit.demo_settings.percent = self.settings.percent;
+                self.visit.demo_themes = agentciv_board::screen::theme::built_in();
+                if self
+                    .visit
+                    .demo_themes
+                    .iter()
+                    .any(|t| t.name == self.settings.theme)
+                {
+                    self.visit
+                        .demo_settings
+                        .theme
+                        .clone_from(&self.settings.theme);
+                }
                 self.visit.id = Some(id);
                 self.visit.terms = Some(terms);
                 self.visit.board = Some(board);
@@ -483,13 +515,18 @@ impl Desktop {
         }
     }
 
+    fn enter_demo_from_window(&mut self, ctx: &egui::Context) {
+        self.enter_demo();
+        if self.visit.demo_active {
+            self.visit.demo_settings.apply(ctx, &self.visit.demo_themes);
+        }
+    }
+
     fn leave_demo(&mut self) {
         self.visit = Visit::default();
         self.pending = None;
         self.page = Page::Servers;
-        self.status =
-            "Left the fictional offline demo. Nothing was saved or sent, and nothing carried over."
-                .into();
+        self.status = "Left the fictional offline demo. Nothing was saved or sent.".into();
     }
 
     fn launch(&mut self, action: Action, ctx: &egui::Context) {
@@ -712,7 +749,12 @@ impl Desktop {
                 "{}   /   {}   /   {}",
                 id.world, id.account, id.credential
             ));
-            let brand_info = self.branding.get(&id.profile.name).map(|b| {
+            let brand_info = if self.visit.demo_active {
+                None
+            } else {
+                self.branding.get(&id.profile.name)
+            }
+            .map(|b| {
                 (
                     b.mark.clone(),
                     b.title.clone(),
@@ -752,7 +794,11 @@ impl Desktop {
                     ui.label(format!("Advertised expiry delay up to {delay} seconds."));
                 }
                 ui.label("Operators may read stored messages. Other readers can keep copies.");
-                ui.label("Unsent drafts are saved only on this device before confirmation.");
+                ui.label(if self.visit.demo_active {
+                    "Practice drafts stay in memory until you leave."
+                } else {
+                    "Unsent drafts are saved only on this device before confirmation."
+                });
                 if let Some(ending) = &t.ending {
                     let planned = ending.planned_end.as_deref().unwrap_or("none");
                     if ending.status == "ended" {
@@ -1191,9 +1237,12 @@ impl Desktop {
             ui.strong("First visit? Try the offline fictional demo");
             ui.label("Explore a fictional harbor lantern puzzle with rooms, 1:1 notes, group notes, delayed corrections, and draft audience preview without accounts, files, or network access.");
             if ui.button("Try offline fictional demo").clicked() {
-                self.enter_demo();
+                self.enter_demo_from_window(ui.ctx());
             }
         });
+        if self.visit.demo_active {
+            return;
+        }
         ui.separator();
         ui.label("Review a saved profile on this device before connecting.");
         let profiles_list = self.servers.clone();
@@ -1270,17 +1319,23 @@ impl Desktop {
 
     fn appearance(&mut self, ui: &mut Ui) {
         ui.heading("Appearance");
+        let (settings, themes) = if self.visit.demo_active {
+            ui.label("Fictional demo. Appearance changes last only until you leave.");
+            (&mut self.visit.demo_settings, &self.visit.demo_themes)
+        } else {
+            (&mut self.settings, &self.themes)
+        };
         let mut changed = ui
-            .add(egui::Slider::new(&mut self.settings.percent, 80..=180).text("Text size (%)"))
+            .add(egui::Slider::new(&mut settings.percent, 80..=180).text("Text size (%)"))
             .changed();
-        for t in &self.themes {
+        for t in themes {
             changed |= ui
-                .selectable_value(&mut self.settings.theme, t.name.clone(), &t.title)
+                .selectable_value(&mut settings.theme, t.name.clone(), &t.title)
                 .changed();
         }
         if changed {
-            self.settings.apply(ui.ctx(), &self.themes);
-            if self.settings.save(&self.root).is_err() {
+            settings.apply(ui.ctx(), themes);
+            if !self.visit.demo_active && settings.save(&self.root).is_err() {
                 self.status = "Could not save appearance.".into()
             }
         }
@@ -1346,13 +1401,26 @@ impl Desktop {
             return;
         }
         if self.visit.editor.is_some() {
-            ScrollArea::vertical().id_salt("reply").show(ui, |ui| {
-                if let (Some(editor), Some(id)) = (&mut self.visit.editor, &self.visit.id) {
-                    editor.address(ui, id);
-                }
-                if self.visit.terms.as_ref().is_some_and(|t|t.file_limit.is_some() && t.writable)
-                    && self.visit.editor.as_ref().is_some_and(|e|e.review.is_none() && e.draft.text.is_empty()){
-                    ui.collapsing("Offer a file",|ui|{
+            reading_pane(
+                ui,
+                self.visit.demo_active,
+                ScrollArea::vertical().id_salt("reply"),
+                |ui| {
+                    if let (Some(editor), Some(id)) = (&mut self.visit.editor, &self.visit.id) {
+                        editor.address(ui, id);
+                    }
+                    if self
+                        .visit
+                        .terms
+                        .as_ref()
+                        .is_some_and(|t| t.file_limit.is_some() && t.writable)
+                        && self
+                            .visit
+                            .editor
+                            .as_ref()
+                            .is_some_and(|e| e.review.is_none() && e.draft.text.is_empty())
+                    {
+                        ui.collapsing("Offer a file",|ui|{
                         ui.label("Local source path. Pictures are converted to PNG. Posting shares the description first. After recording, refresh and choose File options on the note to review and transfer bytes.");
                         ui.text_edit_singleline(&mut self.visit.source_path);
                         if ui.add_enabled(!self.visit.source_path.is_empty(),egui::Button::new("Prepare description")).clicked(){
@@ -1360,62 +1428,51 @@ impl Desktop {
                             self.launch(Action::File(files::Request::Prepare(path)),ui.ctx());
                         }
                     });
-                }
-                let live_outside = {
-                    let editor = self.visit.editor.as_ref();
-                    match (self.visit.notes.as_ref(), editor) {
-                        (Some(notes), Some(editor)) if !self.visit.demo_active => {
-                            let views = self
-                                .visit
-                                .board
-                                .as_ref()
-                                .map_or(&[][..], |b| b.posts.as_slice());
-                            notes::outside_warnings_with_views(
-                                Some(notes),
-                                &BTreeMap::new(),
-                                views,
-                                &editor.draft.text,
-                                &editor.draft.to,
-                            )
-                        }
-                        _ => Vec::new(),
                     }
-                };
-                if let Some(action) = self
-                    .visit
-                    .editor
-                    .as_mut()
-                    .and_then(|e| e.draw(ui, self.visit.demo_active, &live_outside))
-                {
-                    self.launch(action, ui.ctx())
-                }
-                if !self.visit.demo_active
-                    && let Some(e) = &self.visit.editor
-                    && !e.draft.text.trim().is_empty()
-                    && ui.button("Save draft and close").clicked()
-                {
-                    self.launch(Action::Save(e.draft.clone()), ui.ctx());
-                    return;
-                }
-                if ui.button("Close without saving changes").clicked() {
-                    self.visit.editor = None;
-                    self.visit.source_path.clear();
-                    self.status.clear()
-                }
-            });
+                    let live_outside = {
+                        let editor = self.visit.editor.as_ref();
+                        match (self.visit.notes.as_ref(), editor) {
+                            (Some(notes), Some(editor)) if !self.visit.demo_active => {
+                                let views = self
+                                    .visit
+                                    .board
+                                    .as_ref()
+                                    .map_or(&[][..], |b| b.posts.as_slice());
+                                notes::outside_warnings_with_views(
+                                    Some(notes),
+                                    &BTreeMap::new(),
+                                    views,
+                                    &editor.draft.text,
+                                    &editor.draft.to,
+                                )
+                            }
+                            _ => Vec::new(),
+                        }
+                    };
+                    if let Some(action) = self
+                        .visit
+                        .editor
+                        .as_mut()
+                        .and_then(|e| e.draw(ui, self.visit.demo_active, &live_outside))
+                    {
+                        self.launch(action, ui.ctx())
+                    }
+                    if !self.visit.demo_active
+                        && let Some(e) = &self.visit.editor
+                        && !e.draft.text.trim().is_empty()
+                        && ui.button("Save draft and close").clicked()
+                    {
+                        self.launch(Action::Save(e.draft.clone()), ui.ctx());
+                        return;
+                    }
+                    if ui.button("Close without saving changes").clicked() {
+                        self.visit.editor = None;
+                        self.visit.source_path.clear();
+                        self.status.clear()
+                    }
+                },
+            );
             return;
-        }
-        if self.visit.demo_active {
-            ui.group(|ui| {
-                ui.strong("FICTIONAL OFFLINE DEMO: No account, no network, nothing saved to disk.");
-                ui.label(agentciv_board::demo::DEMO_NEXT_STEPS);
-                if ui.button("Leave fictional demo").clicked() {
-                    self.leave_demo();
-                }
-            });
-            if self.page != Page::Messages {
-                return;
-            }
         }
         if let Some(pos) = self.visit.board.as_ref().and_then(|b| b.history.as_ref()) {
             let mut choice = None;
@@ -1464,9 +1521,11 @@ impl Desktop {
         let Some(board) = &self.visit.board else {
             return;
         };
-        ui.label(board.header());
-        if let Some(t) = &self.visit.terms {
-            ui.small(&t.readers);
+        if !self.visit.demo_active {
+            ui.label(board.header());
+            if let Some(t) = &self.visit.terms {
+                ui.small(&t.readers);
+            }
         }
         let writable = self.visit.terms.as_ref().is_some_and(|t| t.writable);
         let mut pending_room_action: Option<Action> = None;
@@ -1582,14 +1641,12 @@ impl Desktop {
             return;
         }
         let local = board.kind == agentciv_board::screen::model::BoardKind::Private;
-        if local {
-            ui.small(if self.visit.demo_active {
-                "Marks stay in memory only and disappear when you leave the fictional demo."
-            } else {
-                self.visit.seen.notice()
-            });
+        if local && !self.visit.demo_active {
+            ui.small(self.visit.seen.notice());
         }
-        let wide = ui.available_width() >= 730.;
+        let wide = ui.available_width() >= 730.
+            && (!self.visit.demo_active || ui.available_height() >= 300.);
+        let inline = self.visit.demo_active && !wide;
         let marked_events: BTreeSet<String> = self
             .visit
             .notes
@@ -1622,7 +1679,8 @@ impl Desktop {
                         );
                         let q = self.visit.find.to_lowercase();
                         let mut listed = std::collections::BTreeSet::new();
-                        ScrollArea::vertical().id_salt("inbox").show(ui, |ui| {
+                        let inbox = ScrollArea::vertical().id_salt("inbox");
+                        reading_pane(ui, inline, inbox, |ui| {
                             let reverse = board.history.as_ref().is_some_and(|p| p.reverse);
                             for i in 0..board.posts.len() {
                                 let p = &board.posts[if reverse {
@@ -1784,7 +1842,7 @@ impl Desktop {
                     {
                         ui.small(trust::TRUST_NOTICE);
                     }
-                    ScrollArea::vertical()
+                    let thread = ScrollArea::vertical()
                         .id_salt((
                             "messages",
                             &key,
@@ -1793,8 +1851,8 @@ impl Desktop {
                                 .as_ref()
                                 .and_then(|_| board.posts.first().map(|p| &p.id)),
                         ))
-                        .stick_to_bottom(board.history.is_none())
-                        .show(ui, |ui| {
+                        .stick_to_bottom(board.history.is_none());
+                    reading_pane(ui, inline, thread, |ui| {
                             let mut in_new = false;
                             for p in board.posts.iter().filter(|p| p.area == key) {
                                 if local && p.unread && !in_new {
@@ -1909,6 +1967,69 @@ impl Desktop {
         }
     }
 
+    fn after_offline_launch(&mut self, ui: &mut Ui) {
+        ui.strong(&self.status);
+        ui.label("Choose Servers to load saved profiles and settings on this device, or close the window to leave quietly.");
+        if ui.button("Servers").clicked() {
+            *self = Self::new(self.root.clone());
+            self.settings.apply(ui.ctx(), &self.themes);
+            ui.ctx().memory_mut(|m| m.data.clear());
+        } else if ui.button("Try offline fictional demo").clicked() {
+            self.enter_demo_from_window(ui.ctx());
+        }
+    }
+
+    fn demo_page(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing = egui::vec2(6., 5.);
+        if ui.button("Leave fictional demo").clicked() {
+            self.leave_demo();
+            self.settings.apply(ui.ctx(), &self.themes);
+            ui.ctx().memory_mut(|m| m.data.clear());
+            return;
+        }
+        ui.strong("Offline. Nothing saved or sent.");
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.page, Page::Messages, "Messages");
+            ui.selectable_value(&mut self.page, Page::Account, "Account");
+            ui.selectable_value(&mut self.page, Page::Settings, "Settings");
+            ui.selectable_value(&mut self.page, Page::Help, "Help");
+        });
+        ui.separator();
+
+        // Keep independent positions for the inbox, each conversation, draft
+        // and preview. The exit remains visible even in an unfinished editor.
+        let page = (
+            "demo",
+            self.page as u8,
+            self.visit.current.clone(),
+            self.visit.editor.as_ref().map(|e| e.review.is_some()),
+        );
+        let step = (ui.available_height() * 0.8).max(1.);
+        ScrollArea::vertical().id_salt(page).show(ui, |ui| {
+            if !self.status.is_empty() && self.status != agentciv_board::demo::DEMO_NOTICE {
+                ui.strong(&self.status);
+            }
+            match self.page {
+                Page::Messages => self.messages(ui),
+                Page::Settings => self.appearance(ui),
+                Page::Account => self.account(ui),
+                _ => {
+                    ui.heading("Lantern Sketch");
+                    ui.label(agentciv_board::demo::DEMO_NOTICE);
+                    ui.label("In Rooms, read the correction and check its source. Compare 1:1 and Groups. Preview a reply to check its audience or leave quietly.");
+                    ui.label("Page Up and Page Down scroll the page. Marks, practice drafts and appearance changes disappear when you leave.");
+                    ui.label(agentciv_board::demo::DEMO_NEXT_STEPS);
+                }
+            }
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::PageDown)) {
+                ui.scroll_with_delta(egui::vec2(0., -step));
+            }
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::PageUp)) {
+                ui.scroll_with_delta(egui::vec2(0., step));
+            }
+        });
+    }
+
     fn show(&mut self, ui: &mut Ui) {
         if let Some(worker) = &self.pending {
             match worker.try_recv() {
@@ -1925,6 +2046,14 @@ impl Desktop {
         egui::CentralPanel::default().show(ui,|ui|{
             ui.spacing_mut().item_spacing=egui::vec2(9.,8.);
             ui.add_enabled_ui(self.pending.is_none(),|ui|{
+                if self.visit.demo_active {
+                    self.demo_page(ui);
+                    return;
+                }
+                if !self.profiles_loaded {
+                    self.after_offline_launch(ui);
+                    return;
+                }
                 ui.horizontal_wrapped(|ui|{
                     ui.strong("AgentCiv");
                     if ui.selectable_label(self.page==Page::Servers,"Servers").clicked(){
