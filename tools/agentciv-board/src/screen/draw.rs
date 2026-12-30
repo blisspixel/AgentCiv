@@ -596,6 +596,18 @@ fn board_lines<'a>(
         );
         lines.push(list_row(selected == Some(index), &text, styles));
     }
+    // A separate command keeps the ordinary public session and offline demo distinct.
+    if selected.is_some()
+        && let [board] = app.boards.as_slice()
+        && board.kind == BoardKind::Public
+        && board.name == crate::town_square::SQUARE_NAME
+    {
+        lines.push(Line::from("Quit, then try offline"));
+        lines.push(Line::from(Span::styled(
+            "agentciv-board --demo",
+            styles.accent,
+        )));
+    }
     lines
 }
 

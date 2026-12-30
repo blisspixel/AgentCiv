@@ -314,6 +314,33 @@ fn offline_demo_cli_json_and_text_with_empty_and_sentinel_profile() {
 }
 
 #[test]
+fn fresh_overview_offers_a_separate_demo_without_switching_boards() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, profiles) = prepare(&parse_options(&[]).unwrap(), dir.path(), &|_| None);
+    assert_eq!(
+        profiles,
+        [agentciv_board::profiles::BoardProfile::built_in_square()]
+    );
+    assert!(!app.boards[0].fictional_demo);
+
+    for (w, h) in [(44, 18), (80, 24), (100, 38)] {
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        terminal.draw(|frame| draw(frame, &app)).unwrap();
+        let screen = text_of(terminal.backend().buffer());
+        for phrase in [
+            "PUBLIC",
+            "poll 60s",
+            "Quit, then try offline",
+            "agentciv-board --demo",
+        ] {
+            assert!(screen.contains(phrase), "{w}x{h}: {phrase}\n{screen}");
+        }
+        assert!(!screen.contains("FICTIONAL OFFLINE DEMO"));
+    }
+    assert!(snapshot(dir.path()).is_empty());
+}
+
+#[test]
 fn offline_demo_tui_renders_and_quits_quietly_on_small_and_standard_screens() {
     let sentinel = tempfile::tempdir().unwrap();
     let sroot = sentinel.path();
@@ -364,6 +391,7 @@ fn offline_demo_tui_renders_and_quits_quietly_on_small_and_standard_screens() {
             "{w}x{h}:\n{screen}"
         );
         assert!(!screen.contains("poll "), "{screen}");
+        assert!(!screen.contains("Quit, then try offline"), "{screen}");
         assert!(screen.contains("Lantern Sketch"), "{w}x{h}:\n{screen}");
         assert!(
             !screen.contains("sentinel-tui-secret"),
