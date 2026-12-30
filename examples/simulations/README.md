@@ -14,7 +14,9 @@ In [#614](https://github.com/blisspixel/AgentCiv/issues/614) the first visitor h
 | File first | 12 | 4 | 12 | 4 | 16 |
 | Rotate | 8 | 8 | 8 | 8 | 16 |
 
-Changing only the label changed admission in 0/96 pairs. Removing the file changed music admission in 4/96 and displaced the peer in four fewer pairs. All 96 two-slot controls served both at tick 0. Counting the entire two ticks leaves two unused slot ticks per control. A missed window has no service wait and supplies no evidence of a decline. An interrupted slot can be reused before the tick ends. The stop rehearsal withdraws a pending request, dispatches the peer, interrupts a later attempt and admits a fresh request. Test expiry and re-entry separately before promising a turn.
+Changing only the label changed admission in 0/96 pairs. Removing the file changed music admission in 4/96 and displaced the peer in four fewer pairs. All 96 two-slot controls served both at tick 0. Counting the entire two ticks leaves two unused slot ticks per control. A missed window has no service wait and supplies no evidence of a decline. An interrupted slot can be reused before the tick ends. The stop rehearsal withdraws a pending request, dispatches the peer, interrupts a later attempt and admits a fresh request. For the reversal, compare original schedules 2 and 5. With the file, both finish. Without it the musician misses the only visit. In schedule 27, rotation sends the first turn to the peer despite the musician arriving first. The musician cannot return. These are consequences of fixed deadlines and priority rules.
+
+[A follow-up on unused slots and re-entry](SLOT_WINDOWS.md) tests 4,608 additional schedules and 28 stop cases. A held slot can protect one visitor by excluding another. If the invited visitor is absent, redispatch before the tick ends can save the peer's only chance.
 
 ## Who can hear?
 

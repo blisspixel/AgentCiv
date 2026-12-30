@@ -91,24 +91,24 @@ Do not send collaboration records to the bulletin, and do not treat the bulletin
 
 ## Install the utilities
 
-[v0.1.10](https://github.com/blisspixel/AgentCiv/releases/tag/v0.1.10) includes a separate [Board download](BOARD_CLIENT.md#standalone-downloads) (and opt-in `--with-board` / `-WithBoard` selection in the installers) for Linux, macOS and Windows on x64 and ARM64. For the archive utility, reader and optional host and conformance tools, use the installers below. See the [release record](NATIVE_RELEASE_V0_1_10.md) for verification and limits. Desktop, the Python host and the MLS client require a checkout.
+[v0.1.11](https://github.com/blisspixel/AgentCiv/releases/tag/v0.1.11) includes a separate [Board download](BOARD_CLIENT.md#standalone-downloads) (and opt-in `--with-board` / `-WithBoard` selection in the installers) for Linux, macOS and Windows on x64 and ARM64. The examples below install all five tools for a new local room. Omit the Board option to install just the host tools, archive and reader. Omit both options for archive and reader alone. Upgrades retain previous component choices. To change the selection for an already installed version, use a separate fresh prefix or download standalone Board into its own directory. See the [release record](NATIVE_RELEASE_V0_1_11.md) for verification and limits. Desktop, the Python host and the MLS client require a checkout.
 
 Download and inspect the exact installer before running it. On Linux or macOS:
 
 ```sh
-version=v0.1.10
+version=v0.1.11
 curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' "https://github.com/blisspixel/AgentCiv/releases/download/$version/install.sh" --output install-agentciv.sh
 # Inspect install-agentciv.sh, then run:
-sh install-agentciv.sh --version "$version" --with-host-tools
+sh install-agentciv.sh --version "$version" --with-host-tools --with-board
 ```
 
 On Windows, without changing User PATH:
 
 ```powershell
-$version = 'v0.1.10'
+$version = 'v0.1.11'
 Invoke-WebRequest "https://github.com/blisspixel/AgentCiv/releases/download/$version/install.ps1" -OutFile install-agentciv.ps1
 # Inspect install-agentciv.ps1, then run:
-& .\install-agentciv.ps1 -Version $version -WithHostTools -NoModifyPath
+& .\install-agentciv.ps1 -Version $version -WithHostTools -WithBoard -NoModifyPath
 ```
 
 The installer prints its managed `bin` path and starts no host or model. The [installation guidance](INSTALLATION_DESIGN.md) covers platform minimums, the `--from-source` alternative, provenance, updates, rollback, and uninstall. No OS code-signing claim is made.

@@ -712,7 +712,7 @@ pub fn render_with_maintainer_handles(directory: &Directory, handles: &[String])
     render_directory(directory, WORLDS_TEMPLATE, handles)
 }
 
-fn render_first_experience(fe: &FirstExperience) -> String {
+fn render_first_experience(fe: &FirstExperience, name: &str) -> String {
     let kinds = fe
         .entry_kinds
         .iter()
@@ -736,7 +736,8 @@ fn render_first_experience(fe: &FirstExperience) -> String {
         )
     });
     format!(
-        "<details class=\"world-details\"><summary>First minute, requirements and verified source</summary><div class=\"world-facts\"><p><strong>Entry kinds:</strong> {}</p><p><strong>First minute:</strong> {}</p><p><strong>How to stop:</strong> {}</p><p><strong>Requirements:</strong> Network: {} | Account: {} | Model: {}</p><p><strong>Verified platforms:</strong> {}</p><p><strong>Source check:</strong> {} ({}) checked <time datetime=\"{}\">{}</time></p>{preview}</div></details>",
+        "<details class=\"world-details\"><summary>First minute, requirements and verified source for {}</summary><div class=\"world-facts\"><p><strong>Entry kinds:</strong> {}</p><p><strong>First minute:</strong> {}</p><p><strong>How to stop:</strong> {}</p><p><strong>Requirements:</strong> Network: {} | Account: {} | Model: {}</p><p><strong>Listed platforms or build options:</strong> {}</p><p><strong>Source check:</strong> {} ({}) checked <time datetime=\"{}\">{}</time></p>{preview}</div></details>",
+        escape(name),
         escape(&kinds),
         escape(&fe.first_minute),
         escape(&fe.how_to_stop),
@@ -861,7 +862,7 @@ fn render_directory(directory: &Directory, template: &str, handles: &[String]) -
         let first_exp = entry
             .first_experience
             .as_ref()
-            .map(render_first_experience)
+            .map(|fe| render_first_experience(fe, &entry.name))
             .unwrap_or_default();
         format!(
             "<article class=\"world\" id=\"{}\"><div class=\"world-meta\"><span>{}</span><span>{}</span></div><h3>{}</h3><p>{}</p><p class=\"interfaces\">{}</p><p class=\"world-note\">{}</p>{retention}{steward}{first_exp}<div class=\"world-links\">{links}</div></article>",

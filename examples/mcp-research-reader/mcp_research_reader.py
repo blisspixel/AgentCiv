@@ -431,13 +431,36 @@ class CatalogItem:
         return envelope
 
 
+def _partial_hit(blob: str, token: str) -> bool:
+    """Text can begin a word. A number must stand alone."""
+    number = token.isdigit()
+    start = blob.find(token)
+    while start >= 0:
+        end = start + len(token)
+        if (start == 0 or not (blob[start - 1].isalnum() or blob[start - 1] == "_")) and (
+            not number or end == len(blob) or not (blob[end].isalnum() or blob[end] == "_")
+        ):
+            return True
+        start = blob.find(token, end)
+    return False
+
+
+def _matched_terms(blob: str, tokens: list[str]) -> set[str]:
+    """Keep complete substring searches. Require stronger evidence for partial leads."""
+    hits = {token for token in tokens if token in blob}
+    if len(hits) == len(tokens) or 2 * len(hits) < len(tokens):
+        return hits
+    return {token for token in hits if _partial_hit(blob, token)}
+
+
 def _match_basis(item: CatalogItem, query: str, tokens: list[str]) -> dict[str, object]:
     """A lexical lead can come from a single word in a long review note."""
     if query == item.item_id.lower() or query in (alias.lower() for alias in item.aliases):
         return {"kind": "identifier"}
     if query in item.title.lower() or query in item.description.lower() or query in item.search_blob:
         return {"kind": "substring"}
-    missing = [token for token in tokens if token not in item.search_blob]
+    matched = _matched_terms(item.search_blob, tokens)
+    missing = [token for token in tokens if token not in matched]
     return {"kind": "some_terms" if missing else "all_terms", "missing_terms": missing}
 
 
@@ -2217,7 +2240,7 @@ class CatalogSnapshot:
             if q_lower in item.search_blob:
                 score += 4
             if tokens:
-                hits = sum(1 for tok in tokens if tok in item.search_blob)
+                hits = len(_matched_terms(item.search_blob, tokens))
                 if hits == len(tokens):
                     score += 3 + hits
                 elif hits > 0 and len(tokens) > 1 and hits >= (len(tokens) + 1) // 2:
@@ -2330,8 +2353,9 @@ class CatalogSnapshot:
                 "source_uri": None,
                 "source_file": "website/research-questions.json",
                 "public_url": url,
-                "review_date": self.newest_updated,
-                "cited_edition": f"{extra.get('qualified_id')}@{self.newest_updated}",
+                # The newest catalog timestamp cannot date a work in another series.
+                "review_date": None,
+                "cited_edition": None,
                 "counterarguments_and_contradictions": [],
                 "scope": f"Qualified series entry from {extra.get('series')}.",
                 "limitations": (

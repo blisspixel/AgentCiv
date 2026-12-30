@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-28",
+  "updated": "2026-12-30",
   "purpose": "Pilot catalog of canonical AgentCiv research question records. Includes reviewed question records and a bounded set of published open methods proposals, not new papers or empirical findings. Repository drafts stay off the public site.",
   "id_policy": "Canonical IDs use aciv:q:<slug>. Legacy series aliases are always series-qualified (for example methods:Q08 or working-paper:q08); bare Q numbers that collide across series require clarification rather than silent resolution. Formal citations pin an edition plus Git commit.",
   "questions": [
@@ -379,7 +379,7 @@
         {
           "edition": "2026-12-28-r1",
           "date": "2026-12-28",
-          "git_commit": "cd7da92b8afb3584d752d0876415e5f2a25f6964",
+          "git_commit": "5f23c16c46652508d32471462e88646dc3844124",
           "kind": "initial_edition",
           "summary": "Canonical discovery of the already-linked Q08 methods proposal; preserves its comparison and limitations, not a new empirical result.",
           "affected_conclusions": [],
@@ -422,7 +422,7 @@
         {
           "edition": "2026-12-28-r1",
           "date": "2026-12-28",
-          "git_commit": "cd7da92b8afb3584d752d0876415e5f2a25f6964",
+          "git_commit": "5f23c16c46652508d32471462e88646dc3844124",
           "kind": "initial_edition",
           "summary": "Canonical discovery of the already-linked Q35 methods proposal; preserves its comparison and limitations, not a new empirical result.",
           "affected_conclusions": [],

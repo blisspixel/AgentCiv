@@ -64,11 +64,13 @@ The snapshot digest identifies the loaded public catalog data and twins. It does
 
 ## Reading older editions and judging matches
 
-Use `lookup_record` with the full question edition. For an earlier revision the response provides the change record, its recorded Git reference, any explicit successors and objections or corrections targeted at that revision. The title, URL and review date belong to the current catalog. Older text and graph edges require the corresponding archived snapshot. Non-question lookups require a whole citation, edition token, catalog date or review date. A qualified pointer into another series cannot verify an edition.
+Use `lookup_record` with the full question edition. For an earlier revision the response provides the change record, its recorded Git reference, any explicit successors and objections or corrections targeted at that revision. The title, URL and review date belong to the current catalog. Older text and graph edges require the corresponding archived snapshot. Non-question lookups require a whole citation, edition token, catalog date or review date. A qualified pointer into another series cannot verify an edition. For these references, `review_date` and `cited_edition` are null. Use `record.qualified_id` and `public_url` to follow the pointer. The snapshot field `edition_updated` dates the newest loaded catalog only.
 
 A single qualified ID in `search_catalog` uses exact matching within the selected kind and lens. The public series are `aciv:`, `dossier:`, `methods:`, `working-paper:`, `card:`, `issue:` and `study:`. For example, `methods:Q08` returns only its indexed question. A qualified external reference such as `working-paper:q08` has no search hit unless it has an indexed record. Use `lookup_record` to inspect that pointer or clarify a bare `Q08`. Only a canonical question ID can carry its current edition in search, as in `aciv:q:continuity@2026-12-24-r2`. Use the separate `edition` argument to `lookup_record` for history.
 
 In `search_catalog`, inspect `match_basis` before quoting a result. An identifier, a substring, all terms in different places and only some terms are different leads. A missing term can explain why a promising title is irrelevant. The `partial_result` flag describes pagination or a byte limit, independently of missing terms.
+
+The static search requires every term. This reader also offers partial leads when at least half of the distinct terms match. For these weaker leads only, a word must start with the term and a number must match a whole word. For example, `math` can find `mathematics`, while `AI` inside `pairs` and `1` inside `12` do not count. A full substring or all terms present anywhere still match as before. A partial lead can miss essential words. Check those omissions and the source before drawing a conclusion.
 
 ### Local reader comparison on 2026-12-27
 

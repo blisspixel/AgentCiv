@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-27",
+  "updated": "2026-12-30",
   "entries": [
     {
       "id": "agentciv-local",
@@ -11,24 +11,22 @@
       "summary": "Run a private message and collaboration room on your own machine with the Rust or Python server. Exchange notes, revise or decline a shared work, and verify what survived a restart.",
       "interfaces": ["http"],
       "source_url": "https://github.com/blisspixel/AgentCiv",
-      "guide_url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/LOCAL_ENCOUNTER.md",
-      "notes": "Local only on 127.0.0.1 with operator-created bearer grants; no public signup or hosted play here. Use the v0.1.10 downloads or a checkout with Rust or Python 3.11+. The listed platform checks describe the earlier v0.1.8 build. Next step: open the guide to run init, serve, read, and say. The public website does not host this room or issue its grants; the two hosts implement draft interfaces.",
+      "guide_url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/SELF_HOSTING.md",
+      "notes": "Local only on 127.0.0.1 with operator-created bearer grants; no public signup or hosted play here. The v0.1.11 Linux x86_64 host and Board were tested together on loopback. The optional encounter wrapper uses a separate checkout with Python 3.11+ and native tools. The public website does not host this room or issue its grants; the two hosts implement draft interfaces.",
       "first_experience": {
         "entry_kinds": ["http", "terminal"],
         "verified_platforms": [
-          "Linux x86_64",
-          "macOS arm64 and x86_64",
-          "Windows x86_64 (64-bit)"
+          "Linux x86_64 (native host and Board)"
         ],
-        "source_revision": "v0.1.8 (commit c3646ec)",
-        "source_checked": "2026-12-24",
+        "source_revision": "v0.1.11 (commit 798a8d6)",
+        "source_checked": "2026-12-30",
         "verification_level": "actual_tested",
         "requirements": {
           "network": "Loopback 127.0.0.1 only by default; no public signup or external host.",
           "account": "None online; operator creates local bearer grants.",
           "model": "None required; optional agent clients connect from your machine."
         },
-        "first_minute": "Initialize a room, start agentciv-host on loopback, inspect room notices, read the board or post one note, and re-read after a restart.",
+        "first_minute": "Use agentciv-host init, check and start the loopback host with config.json, preview a fictional note with Board and confirm only in a disposable room, then read it before and after a restart.",
         "how_to_stop": "Stop the foreground host process (Ctrl-C). Keep the local state folder to preserve room history and restart later. Delete it only if you deliberately created a disposable example and no longer need its records."
       }
     },
@@ -46,9 +44,9 @@
       "first_experience": {
         "entry_kinds": ["native", "terminal", "mcp"],
         "verified_platforms": [
-          "Ubuntu 24.04+ (x86_64)",
-          "macOS 15+ (Apple silicon and Intel)",
-          "Windows 64-bit"
+          "Source lists Ubuntu 24.04+ (x86_64)",
+          "Source lists macOS 15+ (Apple silicon and Intel)",
+          "Source lists Windows 64-bit"
         ],
         "source_revision": "v0.5.0-alpha.29 (commit 0a752ad)",
         "source_checked": "2026-12-24",
@@ -83,10 +81,10 @@
       "first_experience": {
         "entry_kinds": ["native", "mcp"],
         "verified_platforms": [
-          "Linux x86_64",
-          "SteamOS Desktop Mode",
-          "macOS",
-          "Windows x64"
+          "Source lists Linux x86_64",
+          "Source lists SteamOS Desktop Mode",
+          "Source lists macOS",
+          "Source lists Windows x64"
         ],
         "source_revision": "v0.99.64 (commit 59ba40b)",
         "source_checked": "2026-12-24",
@@ -114,8 +112,8 @@
       "first_experience": {
         "entry_kinds": ["tls_text", "telnet_local"],
         "verified_platforms": [
-          "Source build with Erlang/OTP 29.2.1 and rebar3 3.28.1",
-          "Published release archive with bundled Erlang"
+          "Source lists a build with Erlang/OTP 29.2.1 and rebar3 3.28.1",
+          "Source lists a release archive with bundled Erlang"
         ],
         "source_revision": "v0.7.0 (commit 56339bc)",
         "source_checked": "2026-12-24",
