@@ -1118,6 +1118,11 @@ fn desktop_offline_demo_clean_and_sentinel_profile_isolation_and_small_screens()
     frame(&mut app, 1024.0);
 
     let dummy_ctx = egui::Context::default();
+    let input = app.visit.editor.as_ref().unwrap().draft.clone();
+    app.visit.editor.as_mut().unwrap().review = None;
+    app.launch(Action::Preview(input), &dummy_ctx);
+    assert!(app.visit.editor.as_ref().unwrap().review.is_some());
+    assert!(app.status.is_empty());
     let marks = app
         .visit
         .seen
@@ -2963,4 +2968,35 @@ fn ordinary_window_switches_custom_palette_on_entry_and_restores_on_leave() {
     assert!(app.profiles_loaded && !app.visit.demo_active);
     assert_eq!(color(), normal);
     assert!(!d.path().join("desktop-settings.json").exists());
+}
+
+#[test]
+fn editor_copy_matches_the_storage_and_delivery_mode() {
+    let ctx = egui::Context::default();
+    for demo in [true, false] {
+        let mut editor = Editor::new_note("agent:visitor");
+        editor.draft.to.push("agent:mira".into());
+        editor.draft.text = "Practice only".into();
+        for preview in [false, true] {
+            if preview {
+                editor.review = Some(board::preview_demo(editor.draft.clone()).unwrap());
+            }
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                assert!(editor.draw(ui, demo, &[]).is_none());
+            });
+            out.textures_delta.clear();
+            let has_text = |prefix: &str| {
+                out.shapes.iter().any(|item| {
+                    matches!(&item.shape, egui::Shape::Text(t) if t.galley.text().starts_with(prefix))
+                })
+            };
+            let (practice, ordinary) = if preview {
+                ("Review the fictional message", "Review before sending")
+            } else {
+                ("Practice drafts stay in memory", "Save or preview updates")
+            };
+            assert_eq!(has_text(practice), demo);
+            assert_eq!(has_text(ordinary), !demo);
+        }
+    }
 }

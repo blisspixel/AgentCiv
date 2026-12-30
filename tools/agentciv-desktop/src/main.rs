@@ -152,7 +152,11 @@ impl Editor {
             ui.label(format!("Reply to   {}", plain(id, false)));
         }
         if let Some(p) = &self.review {
-            ui.strong("Review before sending");
+            ui.strong(if demo_active {
+                "Review the fictional message"
+            } else {
+                "Review before sending"
+            });
             ui.label(format!(
                 "From   {}",
                 p.view["author"].as_str().unwrap_or_default()
@@ -320,7 +324,11 @@ impl Editor {
                     .hint_text("Write a message")
                     .desired_width(f32::INFINITY),
             );
-            ui.small("Save or preview updates this conversation's local draft. Changing readers or topic keeps the original separately.");
+            ui.small(if demo_active {
+                "Practice drafts stay in memory only. Leaving the demo discards them."
+            } else {
+                "Save or preview updates this conversation's local draft. Changing readers or topic keeps the original separately."
+            });
             if self.draft.if_unchanged {
                 ui.label("Conditional post. Preview checks your current reading position.");
             }
@@ -545,7 +553,8 @@ impl Desktop {
                         if let Some(editor) = &mut self.visit.editor {
                             editor.review = Some(preview);
                             editor.typed.clear();
-                            self.status = "FICTIONAL OFFLINE DEMO: Preview ready in memory. Nothing sent or saved.".into();
+                            // The preview itself carries the notice. Editing removes both.
+                            self.status.clear();
                         }
                     }
                     Err(reason) => {
