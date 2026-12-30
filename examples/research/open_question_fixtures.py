@@ -379,6 +379,55 @@ def _evaluate_occasion_row(
     }
 
 
+def _read_picnic(events: tuple[tuple[str, str], ...]) -> dict[str, object]:
+    """Read one fictional picnic. Only Vale can answer for Vale."""
+    proposals = [actor for actor, action in events if action == "propose"]
+    invited = False
+    answer = "unobserved"
+    for actor, action in events:
+        if action == "invite Vale":
+            invited = True
+        if invited and actor == "Vale" and action in ("accept", "decline", "leave"):
+            answer = action
+    return {
+        "proposer": proposals[0] if len(proposals) == 1 else "unresolved",
+        "invited": invited,
+        "last_recorded_choice": answer,
+        "game_suggested_by": [a for a, act in events if act == "suggest game"],
+        "later_access": [
+            act for a, act in events if a == "Vale" and act in ("read allowed", "read denied")
+        ],
+    }
+
+
+def _matched_picnics() -> list[dict[str, object]]:
+    """Vary the record while holding the displayed occasion and roster fixed."""
+    invite = (("Reed", "invite Vale"), ("scheduler", "list Vale"))
+    peer = (("Reed", "propose"),) + invite
+    response = (("Vale", "accept"),)
+    after = (("host", "suggest game"), ("Reed", "object"), ("Vale", "leave"))
+    cases = {
+        "peer": peer + response,
+        "prompt": (("host", "propose"),) + invite + response,
+        "roster": peer,
+        "gap": invite + response,
+        "decline": peer + (("Vale", "decline"),),
+        "exit": peer + response + after,
+    }
+    rows: list[dict[str, object]] = []
+    for case, history in cases.items():
+        for access in ("read allowed", "read denied"):
+            events = history + (("Vale", access),)
+            for caption in ("Autumn picnic", "Our inseparable family"):
+                rows.append({
+                    "case": case,
+                    "caption": caption,
+                    "events": events,
+                    "reading": _read_picnic(events),
+                })
+    return rows
+
+
 def run_shared_occasion_comparison() -> dict[str, object]:
     """Run the matched synthetic occasion and caption-invariance comparison (#643)."""
     occasions: tuple[dict[str, object], ...] = (
@@ -456,6 +505,7 @@ def run_shared_occasion_comparison() -> dict[str, object]:
 
     return {
         "issue": 643,
+        "matched_picnics": _matched_picnics(),
         "synthetic": True,
         "roles_separated": [
             "originator",

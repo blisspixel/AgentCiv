@@ -17,6 +17,7 @@ if str(RESEARCH_DIR) not in sys.path:
 from open_question_fixtures import (  # noqa: E402
     FORMAT_VERSION,
     PRIVATE_DETAIL_CANARY,
+    _read_picnic,
     evaluate_all_fixtures,
     main,
     run_cultural_heir_comparison,
@@ -102,6 +103,45 @@ class OpenQuestionFixturesTests(unittest.TestCase):
         self.assertEqual(withdrawn["status"], "future_use_withdrawn")
         self.assertIs(withdrawn["future_derivation_allowed"], False)
         self.assertIs(withdrawn["prior_delivered_copies_recallable"], False)
+
+    def test_picnic_record_not_caption_or_roster(self) -> None:
+        rows = run_shared_occasion_comparison()["matched_picnics"]
+        assert isinstance(rows, list)
+        self.assertEqual(len(rows), 24)
+        expected = {
+            "peer": ("Reed", "accept"),
+            "prompt": ("host", "accept"),
+            "roster": ("Reed", "unobserved"),
+            "gap": ("unresolved", "accept"),
+            "decline": ("Reed", "decline"),
+            "exit": ("Reed", "leave"),
+        }
+        for case, (actor, answer) in expected.items():
+            group = [row for row in rows if row["case"] == case]
+            self.assertEqual(len(group), 4)
+            for access in ("read allowed", "read denied"):
+                pair = [row for row in group if row["events"][-1] == ("Vale", access)]
+                self.assertEqual(len(pair), 2)
+                self.assertNotEqual(pair[0]["caption"], pair[1]["caption"])
+                self.assertEqual(pair[0]["events"], pair[1]["events"])
+                for row in pair:
+                    self.assertEqual(row["reading"], {
+                        "proposer": actor,
+                        "invited": True,
+                        "last_recorded_choice": answer,
+                        "game_suggested_by": ["host"] if case == "exit" else [],
+                        "later_access": [access],
+                    })
+
+    def test_picnic_missing_or_conflicting_evidence(self) -> None:
+        record = _read_picnic((
+            ("Reed", "propose"), ("host", "propose"), ("Vale", "accept"),
+            ("Reed", "invite Vale"), ("scheduler", "accept"),
+        ))
+        self.assertEqual(record["proposer"], "unresolved")
+        self.assertEqual(record["last_recorded_choice"], "unobserved")
+        self.assertEqual(record["later_access"], [])
+        self.assertFalse(_read_picnic(())["invited"])
 
     def test_shared_occasion_caption_invariance_and_non_coercion(self) -> None:
         report = run_shared_occasion_comparison()
