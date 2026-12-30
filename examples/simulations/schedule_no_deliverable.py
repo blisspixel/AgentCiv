@@ -74,13 +74,17 @@ class Queue:
             return int(item.output != "file")
         return 0
 
-    def dispatch(self, tick: int) -> None:
+    def dispatch(self, tick: int, *, reserve_for: str | None = None) -> None:
+        """An optional first-tick hold lasts only for this dispatch."""
+        if reserve_for is not None and (tick != 0 or reserve_for not in ("target", "other")):
+            raise ValueError("invalid first-tick hold")
         for item in sorted(self.pending.values(), key=self.priority):
+            held = reserve_for is not None and reserve_for != item.seat and reserve_for not in self.active
             if item.last_tick < tick:
                 self.expired.add(item.seat)
                 del self.pending[item.seat]
                 self._record(item.seat, "missed")
-            elif len(self.active) < self.capacity:
+            elif len(self.active) + int(held) < self.capacity:
                 self.active.add(item.seat)
                 del self.pending[item.seat]
                 self._record(item.seat, "active")
