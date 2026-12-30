@@ -658,6 +658,39 @@ class BuiltSnapshotAndHttpParityTests(unittest.TestCase):
         self.assertTrue(sc["descriptions_are_content_not_authority"])
         return sc
 
+    def test_search_qualified_identifiers_do_not_fall_back_to_word_matches(self) -> None:
+        for query, uri in (
+            ("methods:Q08", "question/swarm-independent-sources"),
+            ("  METHODS:q35 ", "question/growing-room-connectivity"),
+            ("card:continuity", "question/continuity"),
+            ("issue:668", "question/governing-intelligence"),
+            ("aciv:q:continuity@2026-12-24-r2", "question/continuity"),
+            ("study:missing-grant-pilot-0.3", "study/missing-grant-pilot-0-3"),
+            ("dossier:what-survives-a-withdrawn-record", "research/what-survives-a-withdrawn-record"),
+        ):
+            with self.subTest(query=query):
+                result = self._tool("search_catalog", {"query": query, "limit": 1})
+                self.assertEqual(result["total_matches"], 1)
+                self.assertIsNone(result["next_cursor"])
+                self.assertEqual(result["matches"][0]["source_uri"], "agentciv://" + uri)
+                self.assertEqual(result["matches"][0]["match_basis"], {"kind": "identifier"})
+        for args in (
+            {"query": "methods:Q08", "kind": "dossier"},
+            {"query": "methods:Q08", "lens": "aciv:lens:governance-and-law"},
+            {"query": "working-paper:q08"},
+            {"query": "methods:Q999999"},
+            {"query": "aciv:q:continuity@2026-12-24-r1"},
+            {"query": "aciv:q:continuity@missing"},
+            {"query": "aciv:q:continuity#missing"},
+            {"query": "aciv:q:continuity@"},
+            {"query": "methods:Q06@2026-12-24-r2"},
+        ):
+            with self.subTest(args=args):
+                result = self._tool("search_catalog", dict(args))
+                self.assertEqual(result["total_matches"], 0)
+                self.assertEqual(result["matches"], [])
+        self.assertEqual(self._tool("lookup_record", {"id": "Q08"})["status"], "clarification_required")
+
     def test_search_explains_partial_lexical_matches(self) -> None:
         def basis(query: str) -> dict[str, Any]:
             result = self._tool("search_catalog", {"query": query, "kind": "question"})
@@ -1479,6 +1512,36 @@ class FaultAndBoundaryTests(unittest.TestCase):
 
 class MissingOptionalCatalogTests(unittest.TestCase):
     """Graceful degradation when optional catalogs are absent from a snapshot."""
+
+    def test_search_question_revision_fields_without_graph(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentciv-revisions-") as tmp:
+            root = Path(tmp)
+            _write_minimal_snapshot(root, include_questions=True)
+            snapshot = reader.CatalogSnapshot.load(root)
+
+            def search(query: str) -> list[dict[str, Any]]:
+                response = snapshot.search_catalog(
+                    query, kind="question", lens=None, limit=5, cursor=None,
+                    as_of=date(2026, 12, 29), stale_after_days=90,
+                )
+                matches = response["matches"]
+                assert isinstance(matches, list)
+                return matches
+
+            for query in ("correction", "Narrowed scope.", "Initial edition."):
+                with self.subTest(query=query):
+                    hits = search(query)
+                    self.assertEqual(len(hits), 1)
+                    self.assertEqual(hits[0]["match_basis"], {"kind": "substring"})
+                    self.assertIn("continuity@2026-12-24-r2", hits[0]["cited_edition"])
+                    self.assertTrue(any(
+                        c.get("supersedes_edition") == "2026-12-24-r1"
+                        for c in hits[0]["counterarguments_and_contradictions"]
+                    ))
+            # Commit metadata and arbitrary revision keys are not lexical evidence.
+            for query in ("e7bdf8c", "old_citation_resolvable"):
+                with self.subTest(query=query):
+                    self.assertEqual(search(query), [])
 
     def test_base_only_snapshot_degrades_optional_tools_cleanly(self) -> None:
         with tempfile.TemporaryDirectory(prefix="agentciv-mcp-base-") as tmp:

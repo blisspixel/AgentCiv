@@ -75,6 +75,8 @@ JSONRPC_INVALID_PARAMS = -32602
 MCP_RESOURCE_NOT_FOUND = -32002
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
+# Same qualified series as website/research-search.js. Mixed prose stays lexical.
+_QUALIFIED_SEARCH_RE = re.compile(r"(?:aciv|dossier|methods|working-paper|card|issue|study):\S*")
 _RAW_SAFE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,127}$")
 _UNSAFE_SCHEME_RE = re.compile(r"^(?:file|https?|ftp|data|javascript):", re.IGNORECASE)
 _SEARCHABLE_KINDS = frozenset(
@@ -1485,6 +1487,14 @@ class CatalogSnapshot:
                     json.dumps(q.get("source_notes", []), ensure_ascii=True),
                     json.dumps(q.get("withdrawn_contributions", []), ensure_ascii=True),
                 ]
+                # Match the revision fields selected by agentciv-directory/discovery.rs.
+                # A historical summary is a lead to the current question, not its old text.
+                for revision in revisions:
+                    blob_parts.extend((
+                        _str_field(revision, "edition"),
+                        _str_field(revision, "kind", required=False),
+                        _str_field(revision, "summary", required=False),
+                    ))
                 _register_item(
                     CatalogItem(
                         uri=f"agentciv://question/{anchor}",
@@ -2141,6 +2151,22 @@ class CatalogSnapshot:
                 return lid
         return low
 
+    def _qualified_search_item(self, query: str) -> CatalogItem | None:
+        """Match a complete public index ID, never a fragment or historical citation."""
+        if query in self.ambiguous_aliases:
+            return None
+        base, separator, edition = query.partition("@")
+        if not separator:
+            return self.by_canonical_id.get(base) or self.alias_map.get(base)
+        # Only the canonical question ID can carry its current edition in search.
+        # A historical edition needs lookup_record with a separate edition argument.
+        item = self.by_canonical_id.get(base)
+        if item is not None and item.kind == "question" and isinstance(item.quoted_content, dict):
+            current = item.quoted_content.get("edition")
+            if isinstance(current, str) and edition == current.lower():
+                return item
+        return None
+
     def search_catalog(
         self,
         query: str,
@@ -2166,6 +2192,8 @@ class CatalogSnapshot:
         resolved_lens = self._resolve_lens_filter(lens) if lens and lens.strip() else None
         tokens = list(dict.fromkeys(_WORD_RE.findall(q_clean.lower())))
         q_lower = q_clean.lower()
+        qualified = _QUALIFIED_SEARCH_RE.fullmatch(q_lower) is not None
+        target = self._qualified_search_item(q_lower) if qualified else None
         scored: list[tuple[int, CatalogItem]] = []
         for item in self.searchable:
             if kind != "all" and item.kind != kind:
@@ -2173,6 +2201,10 @@ class CatalogSnapshot:
             if resolved_lens is not None:
                 if resolved_lens not in [ln.lower() for ln in item.lenses]:
                     continue
+            if qualified:
+                if item is target:
+                    scored.append((20, item))
+                continue
             title_lower = item.title.lower()
             desc_lower = item.description.lower()
             score = 0
@@ -2216,7 +2248,7 @@ class CatalogSnapshot:
                         stale_after_days=stale_after_days,
                         snippet_only=True,
                     ),
-                    "match_basis": _match_basis(item, q_lower, tokens),
+                    "match_basis": {"kind": "identifier"} if qualified else _match_basis(item, q_lower, tokens),
                 }
                 for _, item in window
             ],
