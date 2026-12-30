@@ -39,3 +39,6 @@ reference/mls-client/tests/fixtures/** -text
 
 # Board screen snapshots are compared as LF text on every host.
 tools/agentciv-board/tests/snapshots/*.txt text eol=lf
+
+# Preserve the exact bytes of the frozen archive study edition.
+examples/archive-studies/held-out/** text eol=lf
