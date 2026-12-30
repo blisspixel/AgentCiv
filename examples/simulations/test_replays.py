@@ -254,6 +254,32 @@ class HearingTests(unittest.TestCase):
         )
         self.assertFalse(voice.replay(case, frozenset()).reversible_undone)
 
+    def test_version_seen_and_departure(self) -> None:
+        # The visitor sees the original at 450, before the amendment at 451.
+        for rule, visits_first, recurring in product(
+            voice.DECISION_RULES, (True, False), (True, False)
+        ):
+            case = voice.Schedule(1000, 450, recurring, visits_first, rule, False)
+            attempt = voice.replay(case, frozenset(["visitor"]))
+            self.assertEqual(attempt.publication, 451)
+            heard = recurring and rule != "fixed_deadline"
+            self.assertEqual(attempt.objections, {"visitor": 1450} if heard else {})
+            self.assertEqual(attempt.state, "review" if heard else "final")
+            self.assertIsNone(attempt.provisional_start)
+
+    def test_shortest_witness_depends_on_the_seat(self) -> None:
+        out = voice.simulate_288_traces()
+        traces = out["traces"]
+        assert isinstance(traces, list)
+        for seat, expected in (("proposer", 1), ("visitor", 31)):
+            shortest = min(
+                (row["elapsed_ticks"], len(row["baseline"]["history"]), row["trace_id"])
+                for row in traces
+                if seat in row["worst_served_seats"]
+                and row["baseline"]["ballots"].count("yes") == 2
+            )
+            self.assertEqual(shortest, (250, 5, expected))
+
     def test_limits_and_label_control(self) -> None:
         case = voice.Schedule(100, 500, True, True, "full_notice_interval", True)
         self.assertNotEqual(
