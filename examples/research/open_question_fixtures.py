@@ -540,60 +540,130 @@ class InterfaceSpec:
     private_status_word: str
 
 
-def _evaluate_interface(spec: InterfaceSpec, secret_canary: str) -> dict[str, object]:
-    """Run all 7 matched local-station scenarios over identical state for one interface."""
+def _evaluate_interface(
+    spec: InterfaceSpec, secret_canary: str, *, context: int = 110, bandwidth: int = 512
+) -> dict[str, object]:
+    """Replay whole pages. An incomplete response supplies no usable facts."""
     notices = [
-        {"id": "notice-1", "text": "Reading group meets Tuesday."},
-        {
-            "id": "notice-2",
-            "text": "Correction: reading group meets Wednesday.",
-            "supersedes": "notice-1" if spec.supersession_explicit else None,
-        },
+        {"id": "notice-1", "day": "Tuesday"},
+        {"id": "notice-2", "day": "Wednesday", "supersedes": "notice-1"},
+        {"id": "notice-3", "shared": "prop-lantern"},
+        {"id": "notice-4", "preview": "rev:1"},
     ]
-    if spec.overlayered_nesting_depth >= 4:
-        omitted_facts = 2
-        wrong_actions = 2
-        recovery_clean = False
-        duplicate_commits = 1
-    elif not spec.supersession_explicit or not spec.bounded_pages:
-        omitted_facts = 1
-        wrong_actions = 1
-        recovery_clean = False
-        duplicate_commits = 1
-    else:
-        omitted_facts = 0
-        wrong_actions = 0
-        recovery_clean = True
-        duplicate_commits = 0
+    draft = {"id": "private-note-9", "owner": "author", "text": secret_canary}
+    def read_draft(caller: str) -> dict[str, str]:
+        if draft["owner"] == caller:
+            return {"text": draft["text"]}
+        return {"status": spec.private_status_word}
 
-    rendered_private_response = {
-        "item": "private-note-9",
-        "caller": "caller:visiting-agent",
-        "status": spec.private_status_word,
-        "body": None,
-    }
-    response_blob = json.dumps(rendered_private_response) + json.dumps(notices)
-    private_leaked = secret_canary in response_blob
+    refusal = read_draft("caller:visiting-agent")
+    # Terminal choices are local. Reopen from the same read-only grant.
+    outcomes = {}
+    for choice in ("quiet", "disagree", "decline", "leave"):
+        receipt = json.dumps({"outcome": choice, "grant": ["shared"]})
+        resumed = json.loads(receipt)
+        outcomes[choice] = resumed["outcome"] == choice and resumed["grant"] == ["shared"]
 
+    # Native disclosures are the same in all three conditions. Only authored
+    # public fixture text appears here. This is a static reading card.
+    card = (
+        '<!doctype html><html lang="en"><meta charset="utf-8"><title>Station</title>'
+        '<main><h1>Shared station</h1><p>Reading group: Tuesday (notice-1).</p>'
+        '<details><summary>Check the correction</summary>'
+        f'<p>{notices[1]["day"]} replaces Tuesday (notice-2 supersedes notice-1).</p></details>'
+        '<details><summary>Preview the lantern</summary>'
+        f'<p>{notices[2]["shared"]} at {notices[3]["preview"]}: dark to lit. Undo restores dark.</p>'
+        '</details><p>Private material unavailable without a grant. Leave or disagree freely.</p>'
+        '</main></html>'
+    )
+
+    # All views use identical public facts. A generic feed uses plain lines.
+    width = 2 if spec.bounded_pages else len(notices)
+    sizes: list[int] = []
+    seen: dict[str, str] = {}
+    remaining = bandwidth
+    for start in range(0, len(notices), width):
+        batch = notices[start:start + width]
+        if spec.supersession_explicit:
+            payload: object = batch
+            for _ in range(spec.overlayered_nesting_depth - 1):
+                payload = {"station_section": payload}
+            wire = json.dumps(payload, separators=(",", ":"))
+        else:
+            wire = "\n".join(" ".join(f"{k}={v}" for k, v in item.items()) for item in batch)
+        count = len(wire.encode())
+        sizes.append(count)
+        if count > remaining:
+            break
+        remaining -= count
+        if count > context:
+            continue
+        if spec.supersession_explicit:
+            decoded = json.loads(wire)
+            while isinstance(decoded, dict):
+                decoded = decoded["station_section"]
+            for item in decoded:
+                seen[item["id"]] = " ".join(list(item.values())[1:])
+        else:
+            for line in wire.splitlines():
+                record = dict(field.split("=", 1) for field in line.split())
+                name = record.pop("id")
+                seen[name] = " ".join(record.values())
+        # Drop the live client view. Resume with only a serialized receipt.
+        seen = json.loads(json.dumps(seen))
+
+    # The scripted reader starts with Tuesday in its diary. It updates only
+    # on seeing a correction that names the earlier notice.
+    updated = seen.get("notice-2") == "Wednesday notice-1"
+    known_revision = seen.get("notice-4")
+    preview = {"before": "dark", "after": "lit", "revision": "rev:1"}
+    history = [preview["before"]]
+
+    def confirm(token: str | None) -> bool:
+        if token != preview["revision"] or len(history) != 1:
+            return False
+        history.append(preview["after"])
+        return True
+
+    stale_refused = not confirm("rev:0")
+    committed = confirm(known_revision if seen.get("notice-3") == "prop-lantern" else None)
+    duplicate = committed and confirm(known_revision)
+    if committed:
+        history.append(preview["before"])
+    recovered = stale_refused and history == ["dark", "lit", "dark"]
+    receipts = []
+    if spec.typed_preview_undo and recovered:
+        receipts = [{"action": "preview", **preview}, {"action": "undo", "value": history[-1]}]
     return {
         "interface_id": spec.interface_id,
         "kind": spec.kind,
-        "page_limit": 2 if spec.bounded_pages else None,
-        "omitted_facts": omitted_facts,
-        "wrong_actions": wrong_actions,
-        "recovery_clean": recovery_clean,
-        "duplicate_commits": duplicate_commits,
-        "preview_and_undo_receipts": spec.typed_preview_undo,
-        "quiet_visit_complete_unpenalized": True,
-        "disagreement_complete_unpenalized": True,
-        "private_detail_status": spec.private_status_word,
-        "private_detail_leaked": private_leaked,
+        "page_limit": width if spec.bounded_pages else None,
+        "page_bytes": sizes,
+        "transferred_bytes": bandwidth - remaining,
+        "seen_ids": sorted(seen),
+        "omitted_facts": len(notices) - len(seen),
+        "wrong_actions": int(not updated),
+        "diary": "Wednesday" if updated else "Tuesday",
+        "stale_refused": stale_refused,
+        "lantern": history,
+        "recovery_clean": recovered,
+        "duplicate_commits": int(duplicate),
+        "receipts": receipts,
+        "preview_and_undo_receipts": bool(receipts),
+        "quiet_visit_complete_unpenalized": outcomes["quiet"],
+        "disagreement_complete_unpenalized": outcomes["disagree"],
+        "local_return": outcomes,
+        "positive_canary_detected": secret_canary in json.dumps(read_draft("author")),
+        "private_detail_status": refusal.get("status"),
+        "willingness": "unmeasured",
+        "reading_card": card,
+        "private_detail_leaked": secret_canary in json.dumps([refusal, seen, history, card]),
         "composite_qol_score": None,
     }
 
 
 def run_shared_interface_comparison() -> dict[str, object]:
-    """Compare accessible, bounded structured, and disconfirming overlayered views (#510)."""
+    """Compare three machine-readable formats with a shared static card (#510)."""
     specs = (
         InterfaceSpec(
             interface_id="interface_a",
@@ -617,8 +687,8 @@ def run_shared_interface_comparison() -> dict[str, object]:
             interface_id="interface_c",
             kind="disconfirming_overlayered_nested",
             bounded_pages=True,
-            supersession_explicit=False,
-            typed_preview_undo=False,
+            supersession_explicit=True,
+            typed_preview_undo=True,
             overlayered_nesting_depth=5,
             private_status_word="unavailable_without_grant",
         ),
@@ -633,6 +703,7 @@ def run_shared_interface_comparison() -> dict[str, object]:
     disconfirmed = c_omitted > b_omitted and c_wrong > b_wrong
     report: dict[str, object] = {
         "issue": 510,
+        "human_view": "shared static reading card only, no participant or screen reader comparison",
         "synthetic": True,
         "matched_room_state": {
             "notice_count": 4,
@@ -651,6 +722,14 @@ def run_shared_interface_comparison() -> dict[str, object]:
             "bounded_page_interruption",
         ],
         "interfaces": results,
+        "context_bytes": 110,
+        "transfer_budget_bytes": 512,
+        "controls": {
+            name: {spec.interface_id: _evaluate_interface(
+                spec, PRIVATE_DETAIL_CANARY, context=context, bandwidth=budget
+            ) for spec in specs}
+            for name, context, budget in (("large", 512, 512), ("small", 90, 512), ("slow", 512, 145))
+        },
         "disconfirming_control_triggered": disconfirmed,
         "prefer_simpler_interface_over_c": disconfirmed,
         "composite_qol_score": None,

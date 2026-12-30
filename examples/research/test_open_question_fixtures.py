@@ -193,6 +193,38 @@ class OpenQuestionFixturesTests(unittest.TestCase):
         serialized = json.dumps(report)
         self.assertNotIn(PRIVATE_DETAIL_CANARY, serialized)
 
+    def test_station_budget_reverses_the_preference(self) -> None:
+        report = run_shared_interface_comparison()
+        controls = _as_dict(report["controls"])
+        default = _as_dict(report["interfaces"])
+        reference = _as_dict(default["interface_b"])
+        self.assertEqual(reference["page_bytes"], [95, 79])
+        self.assertEqual(reference["lantern"], ["dark", "lit", "dark"])
+        receipts = reference["receipts"]
+        assert isinstance(receipts, list)
+        self.assertEqual(len(receipts), 2)
+        self.assertNotIn(PRIVATE_DETAIL_CANARY, json.dumps(report))
+        for table in (default, *controls.values()):
+            for row in _as_dict(table).values():
+                view = _as_dict(row)
+                self.assertEqual(view["reading_card"], reference["reading_card"])
+                self.assertTrue(view["positive_canary_detected"])
+                self.assertFalse(view["private_detail_leaked"])
+                self.assertTrue(view["stale_refused"])
+                self.assertTrue(all(_as_dict(view["local_return"]).values()))
+                self.assertEqual(view["willingness"], "unmeasured")
+        large = _as_dict(controls["large"])
+        for row in large.values():
+            self.assertEqual(_as_dict(row)["diary"], "Wednesday")
+            self.assertTrue(_as_dict(row)["recovery_clean"])
+        slow = _as_dict(controls["slow"])
+        self.assertTrue(_as_dict(slow["interface_a"])["recovery_clean"])
+        self.assertFalse(_as_dict(slow["interface_b"])["recovery_clean"])
+        self.assertEqual(_as_dict(slow["interface_b"])["seen_ids"], ["notice-1", "notice-2"])
+        small = _as_dict(controls["small"])
+        self.assertEqual(_as_dict(small["interface_b"])["diary"], "Tuesday")
+        self.assertTrue(_as_dict(small["interface_b"])["recovery_clean"])
+
     def test_cli_entrypoints_and_usage_error_path(self) -> None:
         for flag_val in ("all", "access", "heir", "occasion", "interface"):
             buf = io.StringIO()
