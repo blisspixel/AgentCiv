@@ -203,7 +203,9 @@ async function start() {
     }
   }
 
+  let renderedHash;
   function render(reason) {
+    renderedHash = location.hash;
     const params = new URLSearchParams(location.hash.slice(1));
     get('q').value = params.get('q') || '';
     get('sort').value = params.get('sort') || 'relevance';
@@ -260,7 +262,13 @@ async function start() {
     render('edit');
     get('q').focus();
   });
-  window.addEventListener('hashchange', () => render('navigate'));
+  // Handle a fragment change as soon as it is announced. A queued hashchange
+  // must not replace the focused result after navigation or a newer edit.
+  function navigate() {
+    if (location.hash !== renderedHash) render('navigate');
+  }
+  window.addEventListener('popstate', navigate);
+  window.addEventListener('hashchange', navigate);
   app.hidden = false;
   render('load');
   document.getElementById('browse').hidden = true;

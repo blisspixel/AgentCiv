@@ -338,3 +338,37 @@ test('rapid graph switches share a pending read, keep the latest choice and allo
   assert.equal(detail.children.filter(c => c.href === '/research/graph').length, 1);
   assert.ok(detail.children.some(c => c.textContent?.startsWith(governing + ' / ')));
 });
+
+test('a queued Back hashchange cannot replace the results of a newer edit', async () => {
+  const {get} = await openSearch('#q=math&kind=question&id=aciv:q:growing-room-connectivity');
+  // Back changes the fragment immediately, but the browser queues hashchange.
+  location.hash = '#q=math&kind=question';
+  get('rs-q').value = 'mathematics';
+  get('rs-q').events.input();
+  const related = () => get('rs-results').children[0].children.find(n => n.textContent === 'Related records');
+  const trigger = related();
+  trigger.focus();
+  window.events.hashchange();
+  assert.equal(related(), trigger);
+  assert.ok(!get('rs-status').focused);
+  assert.equal(location.hash, '#q=mathematics&kind=question');
+  location.hash = trigger.href;
+  window.events.hashchange();
+  assert.ok(!get('rs-detail').hidden && get('rs-detail').focused);
+  location.hash = '#q=mathematics&kind=question';
+  window.events.hashchange();
+  assert.ok(get('rs-detail').hidden && related().focused);
+});
+
+test('Back restores the trigger once even if hashchange arrives after focus moves', async () => {
+  const {get} = await openSearch('#q=math&kind=question&id=aciv:q:growing-room-connectivity');
+  location.hash = '#q=math&kind=question';
+  window.events.popstate();
+  const trigger = get('rs-results').children[0].children.find(n => n.textContent === 'Related records');
+  assert.ok(get('rs-detail').hidden && trigger.focused);
+  trigger.focused = false;
+  get('rs-q').focus();
+  window.events.hashchange();
+  assert.ok(get('rs-results').children[0].children.includes(trigger));
+  assert.ok(!trigger.focused && !get('rs-status').focused);
+});
