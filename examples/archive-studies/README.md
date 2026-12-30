@@ -16,6 +16,8 @@ When two pairs use "the kettle" for different landmarks, the last entry in a sha
 
 Only the first rule flips under reversal, in the 36 conflicting pairs of presentations. Asking every time would add 96 unnecessary questions in the partner condition. Missing, invalid and pass are distinct and absent from the grid. Explicit community adoption supersedes the private convention in the game. A later change affects only subsequent lookups. Keep the scope and turn with a name. Offer a literal reference if moving matters more than interpreting it.
 
+A [second check](test_archive_studies.py) gives the two destinations fixed-width names, then swaps them. Every exchange uses 38 bytes and nine words. All 864 renderings retained the same answer after decoding. These are alternate views of the original 12 maps.
+
 The intended destination is a private answer key for this invented puzzle only. The explicit condition provides more information. Literal string lengths can vary even when the number of moves matches. This exercise cannot establish a social bond, pressure to adopt a name or comprehension by a model. Any model study would require separate approval and seven disclosures.
 
 ## Which story disappears?

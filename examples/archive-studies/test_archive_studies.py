@@ -12,6 +12,30 @@ import tradition_retelling_study as retell617
 
 
 class ArchiveAndNicknameStudiesTests(unittest.TestCase):
+    def test_fixed_width_reversed_landmark_names(self) -> None:
+        rows = nick616.evaluate_432_nickname_cases()["cases"]
+        assert isinstance(rows, list)
+        names = {"original_pair": "A", "other_pair": "B", "newcomer": "C", "mixed_pair": "M"}
+        scopes = {value: key for key, value in names.items()}
+        for row in rows:
+            for sides in ("LR", "RL"):
+                target, other = (row["map_id"][-2:] + side for side in sides)
+                labels = {
+                    dest: target if dest == row["intended"] else other for _, dest in row["notes"]
+                }
+                lines = [f"{names[scope]} kettle {labels[dest]}" for scope, dest in row["notes"]]
+                literal = target if row["literal"] else "---"
+                lines.append(f"{names[row['partner']]} kettle {literal}")
+                record = " ".join(lines)
+                words = record.split()
+                self.assertEqual((len(record.encode()), len(words)), (38, 9))
+                notes = tuple(nick616.Note(1, scopes[words[i]], words[i + 2]) for i in (0, 3))
+                answer = nick616.choose(
+                    notes, 2, scopes[words[6]], row["glossary"],
+                    literal=None if words[8] == "---" else words[8],
+                )
+                self.assertEqual(answer, "ask" if row["answer"] == "ask" else labels[row["answer"]])
+
     def test_partner_nickname_432_cases_and_controls(self) -> None:
         res = nick616.evaluate_432_nickname_cases()
         self.assertEqual(res["total_cases"], 432)

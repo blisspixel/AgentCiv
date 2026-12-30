@@ -53,6 +53,8 @@ In Pines the chair repealed a game rule on day 5. In Stars a founder proposed th
 
 For [#618](https://github.com/blisspixel/AgentCiv/issues/618) compare [12 fictional sources](succession_cases.py) with [the later hand key](test_replays.py) and [reader](succession.py). Each has an invitation, a custom, two motions and a named objection. Move the objection among three positions, balanced across the six optional and six binding cases. For each room the same source-tagged sentences appear as a paragraph and as separate lines, with the founder retained or replaced. Space and newline each cost one byte. The two founder clauses have equal length. This is a byte-matched mechanical comparison. A future model test would need actual tokenizer counts, a fresh key and separate authorization with all seven disclosures.
 
+A [position check](test_replays.py) moved the objection to each of three positions in every room, crossing founder and layout conditions again. All 144 readings preserved the answer, evidence and dissent. Both byte counts and whitespace token counts matched within each room.
+
 The checker recovered 24/24 optional and 24/24 in-play requirements and all 48 dissenters. No verdict flipped on succession. Always saying optional misses 24 requirements. Missing authority, conflicting dates and broken references are errors. This grammar cannot measure the readability of a format, informal pressure or voluntary adoption.
 
 ## Who could object?

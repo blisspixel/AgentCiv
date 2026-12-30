@@ -323,6 +323,17 @@ BINDING = {"Kites", "Brook", "Tides", "Stars", "Reeds", "Moons"}
 
 
 class SuccessionTests(unittest.TestCase):
+    def test_move_objection_without_changing_evidence_or_budget(self) -> None:
+        for room in ROOMS:
+            versions = [
+                succession.record(room, position, replaced, linked)
+                for position, replaced, linked in product((0, 3, 6), (True, False), (True, False))
+            ]
+            self.assertEqual(len({succession.read(text) for text in versions}), 1)
+            self.assertEqual(len({(len(t.encode()), len(t.split())) for t in versions}), 1)
+            normalized = {tuple(t.replace("was replaced", "has remained").split()) for t in versions}
+            self.assertEqual(len(normalized), 3)
+
     def test_read_all_versions(self) -> None:
         rows = succession.cases()
         self.assertEqual(len(rows), 48)
