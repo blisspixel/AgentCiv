@@ -101,24 +101,25 @@ def validate_served_model(record: object) -> JsonObject:
 def compare_served_model(prior: object, current: object) -> str:
     """Compare two served-model records across visits (#416).
 
-    Returns `unchanged`, `served_behavior_changed`, or `unverified`. A detected
-    change is reported strictly as a served-model observation, never as a claim
-    about individual identity or participant choice.
+    The legacy label `served_behavior_changed` means that a shared observed
+    field differs. It cannot establish a behavioral effect, individual
+    identity or participant choice. A request is not a provider observation.
     """
     first = validate_served_model(prior)
     second = validate_served_model(current)
-    keys = ("requested_model", "returned_model", "provider_fingerprint", "local_digest")
+    incomplete = first["requested_model"] != second["requested_model"]
     comparable = False
-    for key in keys:
+    for key in ("returned_model", "provider_fingerprint", "local_digest"):
         a = first.get(key)
         b = second.get(key)
         if a is None or b is None:
+            if a != b:
+                incomplete = True
             continue
-        if key != "requested_model":
-            comparable = True
+        comparable = True
         if a != b:
             return "served_behavior_changed"
-    return "unchanged" if comparable else "unverified"
+    return "unchanged" if comparable and not incomplete else "unverified"
 
 
 def build_provenance(

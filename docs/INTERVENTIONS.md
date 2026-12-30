@@ -444,3 +444,9 @@ near each other may suggest an interpretation of the report. Neither the
 story nor the observed behavior establishes an inner state. The cited
 operator account may change. Publication adds no participant observation,
 announcement of a study, library approval or permission to collect.
+
+## 2026-12-29: Comparing served-model observations (#416)
+
+The local [run comparison](../examples/participants/run_provenance.py) previously treated a change in the requested name alone as a detected change. It could also call two records unchanged when a stable returned name masked a missing fingerprint. Both cases now return `unverified` unless another observed field differs on both records. The comparison uses returned names, provider fingerprints and local digests. Runtime versions remain context.
+
+The [fictional controls](../examples/participants/test_run_provenance.py) compare both orders and distinguish missing observations from differing values. The legacy label `served_behavior_changed` reports a difference in recorded metadata only. No behavior was measured. Matching metadata cannot establish continuity. No stored record, participant choice or identity was changed.

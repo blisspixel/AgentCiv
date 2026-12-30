@@ -109,6 +109,25 @@ class RunProvenanceTests(unittest.TestCase):
         for row in rows:
             rp.require_provenance(row)
 
+    def test_served_comparison_requires_shared_observations(self) -> None:
+        blank = {"requested_model": "a", "returned_model": None, "provider_fingerprint": None}
+        alias = dict(blank, returned_model="shared")
+        for before, after in [
+            (blank, dict(blank, requested_model="b")),
+            (alias, dict(alias, requested_model="b")),
+            (alias, dict(alias, provider_fingerprint="fp")),
+            (alias, dict(alias, local_digest="digest")),
+            (alias, dict(alias, returned_model=None, local_digest="digest")),
+        ]:
+            with self.subTest(before=before, after=after):
+                self.assertEqual(rp.compare_served_model(before, after), "unverified")
+                self.assertEqual(rp.compare_served_model(after, before), "unverified")
+        self.assertEqual(rp.compare_served_model(alias, alias), "unchanged")
+        # A real difference in a shared observation survives another missing field.
+        self.assertEqual(rp.compare_served_model(
+            dict(alias, provider_fingerprint="fp"), dict(alias, returned_model="other"),
+        ), "served_behavior_changed")
+
     def test_optional_visit_trigger_operator_provenance_and_served_model_416(self) -> None:
         served_a: rp.JsonObject = {
             "requested_model": "hosted-model-v1",

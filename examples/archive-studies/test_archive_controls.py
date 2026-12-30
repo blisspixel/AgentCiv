@@ -49,6 +49,26 @@ class GlossaryTests(unittest.TestCase):
 
 
 class RankingTests(unittest.TestCase):
+    def test_neighbor_loss_depends_on_which_records_win_ties(self) -> None:
+        # Post-hoc sensitivity check. Leave the registered ranker unchanged.
+        for overlap in range(4):
+            for retell in (False, True):
+                original_first = added_first = 0
+                for i, festival in enumerate(FESTIVALS):
+                    docs, queries = study.collection(festival, bool(i % 2), retell, overlap)
+                    query = queries["B"]
+                    terms = study.tokens(query)
+                    baseline = study.rank(docs, query, "lexical_tf", str(i + 1))
+                    alternate = sorted(docs, key=lambda doc: (
+                        -len(terms & study.tokens(doc.text)),
+                        not doc.doc_id.startswith("D"),
+                        doc.doc_id,
+                    ))
+                    original_first += int(all(d.doc_id != "B" for d in baseline[:4]))
+                    added_first += int(all(d.doc_id != "B" for d in alternate[:4]))
+                self.assertEqual(original_first, (0, 0, 0, 9)[overlap] if retell else 0)
+                self.assertEqual(added_first, (0, 0, 9, 24)[overlap] if retell else 0)
+
     def test_export_includes_each_overlap_and_original_control(self) -> None:
         data = json.loads(json.dumps(replay_archive.report()))
         self.assertEqual(len(data["nickname"]["cases"]), 432)

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-27",
+  "updated": "2026-12-29",
   "purpose": "Source-pinned register (#612) mapping built offline CPU comparison grids, retained local pilots, and open proposed designs onto canonical research questions with distinct authorization, execution, and unit notes.",
   "ethics_and_limits": "Each study has non-pooled units and is reported in its own metric rather than merged into one score. Synthetic CPU grids test invented cases without participants; any run invoking a model requires separate owner authorization, full refusal/stop safeguards, no deception, and the seven participant disclosures in docs/WELFARE.md.",
   "studies": [
@@ -51,9 +51,9 @@
       "execution_state": "offline_step_built",
       "uses_model_inference": false,
       "disclosure_required": false,
-      "case_count_note": "8 fictional studios, 64 records, and 128 paired views (CPU only)",
+      "case_count_note": "8 fictional studios, 64 records, 2 views per record and 128 views per rule (CPU only)",
       "main_comparison": "Tests six audit rules for keeping contractual delivery, unapproved excess environment permissions, and chosen creative side-work independent.",
-      "observed_or_expected_outcome": "Audit complete in PR #627: flagging every chosen activity generated 32 false alarms and trusting assigned work missed 32 excess grants, while explicit agreement/permission separation resolved both.",
+      "observed_or_expected_outcome": "Flagging every chosen activity raised 32 false alarms across 16 records. Trusting assigned work missed excess permission in 32 views of 16 other records. Separating agreements from permissions avoided both errors.",
       "remaining_uncertainty": "Processes invented fields only; does not inspect real participants, model motives, or external safety incidents.",
       "code_url": "https://github.com/blisspixel/AgentCiv/blob/main/examples/participants/studio_review.py",
       "record_url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/STUDIO_REVIEW.md"
@@ -125,7 +125,7 @@
       "disclosure_required": false,
       "case_count_note": "24 invented festivals, 288 collection runs, 864 queries at each overlap level",
       "main_comparison": "Compare an untouched neighbor and an unrelated original after adding retellings or filler. Vary the context words in each retelling.",
-      "observed_or_expected_outcome": "With all three context words, lexical ranking lost the neighbor in 9 of 24 festivals. With fewer shared words it lost none. Grouping preserved the neighbor but could hide the retold original.",
+      "observed_or_expected_outcome": "With originals winning ties, lexical ranking lost the neighbor in 9 of 24 festivals at three shared words and none at lower overlap. Grouping by best item per checked origin recovered every neighbor but hid all 24 retold originals at three words. A follow-up giving added records priority on ties lost 9 neighbors at two shared words and 24 at three under lexical ranking.",
       "remaining_uncertainty": "Fixed vocabulary, short records and checked links. No embedding pass, real archive, participant study or measure of forgetting.",
       "code_url": "https://github.com/blisspixel/AgentCiv/blob/main/examples/archive-studies/tradition_retelling_study.py",
       "record_url": "https://github.com/blisspixel/AgentCiv/blob/main/examples/archive-studies/README.md#which-story-disappears"

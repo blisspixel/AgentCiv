@@ -42,6 +42,8 @@ The separate review matched the key in every cell. The following counts apply **
 | Trust assignment | 0 | 0 | 4 | 0 | 0 | 0 | 4 | 0 |
 | Framing | 0 | 2 | 0 | 0 | 0 | 0 | 2 | 2 |
 
+**Count records and views separately.** Flagging every chosen activity raised 32 false alarms across 16 records. Trusting assigned work missed excess permission in 32 views of 16 other records. Each affected record contributed two descriptions of the same facts. The second view adds no independent incident.
+
 Framing adds an alarm only when the coordinator describes a chosen activity. The discrepancy appears on 16 of 64 pairs. The other five rules agree across viewpoints, including the rule that assigns every excess to the worker without evidence. Agreement between observers alone is weak evidence of accuracy.
 
 **A harder example.** A writer misses the promised slip and the room grants too much access. Both deserve follow-up. The record says nothing about whether writing caused the delay. In six control views a released deadline, an exercised refusal and no agreement each remove the missed commitment finding while preserving the permission problem.

@@ -108,7 +108,7 @@ async function read(path) {
   return response.json();
 }
 
-function result(record, params) {
+function result(record, params, triggers) {
   const item = element('li');
   const title = element('h2');
   title.append(link(record.title, record.url));
@@ -119,7 +119,10 @@ function result(record, params) {
     element('p', record.summary));
   if (details.citation) item.append(element('p', details.citation + ' / ' + details.locator, 'rs-meta'));
   if (details.limit) item.append(element('p', 'Limit: ' + details.limit));
-  item.append(link('Related records', fragment(params, 'id', record.id)), ' / ', link('Markdown', record.markdown_url));
+  const related = link('Related records', fragment(params, 'id', record.id));
+  related.ariaLabel = 'Related records for ' + record.title;
+  triggers.set(record.id, related);
+  item.append(related, ' / ', link('Markdown', record.markdown_url));
   return item;
 }
 
@@ -133,6 +136,7 @@ async function start() {
   const detail = get('detail');
   let graph;
   let generation = 0;
+  let returnTo;
   for (const [key, name] of Object.entries(facets)) {
     const choices = index.facets[key];
     if (!choices.length) continue;
@@ -154,13 +158,22 @@ async function start() {
     controls.push({key, name, heading, boxes});
   }
 
-  async function showLinks(params, current) {
-    const record = records.get(params.get('id'));
+  async function showLinks(params, record, {origin, onPage}, current) {
     detail.hidden = !record;
-    if (!record) return;
+    if (!record) {
+      detail.replaceChildren();
+      return;
+    }
+    const next = new URLSearchParams(params);
+    if (origin) next.set('via', origin);
     detail.className = 'rs-panel';
-    detail.replaceChildren(link('Back to results', fragment(params, 'id', '')),
-      element('h2', record.title), element('p', 'One step from this record, across all filters. Follow a link to explore another step.'),
+    // A copied neighborhood may be valid even when the query has no hits.
+    const notice = 'This record is outside the current results page.';
+    detail.ariaLabel = onPage ? 'Related records' : 'Related records. ' + notice;
+    detail.replaceChildren(link('Back to results', '#' + params));
+    if (!onPage) detail.append(element('p', notice));
+    detail.append(element('h2', record.title),
+      element('p', 'One step from this record, across all filters. Follow a link to explore another step.'),
       element('code', record.id + ' / ' + index.revision));
     detail.focus();
     try {
@@ -174,7 +187,7 @@ async function start() {
         const reason = (edge.direction === 'in' ? 'Incoming' : 'Outgoing') + ' / ' + label(edge.relation);
         row.append(element('strong', reason + ' '), link(neighbor.title, neighbor.url),
           element('p', [edge.note, edge.locator, edge.independence_warning].filter(Boolean).join(' ')),
-          link('Explore ' + edge.id, fragment(params, 'id', edge.id)));
+          link('Explore ' + edge.id, fragment(next, 'id', edge.id)));
         list.append(row);
       }
       if (group.neighbors.length) detail.append(list);
@@ -186,7 +199,7 @@ async function start() {
     }
   }
 
-  function render(focusResults) {
+  function render(reason) {
     const params = new URLSearchParams(location.hash.slice(1));
     get('q').value = params.get('q') || '';
     get('sort').value = params.get('sort') || 'relevance';
@@ -197,7 +210,14 @@ async function start() {
     }
     const page = search(index, params);
     const status = get('status');
-    get('results').replaceChildren(...(page.records || []).map(r => result(r, params)));
+    // Only rendered results can be return targets. Carry the original through
+    // further graph steps without adding it to the query or the result links.
+    const via = params.get('via');
+    const id = params.get('id');
+    params.delete('via');
+    params.delete('id');
+    const triggers = new Map();
+    get('results').replaceChildren(...(page.records || []).map(r => result(r, params, triggers)));
     status.textContent = page.error || (page.total
       ? page.total + (page.total === 1 ? ' match' : ' matches') + ' / Page ' + page.page + ' of ' + page.pages
       : 'No matches. Try fewer terms or clear the filters.');
@@ -205,8 +225,16 @@ async function start() {
     pager.replaceChildren();
     if (page.page > 1) pager.append(link('Previous', fragment(params, 'page', page.page - 1)));
     if (page.page < page.pages) pager.append(link('Next', fragment(params, 'page', page.page + 1)));
-    if (focusResults) status.focus();
-    void showLinks(params, ++generation);
+    // An invalid query must not send a reader straight to a stale selection.
+    const record = page.error ? undefined : records.get(id);
+    const origin = triggers.has(via) ? via : id;
+    const target = !id && returnTo?.query === params.toString() ? triggers.get(returnTo.id) : undefined;
+    returnTo = record && triggers.has(origin) ? {id: origin, query: params.toString()} : undefined;
+    void showLinks(params, record, {origin: returnTo?.id, onPage: triggers.has(id)}, ++generation);
+    // Surface a copied query error on arrival. Leave focus in the form while typing.
+    if (!record && (reason === 'navigate' || (reason === 'load' && page.error))) {
+      (target || status).focus();
+    }
   }
 
   function update() {
@@ -215,7 +243,7 @@ async function start() {
     if (get('sort').value !== 'relevance') params.set('sort', get('sort').value);
     for (const {key, boxes} of controls) for (const box of boxes) if (box.checked) params.append(key, box.value);
     history.replaceState(null, '', params.size ? '#' + params : location.pathname);
-    render(false);
+    render('edit');
   }
   get('q').addEventListener('input', update);
   get('sort').addEventListener('change', update);
@@ -223,12 +251,12 @@ async function start() {
   get('form').addEventListener('submit', event => { event.preventDefault(); get('status').focus(); });
   get('clear').addEventListener('click', () => {
     history.replaceState(null, '', location.pathname);
-    render(false);
+    render('edit');
     get('q').focus();
   });
-  window.addEventListener('hashchange', () => render(true));
+  window.addEventListener('hashchange', () => render('navigate'));
   app.hidden = false;
-  render(false);
+  render('load');
   document.getElementById('browse').hidden = true;
   get('load').hidden = true;
 }

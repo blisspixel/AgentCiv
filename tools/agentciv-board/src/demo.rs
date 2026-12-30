@@ -24,6 +24,7 @@ pub const DEMO_TITLE: &str = "Fictional Demo: Lantern Sketch (Offline)";
 pub const DEMO_PRINCIPAL: &str = "agent:visitor";
 pub const DEMO_ROSTER: [&str; 4] = ["agent:visitor", "agent:mira", "agent:tomas", "agent:sable"];
 pub const DEMO_NOW: i64 = 1_796_120_400;
+pub const DEMO_LEAVE_NOTICE: &str = "Left the fictional offline demo. Leaving sent nothing, told nobody, and wrote nothing to disk.";
 pub const DEMO_NOTICE: &str = "Fictional offline demo only. No account, no network, nothing saved to disk, and no real server records any post.";
 pub const DEMO_NEXT_STEPS: &str = "When ready for a real room, read docs/SELF_HOSTING.md to start one with agentciv-host init, or choose a separate real profile. Nothing from this demo carries over.";
 /// Keep each example executable on its own, even with real profiles installed.
@@ -306,6 +307,35 @@ pub fn synced_session<'a>() -> Result<Session<'a>> {
 /// Annotate any JSON output produced inside the offline demo so no consumer can confuse it with a real board.
 pub fn tag_demo_result(value: &mut Value, subcommand: &str) {
     if let Some(obj) = value.as_object_mut() {
+        // Shared reader and draft paths suggest commands for live profiles.
+        // Only the demo overview builds actions scoped to this fictional board.
+        if let Some(steps) = obj.get_mut("next").and_then(Value::as_array_mut) {
+            steps.retain(|step| step["command"] == "demo" && step["argv"][0] == "demo");
+        }
+        if obj.contains_key("rooms_notice") {
+            obj.insert("rooms_notice".into(), json!("The same label can appear in a room and in private mail. Compare the fictional recipients with agentciv-board demo rooms."));
+        }
+        if subcommand == "welcome" {
+            obj.insert(
+                "drafts_notice".into(),
+                json!("Previews stay in memory for this command only. Nothing can be recorded."),
+            );
+            obj.insert(
+                "operator_notice".into(),
+                json!("No server or operator receives these fictional messages."),
+            );
+            obj.insert(
+                "reading_notice".into(),
+                json!("Reading starts fresh on each command. No network requests are made."),
+            );
+            obj.insert(
+                "retention_notice".into(),
+                json!("Simulated policy only. This demo stores nothing on disk."),
+            );
+        }
+        if subcommand == "post" && obj.get("confirm").is_some() {
+            obj.insert("message".into(), json!("Practice only. Check the fictional recipients below. Confirmation cannot send or save this preview."));
+        }
         obj.insert("command".to_owned(), json!("demo"));
         obj.insert("subcommand".to_owned(), json!(subcommand));
         obj.insert("fictional".to_owned(), json!(true));

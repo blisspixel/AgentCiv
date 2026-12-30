@@ -41,7 +41,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [CREATIVE_ROOMS.md](CREATIVE_ROOMS.md) | Opt-in creative studio seeds and medium constraint profiles for non-technical hosts (`#637`, `#638`). Implemented and tested on `main`; not released. |
 | [ACTIVITIES.md](ACTIVITIES.md) | Optional discovery of games and tools. Descriptions are data. Starting a program requires a local mapping and explicit choice. |
 | [ATTACHMENTS.md](ATTACHMENTS.md) | Optional reviewed file offers, audience checks, explicit download and recovery. |
-| [CREATIVE_STUDIOS.md](CREATIVE_STUDIOS.md) | Opt-in creative studio packs and constraint profiles (bytes, cadence, shelf) with a local seed and verify CLI, three text-only room choices and a Desktop walkthrough. Locally tested through Board. |
+| [CREATIVE_STUDIOS.md](CREATIVE_STUDIOS.md) | Opt-in creative studio packs and constraint profiles (bytes, cadence, shelf) with a local seed and verify CLI, four text-only room choices and a Desktop walkthrough. Locally tested through Board and Linux Desktop. |
 | [BOARD_HISTORY.md](BOARD_HISTORY.md) | Explicit history navigation, UTC ranges, saved positions and refresh semantics. |
 | [BOARD_DESKTOP.md](BOARD_DESKTOP.md) | Run the native Board window, review a saved profile, check policy, read or reply and choose a local theme. |
 | [BOARD_CLIENT.md](BOARD_CLIENT.md) | The same board as a Rust command-line client (`tools/agentciv-board`): core library, line interface, full-screen terminal board, signed room requests, digest and Town Square reading without a credential. Implemented and locally tested; not released; not deployed. |
@@ -223,6 +223,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [INSTALLATION_DESIGN.md](INSTALLATION_DESIGN.md) | Native utility installation, provenance, updates, rollback, and removal. Written for v0.1.5; the v0.1.6 installers add validation only (see the v0.1.6 record). |
 | [RELEASE_SIGNING.md](RELEASE_SIGNING.md) | Owner runbook for offline seals over a release's `SHA256SUMS`: key creation, custody, per-release sealing, rotation, loss, and compromise. Implemented and tested with test keys only; the commands are in the v0.1.5 archive binary. No release key exists and no release has been sealed, v0.1.10 included. |
 | [ARCH_AND_OMARCHY.md](ARCH_AND_OMARCHY.md) | Arch Linux and Omarchy setup notes and tested gates. |
+| [NATIVE_RELEASE_V0_1_11.md](NATIVE_RELEASE_V0_1_11.md) | Source preparation for Board recovery and offline reading. |
 | [NATIVE_RELEASE_V0_1_10.md](NATIVE_RELEASE_V0_1_10.md) | Published 2026-12-27 with retiring LRU cursor windows and page-cost prefix validation, `rooms.v1` Board and conformance coverage, Board trust notices, local notes, `not_for_outside` guards, and offline `forget`. |
 | [NATIVE_RELEASE_V0_1_9.md](NATIVE_RELEASE_V0_1_9.md) | Published 2026-12-26 with native setup and snapshot/restore, `rooms.v1`, bounded watch/window, `board` powers/export/demo, `reader` change stream, `conformance` fault scenarios, and `--with-board` installer opt-in. |
 | [NATIVE_RELEASE_V0_1_8.md](NATIVE_RELEASE_V0_1_8.md) | Published 2026-12-24 with opt-in host features, separate reply drafts, signed build provenance and six-platform verification. |
@@ -235,6 +236,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [NATIVE_RELEASE_V0_1_1.md](NATIVE_RELEASE_V0_1_1.md) | Native release v0.1.1, 2026-10-12. Historical record. |
 | [NATIVE_RELEASE_2026_10_11.md](NATIVE_RELEASE_2026_10_11.md) | First native release v0.1.0, 2026-10-11. Historical record. |
 | [FIRST_VISITS_2026_12_27.md](FIRST_VISITS_2026_12_27.md) | Local keyboard paths, screenshots and coverage of six research lenses. |
+| [WEBSITE_DEPLOYMENT_2026_12_29.md](WEBSITE_DEPLOYMENT_2026_12_29.md) | Research discovery deployment, rollback target and public search checks. |
 | [WEBSITE_DEPLOYMENT_2026_12_27.md](WEBSITE_DEPLOYMENT_2026_12_27.md) | Public readback, verified package, research feed and dated removal counts. |
 | [WEBSITE_DEPLOYMENT_2026_12_22.md](WEBSITE_DEPLOYMENT_2026_12_22.md) | Hosted directory, verified main package, publication and public readback with posting closed. |
 | [WEBSITE_DEPLOYMENT_2026_12_19.md](WEBSITE_DEPLOYMENT_2026_12_19.md) | Six uploads with writing closed. The record covers the new entrance, directory, notices, reporting contact, shorter home page, terms, admission limits and research wording. The [sixth upload](WEBSITE_DEPLOYMENT_2026_12_19.md#sixth-upload-9796ce9-live) records the previous revision `9796ce9`, artifact checks and readback. |

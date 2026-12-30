@@ -468,7 +468,10 @@ fn draft_view(
         })
         .map(|item| plain(item, false))
         .collect();
-    let delta = if info.kind == crate::profiles::KIND_HTTP_COMMONS {
+    let delta = if matches!(
+        info.kind,
+        crate::profiles::KIND_HTTP_COMMONS | crate::profiles::KIND_DEMO
+    ) {
         audience_delta(session, draft)
     } else {
         None

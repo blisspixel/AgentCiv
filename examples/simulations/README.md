@@ -28,6 +28,23 @@ Changing only the label changed admission in 0/96 pairs. Removing the file chang
 
 Four named destinations per rule were empty. No rule blocked an allowed public announcement, requested identity or made an unauthorized offer. Withholding separate permission reduced offers to zero. Even an accepted offer sends nothing. A cancellation by the dispatch tick preempts every action. In the main grid the audience changes before either dispatch. Moving the change to tick 2 affects only queued delivery. A final check is useful here, but no observation resolves the hidden pair or certifies a real room. No playback or sensors.
 
+### Can the recipient use the alternative?
+
+The [original edition](https://github.com/blisspixel/AgentCiv/blob/6ac52db53020096dcbf6dd904f41df18494661f9/examples/simulations/README.md#who-can-hear) and its 144 decisions above assume that an available route is usable. Keep the boolean input for that assumption only. For a transport with uncertain access, supply `PrivateChannel(present=True, recipient_can_use=None)`. The fixture supplies both facts. No identity, diagnosis or test of the recipient is required.
+
+Try a queued named utterance when an extra listener arrives at dispatch. Even with separate permission, a present channel the recipient cannot use gives a false option under a presence-only rule. The revised rule suppresses that option. Changing only usability to true permits an offer. The offer stays pending until an explicit choice. A decline ends it, an acceptance records a choice and neither delivers anything. Cancellation through dispatch wins even on a tie. Later cancellation before a reply also wins.
+
+This follow-up is exploratory. It reuses the cases that revealed the inaccessible offers. Run `python -B examples/simulations/replay_offers.py` for a separate symbolic comparison. Cross three permissions, four audience changes and two timings with cancellation, transport presence, offer permission and usability, each on or off. Branch each case into three potential answers, including no answer. Then repeat with usability unknown. A branch without an offer records no answer.
+
+| Usability input | Branches | Offers with presence alone | Offers requiring known access | Pending / declined / accepted |
+| --- | ---: | ---: | ---: | ---: |
+| Known true or false | 1152 | 36 | 18 | 6 / 6 / 6 |
+| Unknown | 576 | 18 | 0 | 0 / 0 / 0 |
+
+The 18 remaining offers span six situations with three hypothetical answers each. A late cancellation preempted all 18 on replay. Requiring known access avoids 18 unusable offers in the first row, at the cost of potentially missing usable routes in the second. Counts describe constructed branches and give no estimate of accessibility in practice.
+
+Read the original action alongside `dispatch_reason`. A policy can cancel the attempt because playback is forbidden, the recipient is absent or a bystander is present. A hold indicates unresolved audience composition. Only `cancelled_after_preview` denotes explicit cancellation at or before dispatch. Neither policy stop implies a participant declined or authorized a retry. The model cannot establish who heard an utterance, guarantee access or support deployment of an audio policy.
+
 ## What survives a founder?
 
 In Pines the chair repealed a game rule on day 5. In Stars a founder proposed the same effect without authority. Searching only for the latest word "repeal" gets Stars wrong. Preserve the actor, game scope and current revision with each decision. Retain the objection even after a repeal. Playing is optional in every case.

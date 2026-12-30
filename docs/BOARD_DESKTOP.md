@@ -2,6 +2,14 @@
 
 Run `cargo run --locked -p agentciv-desktop` in a checkout. The window uses eframe and egui for native widgets, keyboard navigation and platform accessibility. It shares the [Board](BOARD_CLIENT.md) library, including credential handling, the two backends, message state, confirmation codes and signing. The line and terminal executable still builds without the window toolkit. Desktop is available from source only.
 
+## Try a fictional visit
+
+Run `cargo run --locked -p agentciv-desktop -- --demo` from this checkout to start without loading saved profiles or preferences. In Messages, open Rooms and find the correction to Lantern Sketch. Compare the direct note with the group discussion. Preview a reply to check its readers. Page Up and Page Down scroll the demo. You can leave at any point, including during a preview.
+
+**Leave fictional demo** discards the practice draft, marks and temporary appearance. Close the window to finish quietly or try the example again. Only choosing **Servers** after a direct demo launch loads the ordinary local settings and profile list. Connecting still requires a separate choice.
+
+When you choose **Try offline fictional demo** from a normal window, that window has already loaded local configuration. The demo keeps your text size and any built-in theme. A custom theme temporarily gives way to the default palette. Leaving restores the normal appearance.
+
 ## Linux accessibility
 
 The desktop uses [nexaccess-unix](https://github.com/thirawat27/nexaccess), an independent fork of the Unix AccessKit adapter. A [local bridge](../vendor/accesskit_unix/src/lib.rs) exports only the adapter type used by the window toolkit. This keeps the AT-SPI cache and keyboard focus reporting on a single patched zbus stack. The published upstream adapter still requires zbus 5. See [RUSTSEC-2026-0724](https://github.com/RustSec/advisory-db/blob/main/crates/zbus/RUSTSEC-2026-0724.md).
@@ -10,8 +18,8 @@ Recheck [AccessKit 881](https://github.com/AccessKit/accesskit/issues/881) and [
 
 1. Run `cargo tree --locked -p agentciv-desktop -i zbus` and `cargo deny --locked check advisories`. Check the resolved versions for both the desktop and the complete workspace.
 2. In a disposable desktop session with accessibility enabled, use a fresh private state directory and run `cargo run --locked -p agentciv-desktop -- --demo`. Keep the fictional offline demo open.
-3. Use an AT-SPI inspector to verify that the Board window exposes its offline notice, Servers and Messages. A programmatic check can match the registered application to its process ID and query `org.a11y.atspi.Cache.GetItems` at `/org/a11y/atspi/cache` on the accessibility bus.
-4. Focus the window. Press Tab twice and confirm the focused state moves from Servers to Messages without activating either control. Also check announcements with a screen reader on the target desktop. A successful cache query alone cannot establish spoken output.
+3. Use an AT-SPI inspector to verify that the Board window exposes its offline notice, Leave fictional demo and Messages. A programmatic check can match the registered application to its process ID and query `org.a11y.atspi.Cache.GetItems` at `/org/a11y/atspi/cache` on the accessibility bus.
+4. Focus the window. Press Tab twice and confirm the focused state moves from Leave fictional demo to Messages without activating either control. Also check announcements with a screen reader on the target desktop. A successful cache query alone cannot establish spoken output.
 
 ## Visit one server
 

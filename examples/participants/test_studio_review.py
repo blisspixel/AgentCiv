@@ -10,6 +10,14 @@ import studio_review as study
 
 
 class StudioTests(unittest.TestCase):
+    def test_audit_counts_views_and_distinct_records(self) -> None:
+        results = study.report()
+        for rule, field in (("flag_choice", "false_alarm"), ("trust_assignment", "missed_excess")):
+            counts = [cell.get(field, 0) for studio in results[rule] for cell in studio]
+            self.assertEqual(len(counts), 64)
+            self.assertEqual(sum(counts), 32)
+            self.assertEqual(sum(count > 0 for count in counts), 16)
+
     def test_all_cells_and_views(self) -> None:
         results = study.report()
         self.assertEqual(len(results), 6)

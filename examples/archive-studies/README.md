@@ -42,6 +42,17 @@ For each festival take B recovery after retelling minus B recovery with filler. 
 
 The mean was -0.375. Leaving out each festival in turn gives -0.3913 to -0.3478. With zero, one or two context words all contrasts were zero. Repetition alone did not force loss here. The control shuffle holds slot IDs fixed, so a zero difference is expected.
 
+**What if added records win ties?** In a [follow-up check](test_archive_controls.py), we changed only the tie rule, keeping the same festivals, scores, order within each group and four result slots. The original ranking gave priority to originals. Here are the counts of festivals where the untouched neighbor B dropped out of the top four.
+
+| Shared context words | Originals first, out of 24 | Added records first, out of 24 |
+| --- | ---: | ---: |
+| 0 | 0 | 0 |
+| 1 | 0 | 0 |
+| 2 | 0 | 9 |
+| 3 | 9 | 24 |
+
+With filler, both rules found B in all 24 festivals at every overlap level. The apparent three-word threshold depends on tie priority. Reversing insertion order alone cannot reveal this because the document IDs stay fixed. This check reuses the original data after seeing the results.
+
 **Keep a way to open the original.** Grouping on a checked link recovered the neighbor while the best retelling could still outrank its own source. A root-only view recovered the originals here but can omit useful later wording. Two independent accounts with identical text stayed separate. The documented duplicate grouped. An absent or disputed parent did not merge. A false link incorrectly marked as checked can still cause a false merge. Never infer common origin from word overlap alone.
 
 These are short constructed records, with a common author for cases and checks. The templates, tie rule and context terms can drive the result. Independent source checks, genuinely held-out prose and evidence from a real archive remain absent. No conclusion about human memory or cultural importance follows.

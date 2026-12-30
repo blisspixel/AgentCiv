@@ -16,6 +16,7 @@ import binascii
 import datetime
 import hashlib
 import hmac
+import io
 import ipaddress
 import json
 import math
@@ -43,6 +44,7 @@ JsonObject = dict[str, object]
 
 PAGE_LIMIT = 100
 _PREFIX_DOMAIN = b"agentciv-prefix/0.1\0"
+_EMPTY_PREFIX_SHA256 = hashlib.sha256(_PREFIX_DOMAIN).hexdigest()
 _SHA256_K = (
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -295,6 +297,7 @@ MAX_JSON_DEPTH = 127
 # were recorded before and made every later page holding them unreadable to such a reader.
 MAX_RECORD_DEPTH = 64
 MAX_CHUNK_LINE = 1024
+SMALL_REFUSAL_BYTES = 8192
 
 REASONS = {
     200: "OK",
@@ -5367,7 +5370,7 @@ class Store:
                 )
             else:
                 start_state = self._prefix_init()
-                validated_prefix = start_state.hexdigest()
+                validated_prefix = _EMPTY_PREFIX_SHA256
                 head_mut_id = self._prefix_max_mut_id(connection)
         if visibility == "members":
             rows = connection.execute(
@@ -5413,11 +5416,12 @@ class Store:
         rows.close()
         next_prefix: str | None = None
         if prefix:
-            assert start_state is not None
-            next_state = start_state.copy()
+            assert start_state is not None and validated_prefix is not None
+            # This request owns the restored state. A quiet page has the same
+            # digest as the prefix we just validated, even after hidden posts.
             for item in visible:
-                self._prefix_update_event(next_state, item)
-            next_prefix = next_state.hexdigest()
+                self._prefix_update_event(start_state, item)
+            next_prefix = start_state.hexdigest() if visible else validated_prefix
             token = self._cursor_at(
                 connection,
                 principal,
@@ -5425,7 +5429,7 @@ class Store:
                 last_sequence,
                 next_prefix,
                 None,
-                next_state.serialize(),
+                start_state.serialize(),
                 head_mut_id,
             )
         else:
@@ -7099,8 +7103,15 @@ class Handler(BaseHTTPRequestHandler):
     def _peers_method_not_allowed(self) -> None:
         """`405` for any method but `GET` and `HEAD`, whether or not a list is configured."""
         try:
-            # Consume a bounded body first so the refusal is not lost to a connection reset.
-            self._read_limited(self._commons().config.max_payload_bytes)
+            # The submission limit can be smaller than one buffered read. Leaving
+            # a small refused body on the socket can reset the connection before
+            # the client sees 405. These bytes never enter the submission path.
+            limit = self._commons().config.max_payload_bytes
+            # Preserve the existing chunk decoder. Fixed lengths above the
+            # configured limit use the same timed discard as other refusals.
+            if self.headers.get("Transfer-Encoding") is not None:
+                limit = max(limit, SMALL_REFUSAL_BYTES)
+            self._read_limited(limit)
         except MalformedJson:
             pass
         self.send_response(405, REASONS[405])
@@ -7869,14 +7880,38 @@ class Handler(BaseHTTPRequestHandler):
 
         The connection closes after every POST. Closing with request bytes still
         unread lets the operating system reset the connection, which can discard
-        the refusal before the caller reads it (seen on Windows). A body over the
-        limit is not read; that caller can see a reset instead of the refusal.
+        the refusal before the caller reads it (seen on Windows). Only small,
+        fixed-length overflows get a bounded discard before closing.
         """
         try:
             self._read_limited(server.config.max_payload_bytes)
         except MalformedJson:
             pass
         self._problem(status, code, title)
+
+    def _discard_small_overflow(self, length: int) -> int:
+        """Best effort only. Never parse, retain or admit these refused bytes."""
+        if length > SMALL_REFUSAL_BYTES or not isinstance(self.rfile, io.BufferedIOBase):
+            return 0
+        declared = length
+        previous = self.connection.gettimeout()
+        deadline = time.monotonic() + 0.1
+        try:
+            while length:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self.connection.settimeout(remaining)
+                # One raw read at most, so trickled bytes cannot renew the deadline.
+                part = self.rfile.read1(length)
+                if not part:
+                    break
+                length -= len(part)
+        except OSError:
+            pass
+        finally:
+            self.connection.settimeout(previous)
+        return declared - length
 
     def _read_limited(self, limit: int) -> tuple[bytes | None, bool]:
         if self._preread is not None:
@@ -7902,6 +7937,7 @@ class Handler(BaseHTTPRequestHandler):
             return None, True
         length = int(digits or "0")
         if length > limit:
+            self._discard_small_overflow(length)
             return None, True
         data = self.rfile.read(length)
         if len(data) != length:

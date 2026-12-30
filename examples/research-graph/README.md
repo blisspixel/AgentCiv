@@ -30,7 +30,17 @@ Bare ambiguous identifiers such as `Q08` exit with code `2` and print qualified 
 Use the [dated evidence map](../../docs/RESEARCH_LANDSCAPE_2026_12_27.md) to read the denominators and reproduce the baseline. Supply a graph, source register and library from the same trusted build.
 
 ```sh
-python examples/research-graph/research_graph.py landscape --graph website/dist/research-graph.json --sources website/dist/research-sources.json --allowlist website/dist/research-library.json --json
+python examples/research-graph/research_graph.py landscape --graph website/dist/research-graph.json --sources website/dist/research-sources.json --studies website/dist/research-studies.json --allowlist website/dist/research-library.json --json
 ```
 
+Use `--studies` to compare IDs, titles, execution and authorization states, reported outcomes and sample notes against the public study catalog. A mismatch stops the report. Earlier commands still work without the catalog and return `study_catalog_checked: false` and a null study fingerprint. A match cannot reveal a study omitted from both inputs or a changed outcome repeated in both. That requires an independent register with dated outcomes.
+
 Each group retains its record IDs. Compare the fingerprints before combining reports. The reader checks the graph against the reviewed library and joins source records by ID, title, review status, read depth and link status. Fields absent from the graph, including the external identifier, must still be checked against the trusted source register. Use the version groups to find repeated notes on one arXiv work. A label without a version stays unspecified, and other identifier schemes remain separate.
+
+## Which questions have a public record?
+
+Run `python examples/research-graph/corpus_inventory.py` at a known checkout. Save the result alongside `git rev-parse HEAD`. The report fingerprints the exact bytes of its seven inputs. It measures index membership, without inspecting manuscript contents or adding them to the public search index. Use the existing landscape command for source editions and study status.
+
+On December 29 at `4bff3548`, 4 of 35 methods across 10 fields had explicit aliases into 3 public records. Q06 and Q11 share the continuity record. Q08 and Q35 each point to a published proposal. The fourth public question concerns governance. A missing alias leaves the mapping unknown, even when a paper discusses the subject.
+
+The 62 perspective prompts and 32 working papers have separate identifiers. For example, working-paper:q08 concerns a steward, while methods:Q08 concerns a swarm. The dossier table lists 9 drafts, 3 reviewed entries and 5 publications. Only the last group belongs to the website allowlist. Do not add these denominators or infer a count of independent findings from them.
