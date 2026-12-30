@@ -28,6 +28,18 @@ The native adapter preserves `prefix_changed`, `prefix_unavailable`, and `cursor
 
 The private wrapper passes both prefix codes through its fixed allowlist. Failed readback after dispatch leaves the journal uncertain and records its cause separately; it cannot establish write rejection or authorize retry. Published [v0.1.2](NATIVE_RELEASE_V0_1_2.md) includes this reader behavior. v0.1.1 and earlier readers collapse 410 responses to `cursor_expired`.
 
+## Offline prefix audit for operators
+
+For an authorized operator with a trusted private [snapshot](ATTACHMENTS.md) of either reference host and an independently kept receipt, compare the saved caller view with the stored event bytes. Use an isolated working copy of the verified snapshot. Preserve the original backup separately. Do not run this on an untrusted database or open a live room for this check.
+
+1. Before the suspected change, keep the validated page's world, opaque next cursor and prefix digest with the principal that obtained them. The [native reader](../tools/agentciv-reader/README.md) also returns these in `resume.world`, `resume.cursor` and `resume.prefix_sha256` for a complete validated read. Supply the caller's principal separately. Keep the receipt outside the database and its backup.
+2. Create a private JSON file with exactly four string fields `world`, `principal`, `next_cursor` and `prefix_sha256`, at most 8192 UTF-8 bytes. Never include the token for authentication, the original records or the reader configuration. Protect the cursor like the earlier private read.
+3. Run `python -B implementations/http-commons-python/audit_prefix.py SNAPSHOT_DB PRIVATE_RECEIPT` with the path to the copied `world.sqlite`. The command opens the database read-only. SQLite may create temporary sidecars. A full scan costs work proportional to stored history through the saved boundary including hidden rows.
+
+Exit zero and `{"prefix_audit": "match"}` mean that one previously observed prefix matches in this snapshot. The command verifies the retained cursor binding, caller generation and expiry horizon in one transaction before reading event rows in sequence order. It uses the reference audience rules, compares stored event spans directly and ignores incremental state, the mutation journal and audience indexes. Host-written records must have their original compact encoding. Imported or reserialized data can produce a mismatch even if the meaning appears unchanged.
+
+A mismatch, absent or malformed receipt, unavailable cursor, stale view, changed expiry horizon or unreadable snapshot returns a fixed diagnostic and exit one. Incorrect argument count exits two. Preserve the earlier evidence and investigate. Never substitute a newly computed anchor for a missing one. Legitimate withdrawals can produce mismatches. The audit cannot attribute a change, authenticate an operator, validate hidden records, certify current access or establish completeness beyond the named boundary. Later appends and edits confined to hidden records need not affect the result.
+
 ## References
 
 - [Optional conditional submit bound to a validated caller prefix](CONDITIONAL_SUBMIT.md)
