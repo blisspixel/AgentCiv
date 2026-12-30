@@ -1,7 +1,7 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "c8bbfd656d5888081a2888a929f81de7dc96ee3acfc808d3e1d952806bf1162e",
+  "source_lock_sha256": "fa1e9bcf11b9ac37b8b8c397c5f5a8b962fdae5ce9f23a9c11528192745fb947",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
   "notices_sha256": "6e489c31530d9d0a9c4a4d579cab57dfde85cd8da4924faf7d1cde4778f1e5bb",
   "scope": "All 742 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host, and a Unicode confusables.txt data subset embedded in agentciv-board (non_crate_sources). Project MIT does not relicense third-party components.",
@@ -9467,7 +9467,7 @@
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
-      "included_in_native_windows_metadata": true,
+      "included_in_native_windows_metadata": false,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
     },
@@ -41662,6 +41662,26 @@
         "sha256": "268886f13ab9bb72ef5ff645f651cbb4b9e99a1d94b1d649f7c08d6b8a343ddf"
       }
     ],
+    "packages_without_selected_notice_files": [],
+    "native_windows_membership_changed": [
+      "getrandom:0.3.4"
+    ],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "automated_refresh_2026_12_29_3": {
+    "refreshed": "2026-12-29",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "c8bbfd656d5888081a2888a929f81de7dc96ee3acfc808d3e1d952806bf1162e",
+    "current_lock_sha256": "fa1e9bcf11b9ac37b8b8c397c5f5a8b962fdae5ce9f23a9c11528192745fb947",
+    "previous_notices_sha256": "6e489c31530d9d0a9c4a4d579cab57dfde85cd8da4924faf7d1cde4778f1e5bb",
+    "previous_notices_bytes": 25730758,
+    "current_notices_bytes": 25730758,
+    "new_or_updated_packages": [],
+    "removed_or_superseded_packages": [],
+    "retained_superseded_sections": [],
     "packages_without_selected_notice_files": [],
     "native_windows_membership_changed": [
       "getrandom:0.3.4"
