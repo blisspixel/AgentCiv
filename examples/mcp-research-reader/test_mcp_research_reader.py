@@ -847,6 +847,10 @@ class BuiltSnapshotAndHttpParityTests(unittest.TestCase):
         qual = self._tool("lookup_record", {"id": "working-paper:q08"})
         self.assertEqual(qual["status"], "qualified_external_reference")
         self.assertIn("unreviewed", qual["limitations"].lower())
+        self.assertIsNone(qual["review_date"])
+        self.assertIsNone(qual["cited_edition"])
+        self.assertEqual(qual["record"]["qualified_id"], "working-paper:q08")
+        self.assertEqual(qual["edition_updated"], q_res["edition_updated"])
 
         # 5. Source dispute backlink and graph_neighbors parity.
         src_lookup = self._tool("lookup_record", {"id": "aciv:src:tagliabue-dung-2026-probing-preferences"})
@@ -1512,6 +1516,38 @@ class FaultAndBoundaryTests(unittest.TestCase):
 
 class MissingOptionalCatalogTests(unittest.TestCase):
     """Graceful degradation when optional catalogs are absent from a snapshot."""
+
+    def test_partial_leads_do_not_count_word_interiors_or_number_fragments(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentciv-partial-") as tmp:
+            root = Path(tmp)
+            _write_minimal_snapshot(root, include_questions=True)
+            path = root / "research-questions.json"
+            catalog = json.loads(path.read_text(encoding="utf-8"))
+            catalog["questions"][0]["question"] = "Unscripted pairs in mathematics, 12 or 42? Reply later. AI meets AI."
+            path.write_text(json.dumps(catalog), encoding="utf-8")
+            snapshot = reader.CatalogSnapshot.load(root)
+
+            def search(query: str) -> list[dict[str, Any]]:
+                response = snapshot.search_catalog(
+                    query, kind="question", lens=None, limit=5, cursor=None,
+                    as_of=date(2026, 12, 29), stale_after_days=90,
+                )
+                matches = response["matches"]
+                assert isinstance(matches, list)
+                return matches
+
+            for query in ("<script>alert(1)</script>", "NIST AI 100-4", "script absentzz", "4 absentzz"):
+                with self.subTest(query=query):
+                    self.assertEqual(search(query), [])
+            for query in ("math absentzz", "42 absentzz", "AI absentzz", "pairs absentzz absentzz"):
+                with self.subTest(query=query):
+                    self.assertEqual(search(query)[0]["match_basis"],
+                                     {"kind": "some_terms", "missing_terms": ["absentzz"]})
+            self.assertEqual(search("math 42 script absentzz")[0]["match_basis"],
+                             {"kind": "some_terms", "missing_terms": ["script", "absentzz"]})
+            self.assertEqual(search("script")[0]["match_basis"], {"kind": "substring"})
+            self.assertEqual(search("script pairs")[0]["match_basis"],
+                             {"kind": "all_terms", "missing_terms": []})
 
     def test_search_question_revision_fields_without_graph(self) -> None:
         with tempfile.TemporaryDirectory(prefix="agentciv-revisions-") as tmp:
