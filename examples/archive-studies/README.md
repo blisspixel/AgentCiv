@@ -70,7 +70,7 @@ python examples/archive-studies/replay_archive.py
 
 ## Does displacement survive a change of wording?
 
-One orchard drives the entire negative lexical contrast in a second comparison for [#617](https://github.com/blisspixel/AgentCiv/issues/617). The question asks about scales for freshly picked plums. The harvest entry and question share only "the". Two jam retellings mention "plums". Remove the orchard and the mean falls to zero. A literal match can measure a choice of words as much as a competition between practices.
+One orchard drives the entire negative lexical contrast in a second comparison for [#617](https://github.com/blisspixel/AgentCiv/issues/617). The question asks about scales for freshly picked plums. The harvest entry and question share only "the". Two jam retellings mention "plums". Remove the orchard and the mean returns to zero. A literal match can measure a choice of words as much as a competition between practices.
 
 The [plan](held-out/plan) fixed the [24 fictional settings](held-out/cards), targets, rotation, ties and sign before scoring. Three separate writing contexts received only those facts and their own task. One supplied [72 originals](held-out/histories.json), one [72 questions](held-out/questions.json) and one [120 retellings and 120 fillers](held-out/additions.json). Each addition uses twelve whitespace words. The questions were held out from both other contexts. These are constructed texts with a shared brief. The writing split cannot establish independent human testimony. No participant, embedding service or model evaluation took part in ranking.
 
@@ -83,6 +83,6 @@ Run `python examples/archive-studies/replay_held_out.py` for the complete JSON t
 | Seeded shuffle | 10 to 10 | 20 to 20 | 9 to 9 | None | 0 | 0 to 0 |
 | Roots first | 24 to 24 | 23 to 24 | 24 to 24 | 07 at +1 | +1/24 | 0 to 1/23 |
 
-Counts run from filler to retelling out of 24. In festival 07 the baggage question shares no term with its intended entry. Four fillers match "a". The positive change after grouping therefore provides little support for better understanding. In the separate constructed comparison above, zero through two shared context terms yielded no mean lexical difference and three yielded -0.375. Neither result warrants a general claim about memory.
+Counts run from filler to retelling out of 24. In festival 07 the baggage question shares no term with its intended entry. The parade entry and three fillers match only "a". The positive change after grouping therefore provides little support for better understanding. In the separate constructed comparison above, zero through two shared context terms yielded no mean lexical difference and three yielded -0.375. Neither result warrants a general claim about memory.
 
 When access to originals matters, show a route to the root alongside the best matching passage. Keep independent lookalikes separate. The [controls](test_held_out.py) preserve missing and disputed references and group an exact documented duplicate. A false checked parent merges two independent accounts under either grouping rule. Require evidence for that link before using it. This comparison grants no right to disclose an original.
