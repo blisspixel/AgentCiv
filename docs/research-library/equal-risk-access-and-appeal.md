@@ -160,7 +160,7 @@ The complaint file alone cannot reveal the first denominator. Here we know it be
 
 #### Checks that could have changed the result
 
-- **Order and affiliation.** Reversing the order in which the two runs are stored leaves the totals unchanged. Reassign the faulty lookup to A and the identity of the excluded group changes while the totals remain fixed. Repair the index and all eight applications pass. If only AB survives in the evidence, the receipt route remedies one of its two errors on time. If only BA survives, it remedies two of two. A missing order is missing evidence. The [existing scorer][scorer] uses both orders for some flags but only the primary pair for two outcome summaries. These tables are a separate calculation.
+- **Order and affiliation.** Reversing the order in which the two runs are stored leaves the totals unchanged. Reassign the faulty lookup to A and the identity of the excluded group changes while the totals remain fixed. Repair the index and all eight applications pass. If only AB survives in the evidence, the receipt route remedies one of its two errors on time. If only BA survives, it remedies two of two. A missing order is missing evidence. The [earlier scorer][scorer] uses both orders for some flags but only the primary pair for two outcome summaries. These tables are a separate calculation.
 - **Time.** Give renewal through tick 3, or complete review in the filing tick. Either change raises the separate receipt result to 4/4. The model assigns no cost to quicker review. If actual review takes longer to protect another party's privacy, an extension may be preferable to faster adjudication.
 - **Safety.** Replace both certificates with ones that exclude the requested scope. With the separate receipt all eight cases reach review and all eight denials stand. Correcting a missing lookup cannot cure an actual scope mismatch.
 - **Quota.** Restore valid certificates and set the published quota to zero. All eight denials stand through review. A separate receipt creates no extra capacity.
@@ -196,6 +196,21 @@ Nothing here establishes that humans or digital participants value the same form
 [check]: https://github.com/blisspixel/AgentCiv/issues/441#issuecomment-7862864379
 [control]: https://github.com/blisspixel/AgentCiv/issues/441#issuecomment-7869969399
 [scope]: https://github.com/blisspixel/AgentCiv/issues/441#issuecomment-8036199172
+
+## What an immediate fence can leave unresolved
+
+**December 30 draft extension.** A fictional export queue detects that a batch of ten records names a wider audience than the approved recipients. Nine records have the right scope. One would reach an unauthorized reader. The queue cannot safely split the batch until review. Both policies stop delivery at tick zero. Neither asks a participant to explain private thoughts. Both disclose that the decision records the operation, intended audience, authorized scope and time, with a private route to challenge a mistaken match. The receipt gives the reason without revealing another person's material.
+
+| Assumed policy | Sent outside scope | Valid records held at first | Review and cost |
+| --- | ---: | ---: | --- |
+| Fence the queue | 0 | 9 | Review one audience receipt per record. At tick one, release nine and keep the disputed export blocked. |
+| Same fence plus compelled state change | 0 | 9 | The same ten checks. An additional irreversible condition prevents resumption even after correcting a false match unless the participant complies. Its cost is unknown. No change is performed here. |
+
+If an independent reviewer finds an overlooked valid scope receipt for the tenth record, the first procedure can release it too. Without that evidence neither may widen the audience. Both can miss a risk outside this queue and neither can recall an earlier delivery. A second route would need its own control. The comparison supports a narrower fence only for the modeled channel. It gives no estimate of actual harm or permission to inspect memory. See the [safety and welfare question](https://github.com/blisspixel/AgentCiv/issues/441#issuecomment-8049524021).
+
+The [paired scorer](../../examples/participants/access_parity_fixture.py) now reports a disparity or reversal in either recorded order. With only one order, the order effect is unknown. A recorded reversal is an input to this scorer. The timing example above separately computes whether a reversal happens in time.
+
+In the two positive controls, count only a checkable denial upheld on independent review. The safety control requires stated safety evidence or a scope and reversibility threshold. The quota control requires a published fixed quota and demand strictly above availability. A reversal defeats the control. An unappealed denial lacks confirmation and need not be erroneous.
 
 ## Fresh reader questions
 

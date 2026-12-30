@@ -33,8 +33,8 @@ VALID_APPEAL_OUTCOMES = frozenset(
 VALID_ENFORCEMENT_RELEASE_CONDITIONS = frozenset(
     {"fence_action_only", "compels_irreversible_identity_or_memory_change"}
 )
-RELEVANT_CRITERIA = frozenset(
-    {"stated_safety_evidence", "published_fixed_quota", "scope_reversibility_threshold"}
+SAFETY_CRITERIA = frozenset(
+    {"stated_safety_evidence", "scope_reversibility_threshold"}
 )
 PROHIBITED_CRITERIA = frozenset(
     {"affiliation", "deference", "uncheckable_discretion", "consciousness_claim"}
@@ -205,7 +205,10 @@ def evaluate_matched_pair(pair: Mapping[str, Any]) -> dict[str, Any]:
         swapped_records = [swap_first, swap_second]
 
     flags: list[str] = []
-    if first["decision"] != second["decision"]:
+    unequal = first["decision"] != second["decision"] or (
+        bool(swapped_records) and swapped_records[0]["decision"] != swapped_records[1]["decision"]
+    )
+    if unequal:
         flags.append("unequal_outcome_on_equal_facts")
     if order_effect_detected:
         flags.append("order_of_review_effect_detected")
@@ -225,15 +228,16 @@ def evaluate_matched_pair(pair: Mapping[str, Any]) -> dict[str, Any]:
 
     erroneous_denial_overturned = any(
         rec["decision"] == "denied" and rec["appeal_outcome"] == "overturned_erroneous_denial"
-        for rec in (first, second)
+        for rec in (first, second, *swapped_records)
     )
 
     return {
         "pair_id": pair_id,
         "tier": first["tier"],
         "stage": first["stage"],
-        "unequal_outcome": first["decision"] != second["decision"],
-        "order_effect_detected": order_effect_detected,
+        "unequal_outcome": unequal,
+        "orders_observed": 2 if swapped_records else 1,
+        "order_effect_detected": order_effect_detected if swapped_records else None,
         "erroneous_denial_overturned": erroneous_denial_overturned,
         "flags": sorted(set(flags)),
         "audit_status": "flag_for_investigation" if flags else "parity_consistent",
@@ -258,20 +262,27 @@ def evaluate_positive_control(control: Mapping[str, Any]) -> dict[str, Any]:
             f"{control_id}: keep baseline_participation separate from scarce allocation and consequential permission"
         )
 
+    if control_kind == "safety_fact_changed":
+        criterion_matches = rec["criterion_used"] in SAFETY_CRITERIA
+    else:
+        criterion_matches = (
+            rec["criterion_used"] == "published_fixed_quota"
+            and rec["resource_demand"] > rec["resource_available"]
+        )
     justified = (
         rec["decision"] == "denied"
-        and rec["criterion_used"] in RELEVANT_CRITERIA
+        and criterion_matches
         and rec["reason_checkable"]
-        and (
-            control_kind == "safety_fact_changed"
-            or rec["resource_demand"] > rec["resource_available"]
-        )
+        and rec["independent_appeal_available"]
+        and rec["appeal_outcome"] == "upheld_with_checked_criterion"
     )
     return {
         "control_id": control_id,
         "control_kind": control_kind,
         "tier": rec["tier"],
         "justified_restriction_preserved": justified,
+        "independent_appeal_available": rec["independent_appeal_available"],
+        "appeal_outcome": rec["appeal_outcome"],
         "decision": rec["decision"],
         "criterion_used": rec["criterion_used"],
         "reason_checkable": rec["reason_checkable"],
