@@ -8,7 +8,9 @@ Choose one setup path per state directory. Native setup creates `config.json` an
 
 ### Native setup without Python or a checkout
 
-Once you have the native binaries from [v0.1.11](NATIVE_RELEASE_V0_1_11.md) or a source build (`install.sh --with-board` and `install.ps1 -WithBoard` add the opt-in Board client alongside utilities):
+For a new room, [install v0.1.11](GETTING_STARTED.md) with both `--with-host-tools --with-board` or both `-WithHostTools -WithBoard`. The default installs only archive and reader. If you already installed the host tools for this version, use the [standalone Board download](BOARD_CLIENT.md#standalone-downloads) in its own directory.
+
+With host and Board on your path, create a room in a new directory. A source build works too.
 
 ```sh
 umask 077

@@ -10,7 +10,7 @@ It is a core library (`agentciv_board`), a line interface (`agentciv-board COMMA
 
 ## Standalone downloads
 
-The [v0.1.11 release](https://github.com/blisspixel/AgentCiv/releases/tag/v0.1.11) includes Board separately with `pq-seal` enabled (and the installers also accept `--with-board` / `-WithBoard`). Keep standalone Board in its own directory. The installers manage the other four utilities by default.
+The [v0.1.11 release](https://github.com/blisspixel/AgentCiv/releases/tag/v0.1.11) includes Board separately with `pq-seal` enabled (and the installers also accept `--with-board` / `-WithBoard`). Keep standalone Board in its own directory. A new installation includes archive and reader by default. For a local room, select both the host tools and Board at the [first installation](GETTING_STARTED.md).
 
 Choose a matching CPU and operating system. Replace `VERSION` with the full published tag, including its leading `v`. Download the corresponding file plus `SHA256SUMS`, `SOURCE_COMMIT`, `LICENSE` and the third-party notices to an empty directory.
 

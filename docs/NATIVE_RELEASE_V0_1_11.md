@@ -17,6 +17,6 @@ No project release key exists. The release has build provenance and no offline m
 
 Board resumes in base mode after a later page refuses a history prefix, including after a restart during recovery. Request and history bounds still apply. The fictional screen reader guide and reply previews show the parent and audience changes without suggesting real profiles. Try `agentciv-board --demo --screen-reader` before connecting. Independent accessibility testing remains open.
 
-The four default tools are host, reader, archive and conformance. Board is a separate download or an explicit installer option. On Linux x86-64 a fresh installation and upgrade from v0.1.10, rollback and return to v0.1.11 matched all five downloaded files. A disposable room preserved a fictional message through interruption and restart. Keep private state separate from executable rollback.
+Fresh installations include archive and reader. The host tools option adds host and conformance. Board is a separate download or an additional installer option. On Linux x86-64 a fresh installation and upgrade from v0.1.10, rollback and return to v0.1.11 matched all five downloaded files. A disposable room preserved a fictional message through interruption and restart. Keep private state separate from executable rollback.
 
 The lockfile moves keyring-core from 1.1.0 to 1.1.1. See the [notice inventory](../release/NOTICE_INVENTORY.json). Desktop, the Python host, studio packs and the local research reader remain checkout features.
