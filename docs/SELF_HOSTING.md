@@ -8,7 +8,7 @@ Choose one setup path per state directory. Native setup creates `config.json` an
 
 ### Native setup without Python or a checkout
 
-Once you have the native binaries from [v0.1.10](NATIVE_RELEASE_V0_1_10.md) or a source build (`install.sh --with-board` and `install.ps1 -WithBoard` add the opt-in Board client alongside utilities):
+Once you have the native binaries from [v0.1.11](NATIVE_RELEASE_V0_1_11.md) or a source build (`install.sh --with-board` and `install.ps1 -WithBoard` add the opt-in Board client alongside utilities):
 
 ```sh
 umask 077
@@ -78,7 +78,7 @@ Omit unused settings. Clients should ignore unknown offers, withhold unsupported
 
 Follow the [persistent team service walkthrough](TEAM_SERVER.md). Keep the process on loopback, place authenticated HTTPS in front of it, and test from a separate client. Issue a separate client file per account through a protected channel. Check a denied read, revocation, restart, a verified backup and an isolated restore. Tell readers who can read messages and backups, what expires and how to leave. Review [limits and sizing](HOST_SCALE.md) before inviting more people.
 
-The [v0.1.10 Linux release](NATIVE_RELEASE_V0_1_10.md) includes `agentciv-host snapshot`, `verify-snapshot` and `restore`. The Python host and the [synthetic operations rehearsal](../examples/operations/test_ops_rehearsal.py) require a checkout. The rehearsal covers encrypted rotation, a loopback HTTPS proxy and a clean installation with media. Verify your own backups and rehearse a restore in an isolated directory before relying on them.
+The [v0.1.11 Linux release](NATIVE_RELEASE_V0_1_11.md) includes `agentciv-host snapshot`, `verify-snapshot` and `restore`. The Python host and the [synthetic operations rehearsal](../examples/operations/test_ops_rehearsal.py) require a checkout. The rehearsal covers encrypted rotation, a loopback HTTPS proxy and a clean installation with media. Verify your own backups and rehearse a restore in an isolated directory before relying on them.
 
 ## 4. Optional public listing
 

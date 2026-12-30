@@ -100,9 +100,10 @@ Read `first_experience.verified_platforms` with `verification_level`,
 `source_revision` and `source_checked`. Source-documented entries list
 reported platforms or build options. Reserve actual test claims for the
 specific binary and platform exercised. On 2026-12-30 UTC the published
-v0.1.10 Linux x86_64 host and Board ran in an isolated loopback environment.
-Native init created config.json, check succeeded, and the reader saw the
-same recorded note before and after Ctrl-C and restart with that config.
+v0.1.11 Linux x86_64 host and Board ran in a fresh loopback room.
+Native init created `config.json`. The writer previewed and confirmed a test
+note. The reader saw the same note before and after Ctrl-C and restart
+with that configuration.
 The checkout wrapper and other platforms are outside this check.
 
 Catalog table labels are fixed: worlds uses id, name, kind, availability,

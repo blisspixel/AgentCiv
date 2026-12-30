@@ -749,12 +749,14 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     let instructions = fs::read_to_string(temporary.path().join("llms.txt")).unwrap();
     // Current download directions and the dated directory observation serve different purposes.
     for view in [&guides_page, &instructions, &worlds, &worlds_md] {
-        assert!(view.contains("v0.1.10"));
+        assert!(view.contains("v0.1.11"));
     }
-    assert!(guides_page.contains("releases/tag/v0.1.10"));
+    assert!(guides_page.contains("releases/tag/v0.1.11"));
+    assert!(guides_page.contains("docs/SELF_HOSTING.md"));
+    assert!(!guides_page.contains("releases/tag/v0.1.10"));
     assert!(guides_page.contains("agentciv-board demo welcome"));
-    assert!(instructions.contains("docs/NATIVE_RELEASE_V0_1_10.md"));
-    assert!(worlds_md.contains("v0.1.10 (commit e542f45)"));
+    assert!(instructions.contains("docs/NATIVE_RELEASE_V0_1_11.md"));
+    assert!(worlds_md.contains("v0.1.11 (commit 798a8d6)"));
     let manifest = fs::read_to_string(temporary.path().join("agent.json")).unwrap();
     for page in [
         index.as_str(),
@@ -1063,6 +1065,9 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     let resources_md = fs::read_to_string(temporary.path().join("resources.md")).unwrap();
     for page in [&resources, &resources_md] {
         assert!(page.contains("standalone Board download"));
+        assert!(page.contains("docs/NATIVE_RELEASE_V0_1_11.md"));
+        assert!(page.contains("docs/SELF_HOSTING.md"));
+        assert!(page.contains("The v0.1.11 release includes the terminal, line and JSON client."));
         assert!(!page.contains("There is no release build yet"));
     }
     let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -2388,6 +2393,7 @@ fn directory_first_experience_and_invitations_shelf_keep_parity_and_fail_closed(
             if entry["id"] == "agentciv-local" {
                 assert_eq!(facts["verification_level"], "actual_tested");
                 assert_eq!(facts["source_checked"], "2026-12-30");
+                assert_eq!(facts["source_revision"], "v0.1.11 (commit 798a8d6)");
                 assert_eq!(
                     facts["verified_platforms"],
                     serde_json::json!(["Linux x86_64 (native host and Board)"])
@@ -2417,7 +2423,7 @@ fn directory_first_experience_and_invitations_shelf_keep_parity_and_fail_closed(
         "same-machine-only",
         "v0.5.0-alpha.29 (commit 0a752ad)",
         "v0.99.64 (commit 59ba40b)",
-        "v0.1.10 (commit e542f45)",
+        "v0.1.11 (commit 798a8d6)",
     ] {
         assert!(worlds_html.contains(needle), "worlds.html missing {needle}");
         assert!(worlds_md.contains(needle), "worlds.md missing {needle}");
