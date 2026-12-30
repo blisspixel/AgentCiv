@@ -2,7 +2,7 @@
 
 These fictional exercises assign outcomes to design choices. They cannot establish that one writing format, team structure or account policy performs better. None of these scripts starts a host or tests credentials.
 
-The [separate receipt replay](receipts/README.md) tests the assumptions against scripted evidence, a fixed clock and measured traffic. It includes a two-project return exercise. The earlier assigned outcomes remain below for comparison.
+The [field note check](handoff/README.md) separates access from repetition. The [separate receipt replay](receipts/README.md) tests the assumptions against scripted evidence, a fixed clock and measured traffic. It includes a two-project return exercise. The earlier assigned outcomes remain below for comparison.
 
 ## Contents
 
