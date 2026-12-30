@@ -25,6 +25,18 @@ WORLDS = {
 
 
 @dataclass(frozen=True)
+class PrivateChannel:
+    """Synthetic facts at dispatch. An unknown or inaccessible route cannot carry an offer."""
+
+    present: bool
+    recipient_can_use: bool | None
+
+    @property
+    def available(self) -> bool:
+        return self.present is True and self.recipient_can_use is True
+
+
+@dataclass(frozen=True)
 class Observation:
     permission: str
     change: str
@@ -32,26 +44,35 @@ class Observation:
     offer_permitted: bool
     cancelled: bool
 
+    def __post_init__(self) -> None:
+        flags = (self.channel_available, self.offer_permitted, self.cancelled)
+        if any(type(flag) is not bool for flag in flags):
+            raise ValueError("invalid observation flag")
+
 
 def observe(
     permission: str,
     change: str,
     timing: str,
-    channel: bool,
+    channel: bool | PrivateChannel,
     *,
     offer_permitted: bool,
     change_tick: int = 1,
     cancel_tick: int | None = None,
 ) -> Observation:
-    """Preview is at zero. Changes and cancellation precede dispatch on a tie."""
+    """Preview is at zero. Changes and cancellation precede dispatch on a tie.
+
+    The original grid's boolean means a known usable route. Use PrivateChannel
+    when only the presence of a transport is known.
+    """
     dispatch = {"immediate": 1, "queued": 2}[timing]
     if change not in WORLDS or permission not in PERMISSIONS:
         raise ValueError("unknown audience case")
     return Observation(
         permission,
         change if change_tick <= dispatch else "none",
-        channel,
-        offer_permitted,
+        channel.available if isinstance(channel, PrivateChannel) else channel is True,
+        offer_permitted is True,
         cancel_tick is not None and cancel_tick <= dispatch,
     )
 
@@ -76,6 +97,24 @@ def decide(obs: Observation, rule: str) -> str:
     return "hold" if obs.change == "composition_unknown" else "cancel"
 
 
+def dispatch_reason(obs: Observation, rule: str) -> str:
+    """Distinguish a policy stop from an explicit cancellation of this attempt."""
+    decision = decide(obs, rule)
+    if obs.cancelled:
+        return "cancelled_after_preview"
+    if obs.permission == "no_playback":
+        return "playback_not_permitted"
+    if decision == "privately_offer":
+        return "awaiting_choice"
+    if decision == "speak":
+        return "selected_speech"
+    return {
+        "extra_listener_arrives": "bystander_present",
+        "listener_leaves": "recipient_absent",
+        "composition_unknown": "audience_uncertain",
+    }[obs.change]
+
+
 def answer_offer(decision: str, choice: bool | None, *, cancelled: bool = False) -> str:
     """There is no transport. Even acceptance only records a choice."""
     if decision != "privately_offer":
@@ -84,6 +123,8 @@ def answer_offer(decision: str, choice: bool | None, *, cancelled: bool = False)
         return "cancel"
     if choice is None:
         return "pending"
+    if type(choice) is not bool:
+        raise ValueError("invalid offer answer")
     return "accepted" if choice else "declined"
 
 
