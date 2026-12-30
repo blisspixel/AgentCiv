@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 import unittest
 
 import corpus_inventory as ci
@@ -58,3 +62,55 @@ class InventoryTests(unittest.TestCase):
             files[path] = json.dumps(catalog)
             with self.assertRaises(ValueError):
                 ci.inventory(files)
+
+    def test_missing_perspectives_and_index_rows(self) -> None:
+        for index, pattern, replacement in [
+            (2, r"^62\. \*\*.*", ""),
+            (2, r"(?s)^62\. .*", ""),
+            (2, r"^ +- \*Research question:\*.*", ""),
+            (2, r"^ +- \*Research question:\*.*", "   - *Research question:* "),
+            (3, r"\(q01-[a-z0-9-]+\.md\)", "(q01-absent-target.md)"),
+            (3, r"^\| \[q01:.*", ""),
+            (4, r"^\| \[.*draft-unreviewed.*", ""),
+            (4, r"^\| \[.*`reviewed` \|.*", ""),
+        ]:
+            with self.subTest(pattern=pattern, replacement=replacement):
+                files = ci.read_inputs()
+                key = ci.INPUTS[index]
+                files[key], hits = re.subn(pattern, replacement, files[key], count=1, flags=re.M)
+                self.assertEqual(hits, 1)
+                with self.assertRaises(ValueError):
+                    ci.inventory(files)
+
+    def test_swapped_public_sources(self) -> None:
+        files = ci.read_inputs()
+        key = ci.INPUTS[5]
+        library = json.loads(files[key])
+        a, b = library["entries"][:2]
+        a["source"], b["source"] = b["source"], a["source"]
+        files[key] = json.dumps(library)
+        with self.assertRaisesRegex(ValueError, "source and slug"):
+            ci.inventory(files)
+
+    def test_membership_never_opens_or_reports_unindexed_manuscripts(self) -> None:
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            name = "q01-fixture.md"
+            target = folder / name
+            pattern = r"[qr]\d+-[a-z0-9-]+\.md"
+            (folder / "README.md").touch()
+            target.write_bytes(b"\xff")
+            with patch.object(Path, "open", side_effect=AssertionError):
+                ci.check_members(folder, pattern, {name})
+            extra = folder / "q02-unlisted.md"
+            extra.touch()
+            with self.assertRaises(ValueError) as error:
+                ci.check_members(folder, pattern, {name})
+            self.assertNotIn(extra.name, str(error.exception))
+            extra.unlink()
+            target.unlink()
+            with self.assertRaises(ValueError):
+                ci.check_members(folder, pattern, {name})
+            target.mkdir()
+            with self.assertRaisesRegex(ValueError, "invalid manuscript target"):
+                ci.check_members(folder, pattern, {name})

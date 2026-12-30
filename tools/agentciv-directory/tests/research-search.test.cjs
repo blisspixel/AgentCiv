@@ -302,3 +302,39 @@ test('the static entrance remains usable when Worker-first routes return 429', a
   assert.equal(hit.details.identifier, 'arXiv:2509.07961v2');
   assert.equal(JSON.parse(files.get('/research-neighborhoods.json')).snapshot, downloaded.snapshot);
 });
+
+test('a stale selection cannot pass for a query result or disclose an excluded record', async () => {
+  const {get, requests} = await openSearch('#q=math&kind=question&id=excluded-example');
+  const status = get('rs-status');
+  assert.match(status.textContent, /Selected record unavailable in this snapshot/);
+  assert.doesNotMatch(status.textContent, /excluded-example/);
+  assert.ok(status.focused && get('rs-detail').hidden);
+  assert.equal(get('rs-results').children.length, query('math', '&kind=question').records.length);
+  assert.deepEqual(requests, ['/research-search.json']);
+  get('rs-q').events.input();
+  assert.doesNotMatch(status.textContent, /unavailable/);
+});
+
+test('rapid graph switches share a pending read, keep the latest choice and allow retry', async () => {
+  const {get} = await openSearch();
+  const detail = get('rs-detail');
+  const select = id => {
+    location.hash = '#id=' + id;
+    window.events.hashchange();
+  };
+  const reads = [];
+  global.fetch = async () => new Promise(resolve => reads.push(resolve));
+  select(continuity);
+  select(governing);
+  assert.equal(reads.length, 1);
+  reads[0]({ok: false});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(detail.children.filter(c => c.textContent?.includes('links unavailable')).length, 1);
+  select(continuity);
+  select(governing);
+  assert.equal(reads.length, 2);
+  reads[1]({ok: true, json: () => graph});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(detail.children.filter(c => c.href === '/research/graph').length, 1);
+  assert.ok(detail.children.some(c => c.textContent?.startsWith(governing + ' / ')));
+});

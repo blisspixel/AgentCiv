@@ -39,7 +39,7 @@ Each group retains its record IDs. Compare the fingerprints before combining rep
 
 ## Which questions have a public record?
 
-Run `python examples/research-graph/corpus_inventory.py` at a known checkout. Save the result alongside `git rev-parse HEAD`. The report fingerprints the exact bytes of its seven inputs. It measures index membership, without inspecting manuscript contents or adding them to the public search index. Use the existing landscape command for source editions and study status.
+Run `python examples/research-graph/corpus_inventory.py` at a known checkout. Save the result alongside `git rev-parse HEAD`. The report fingerprints the exact bytes of its seven inputs. It checks the dated set of 62 numbered perspectives for a question per heading. It compares the paper and dossier indexes with local filenames and verifies each published slug against its source filename. Run from a full checkout. A missing or extra numbered paper or lowercase dossier filename requires checking the index and checkout together. A mismatch does not decide eligibility. The report reads no manuscript bodies, discloses no extra names and makes no publication changes. Use the existing landscape command for source editions and study status.
 
 On December 29 at `4bff3548`, 4 of 35 methods across 10 fields had explicit aliases into 3 public records. Q06 and Q11 share the continuity record. Q08 and Q35 each point to a published proposal. The fourth public question concerns governance. A missing alias leaves the mapping unknown, even when a paper discusses the subject.
 

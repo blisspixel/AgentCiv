@@ -23,7 +23,16 @@ REQUIRED_TOP_KEYS = (
     "verified_aliases",
     "ambiguous_aliases",
 )
-VALID_NODE_KINDS = frozenset({"question", "dossier", "source", "study", "artifact", "lens"})
+PUBLIC_NODE_STATUSES: dict[str, tuple[str, ...]] = {
+    "study": ("reviewed",),
+    "lens": ("reviewed",),
+    "question": ("reviewed", "published"),
+    "dossier": ("published",),
+    "source": ("checked", "cited"),
+    # A public artifact pointer can describe a repository-only draft.
+    "artifact": ("draft", "reviewed", "published"),
+}
+VALID_NODE_KINDS = frozenset(PUBLIC_NODE_STATUSES)
 VALID_ARTIFACT_KINDS = frozenset({"runnable_code", "documentation_or_record"})
 
 
@@ -114,6 +123,16 @@ def _check_dossiers(nodes: dict[str, dict[str, Any]], allowlist_path: Path) -> N
             raise GraphVerificationError("dossier differs from reviewed public fields")
 
 
+def _check_public_node(node: dict[str, Any]) -> None:
+    """Reject withheld metadata before including its ID in diagnostics or denominators."""
+    kind = node.get("node_kind")
+    scope = node.get("publication_scope")
+    scopes = ("repository_only", "external_public", "public_site") if kind == "artifact" else ("public_site",)
+    if (not isinstance(kind, str) or scope not in scopes
+            or node.get("editorial_status") not in PUBLIC_NODE_STATUSES.get(kind, ())):
+        raise GraphVerificationError("node outside public graph scope or review status")
+
+
 def verify_graph(graph: dict[str, Any], allowlist_path: Path = DEFAULT_ALLOWLIST) -> dict[str, Any]:
     """Verify schema shape, no draft-agent leakage, symmetric backlinks, and artifact classification."""
     for key in REQUIRED_TOP_KEYS:
@@ -139,16 +158,13 @@ def verify_graph(graph: dict[str, Any], allowlist_path: Path = DEFAULT_ALLOWLIST
     for node in nodes_list:
         if not isinstance(node, dict):
             raise GraphVerificationError("every node must be an object")
+        _check_public_node(node)
         nid = node.get("id")
         kind = node.get("node_kind")
         if not isinstance(nid, str) or not nid:
             raise GraphVerificationError("node missing string id")
         if nid in nodes_by_id:
             raise GraphVerificationError(f"duplicate node id `{nid}`")
-        if not isinstance(kind, str) or kind not in VALID_NODE_KINDS:
-            raise GraphVerificationError(f"{nid}: invalid node_kind `{kind}`")
-        if node.get("editorial_status") == "draft-agent":
-            raise GraphVerificationError(f"{nid}: draft-agent node must not appear in public graph")
         if kind == "artifact":
             akind = node.get("artifact_kind")
             if not isinstance(akind, str) or akind not in VALID_ARTIFACT_KINDS:
@@ -335,6 +351,14 @@ def collect_landscape(
     entries = sources.get("sources")
     if type(sources.get("schema_version")) is not int or sources["schema_version"] != 1 or not isinstance(entries, list):
         raise GraphVerificationError("expected version 1 research-sources.json")
+    # Only the checked-in historical projection predates the publication fields.
+    historical = ("schema_version" not in graph and "graph_file_sha256" in graph
+                  and graph == load_graph(Path(__file__).with_name("study-counts-0553558.json")))
+    if not historical:
+        for node in graph["nodes"]:
+            if not isinstance(node, dict):
+                raise GraphVerificationError("every node must be an object")
+            _check_public_node(node)
     nodes = {node["id"]: node for node in graph["nodes"]}
     if studies is not None:
         _check_studies(nodes, studies)

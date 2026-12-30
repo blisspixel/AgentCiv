@@ -135,6 +135,7 @@ async function start() {
   const controls = [];
   const detail = get('detail');
   let graph;
+  let pendingGraph;
   let generation = 0;
   let returnTo;
   for (const [key, name] of Object.entries(facets)) {
@@ -177,7 +178,10 @@ async function start() {
       element('code', record.id + ' / ' + index.revision));
     detail.focus();
     try {
-      graph ??= await read(app.dataset.neighborhoods);
+      if (!graph) {
+        pendingGraph ??= read(app.dataset.neighborhoods).finally(() => { pendingGraph = undefined; });
+        graph = await pendingGraph;
+      }
       if (current !== generation) return;
       const group = linksFor(index, graph, record.id);
       const list = element('ul');
@@ -227,12 +231,14 @@ async function start() {
     if (page.page < page.pages) pager.append(link('Next', fragment(params, 'page', page.page + 1)));
     // An invalid query must not send a reader straight to a stale selection.
     const record = page.error ? undefined : records.get(id);
+    const missing = id && !record && !page.error;
+    if (missing) status.textContent = 'Selected record unavailable in this snapshot. ' + status.textContent;
     const origin = triggers.has(via) ? via : id;
     const target = !id && returnTo?.query === params.toString() ? triggers.get(returnTo.id) : undefined;
     returnTo = record && triggers.has(origin) ? {id: origin, query: params.toString()} : undefined;
     void showLinks(params, record, {origin: returnTo?.id, onPage: triggers.has(id)}, ++generation);
     // Surface a copied query error on arrival. Leave focus in the form while typing.
-    if (!record && (reason === 'navigate' || (reason === 'load' && page.error))) {
+    if (!record && (reason === 'navigate' || (reason === 'load' && (page.error || missing)))) {
       (target || status).focus();
     }
   }

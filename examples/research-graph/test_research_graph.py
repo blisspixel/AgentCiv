@@ -87,6 +87,28 @@ class ResearchGraphParityTests(unittest.TestCase):
         self.assertEqual(len(result["arxiv_families"]), 2)
         self.assertEqual(result["groups"]["node_kind"]["source"]["count"], 5)
 
+    def test_public_scope_before_counts_or_diagnostics(self) -> None:
+        sources = rg.load_graph(self.graph_path.with_name("research-sources.json"))
+        studies = rg.load_graph(self.graph_path.with_name("research-studies.json"))
+        for kind in sorted(rg.VALID_NODE_KINDS):
+            for field, bad in [("publication_scope", "private"), ("publication_scope", None),
+                               ("editorial_status", "withdrawn"), ("editorial_status", None)]:
+                with self.subTest(kind=kind, field=field, bad=bad):
+                    graph = rg.load_graph(self.graph_path)
+                    node = next(n for n in graph["nodes"] if n["node_kind"] == kind)
+                    node[field] = bad
+                    with self.assertRaisesRegex(rg.GraphVerificationError, "outside public") as err:
+                        rg.verify_graph(graph)
+                    self.assertNotIn(node["id"], str(err.exception))
+                    with self.assertRaisesRegex(rg.GraphVerificationError, "outside public") as err:
+                        rg.collect_landscape(graph, sources, studies)
+                    self.assertNotIn(node["id"], str(err.exception))
+        graph = rg.load_graph(self.graph_path)
+        study = next(n for n in graph["nodes"] if n["node_kind"] == "study")
+        study["publication_scope"] = "repository_only"
+        with self.assertRaisesRegex(rg.GraphVerificationError, "outside public"):
+            rg.verify_graph(graph)
+
     def test_compare_studies_before_reporting_outcomes(self) -> None:
         graph = rg.load_graph(self.graph_path)
         sources_path = self.graph_path.with_name("research-sources.json")
@@ -148,6 +170,13 @@ class ResearchGraphParityTests(unittest.TestCase):
         for key in groups["execution_state"]["proposed"]["ids"]:
             self.assertEqual(nodes[key]["execution_state"], "offline_step_built")
             self.assertEqual(nodes[key]["authorization_state"], "offline_no_participants")
+
+    def test_historical_projection_requires_the_unchanged_record(self) -> None:
+        old = rg.load_graph(Path(__file__).with_name("study-counts-0553558.json"))
+        old["nodes"][0]["id"] = "unlisted-fixture"
+        with self.assertRaisesRegex(rg.GraphVerificationError, "outside public") as err:
+            rg.collect_landscape(old, {"schema_version": 1, "sources": []})
+        self.assertNotIn("unlisted-fixture", str(err.exception))
 
     def test_landscape_refuses_mixed_sources_and_unknown_dimensions(self) -> None:
         graph = rg.load_graph(self.graph_path)

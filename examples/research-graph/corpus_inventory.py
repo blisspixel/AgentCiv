@@ -25,7 +25,18 @@ def require(condition: bool, message: str) -> None:
         raise ValueError(message)
 
 
-def inventory(files: dict[str, str]) -> dict[str, Any]:
+def check_members(directory: Path, pattern: str, indexed: set[str]) -> None:
+    """Compare names and file types only. Never open a manuscript or list missing names."""
+    require(not directory.is_symlink(), "linked manuscript directory")
+    present: set[str] = set()
+    for path in directory.iterdir():
+        if re.fullmatch(pattern, path.name):
+            require(not path.is_symlink() and path.is_file(), "invalid manuscript target")
+            present.add(path.name)
+    require(present == indexed, "index and manuscript filenames disagree")
+
+
+def inventory(files: dict[str, str], *, root: Path = ROOT) -> dict[str, Any]:
     goals, methods, perspectives, papers, library, allowlist, questions = (
         files[path] for path in INPUTS
     )
@@ -48,20 +59,30 @@ def inventory(files: dict[str, str]) -> dict[str, Any]:
 
     prompts: dict[int, str] = {}
     section = ""
+    needs_question = False
     for line in perspectives.splitlines():
         if line.startswith("## "):
+            require(not needs_question, "perspective missing its question")
             section = line if re.match(r"## \d+\. ", line) else ""
         match = re.fullmatch(r"(\d+)\. \*\*(.+)\*\*\s*", line)
         if section and match:
+            require(not needs_question, "perspective missing its question")
+            needs_question = True
             number = int(match[1])
             require(number == len(prompts) + 1, "missing or duplicate perspective")
             prompts[number] = match[2]
-    require(bool(prompts), "no perspective prompts")
+        if section and line.strip().startswith("- *Research question:*"):
+            require(needs_question and bool(line.split("*Research question:*", 1)[1].strip()),
+                    "orphan, repeated or empty perspective question")
+            needs_question = False
+    # The dated November collection explicitly declares sixty-two perspectives.
+    require(len(prompts) == 62 and not needs_question, "incomplete dated perspective collection")
 
     paper_ids = re.findall(r"^\| \[([qr]\d+):", papers, re.M)
-    targets = re.findall(r"^\| \[[qr]\d+:.*?\]\(([qr]\d+)-[a-z0-9-]+\.md\)", papers, re.M)
-    require(targets == paper_ids, "paper link does not match label")
+    targets = re.findall(r"^\| \[[qr]\d+:.*?\]\(([qr]\d+-[a-z0-9-]+\.md)\)", papers, re.M)
+    require([name.split("-", 1)[0] for name in targets] == paper_ids, "paper link does not match label")
     require(bool(paper_ids) and len(set(paper_ids)) == len(paper_ids), "invalid paper list")
+    check_members(root / "docs/open-questions", r"[qr]\d+-[a-z0-9-]+\.md", set(targets))
     rows = re.findall(
         r"^\| \[.*?\]\(([a-z0-9-]+)\.md\) \| [^|]+ \| `([^`]+)` \|", library, re.M
     )
@@ -69,7 +90,12 @@ def inventory(files: dict[str, str]) -> dict[str, Any]:
     require(bool(rows) and len(rows) == len(statuses), "invalid dossier list")
     require(set(statuses.values()) <= {"published", "reviewed", "draft-unreviewed"},
             "unknown dossier status")
-    published = [row["slug"] for row in json.loads(allowlist)["entries"]]
+    check_members(root / "docs/research-library", r"[a-z0-9-]+\.md",
+                  {slug + ".md" for slug in statuses})
+    entries = json.loads(allowlist)["entries"]
+    require(all(entry.get("source") == entry["slug"] + ".md" for entry in entries),
+            "published dossier source and slug disagree")
+    published = [entry["slug"] for entry in entries]
     require(len(set(published)) == len(published)
             and set(published) == {s for s, status in rows if status == "published"},
             "dossier publication mismatch")
