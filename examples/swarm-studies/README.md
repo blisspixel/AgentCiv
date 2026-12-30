@@ -2,6 +2,8 @@
 
 These fictional exercises assign outcomes to design choices. They cannot establish that one writing format, team structure or account policy performs better. None of these scripts starts a host or tests credentials.
 
+The [separate receipt replay](receipts/README.md) tests the assumptions against scripted evidence, a fixed clock and measured traffic. It includes a two-project return exercise. The earlier assigned outcomes remain below for comparison.
+
 ## Contents
 
 - `swarm_handoff_study.py` (#596): 36 cases comparing free prose vs structured provenance across returning readers, new principals, out-of-order late replies, removed parents, and withdrawn artifacts.
