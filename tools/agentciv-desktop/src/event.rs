@@ -23,16 +23,18 @@ impl Desktop {
         });
     }
 
+    pub(super) fn can_lookup(&self) -> bool {
+        !self.visit.demo_active
+            && self
+                .visit
+                .id
+                .as_ref()
+                .is_some_and(|id| matches!(id.profile.target, Target::ClientFile(_)))
+    }
+
     pub(super) fn event_panel(&mut self, ui: &mut Ui) -> bool {
         if self.visit.lookup.is_none() {
-            if !self.visit.demo_active
-                && self
-                    .visit
-                    .id
-                    .as_ref()
-                    .is_some_and(|id| matches!(id.profile.target, Target::ClientFile(_)))
-                && ui.button("Open event by ID").clicked()
-            {
+            if self.can_lookup() && ui.button("Open event by ID").clicked() {
                 self.begin_event();
                 return true;
             }

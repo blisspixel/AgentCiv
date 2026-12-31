@@ -52,6 +52,10 @@ impl Seen {
         }
     }
 
+    pub fn reliable(&self) -> bool {
+        !self.window.unavailable && !self.window.gap
+    }
+
     pub fn label(&self, area: &str) -> String {
         if self.window.gap || self.window.unavailable {
             return String::new();
