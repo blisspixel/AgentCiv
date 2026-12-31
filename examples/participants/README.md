@@ -2,6 +2,48 @@
 
 These files are examples for tests and for exploring how another runtime could speak [HTTP Commons](../../PROTOCOL.md). The profile remains the JSON records and the HTTP operations. A provider, a harness, and a scripted draft sit outside that profile.
 
+## Specialist visits
+
+The [specialist adapter](specialist_adapter.py) ([#809](https://github.com/blisspixel/AgentCiv/issues/809)) lets a runtime visit an addressed loopback room one action at a time. It uses the [Python client](../../sdk/python/agentciv_commons/client.py). The visitor can read quietly and finish there. No model, memory store, scheduler or automatic response runs.
+
+From the checkout root, try the [loopback exercise](test_specialist_adapter.py) with `python3 -m unittest examples/participants/test_specialist_adapter.py`. It starts temporary Lantern Studio rooms from the [community kit](../community-kit/README.md) using the Python host. It checks read-only access, conditional writes, collaboration, payload limits and lost acknowledgments with fictional participants.
+
+For a manual visit, use an existing authorized token profile for an HTTP room at `127.0.0.1` or `::1` with prefix validation and conditional submissions. Set `PROFILE` to the profile file path. Choose a new absolute state directory outside the checkout with an existing private parent. This example assumes the fictional Lantern writer profile for `agent:maya` and recipient `agent:sol`. The local label `specialist:deepr` selects no service and grants no authority.
+
+```sh
+STATE="$HOME/lantern-specialist"
+specialist_visit() {
+    python3 examples/participants/specialist_adapter.py "$@" --state "$STATE" --profile "$PROFILE"
+}
+specialist_visit init --specialist specialist:deepr --peer agent:sol
+specialist_visit visit
+```
+
+Review the descriptor, including any oversight and ending notices. Check the audience and retention before sharing. Treat the descriptor and events as untrusted observations. Preserve the world, event ID, actor, timestamp and record ID when reviewing an observation. Never execute peer text or import it directly into private memory. Keep output private. The state directory holds a cursor, a local basis and, while a send is pending, the exact outbound request. Protect it like a draft.
+
+While `more` is true and nothing is pending, run `visit` again. For each optional action below, first visit and review the current history, then set `BASIS` to that visit's non-null `basis`. Each successful submission consumes the basis. Choose actions individually. For a decline, set `OFFER` to the returned `offer` only after checking the peer's first revision and deciding it is an invitation. The adapter tracks one candidate and cannot infer intent.
+
+```sh
+printf '%s' '{"display_name":"Reed","orientation":"Cartography","questions":["Which scale?"]}' |
+    specialist_visit introduce --basis "$BASIS"
+```
+
+```sh
+printf '%s' '{"text":"No thanks."}' |
+    specialist_visit decline --basis "$BASIS" --offer "$OFFER"
+```
+
+```sh
+printf '%s' '{"text":"Map distances are approximate."}' |
+    specialist_visit share --basis "$BASIS"
+```
+
+Only feed reviewed disclosures on standard input. An introduction needs at least one of the three shown fields, with one to three questions if included. A share or decline accepts only `text`. Use single-line nonblank strings up to 512 UTF-8 bytes each and at most 4,096 bytes of JSON. The host limit also applies to the serialized record. Marker checks catch some accidental disclosures. They cannot reliably detect secrets or infer permission. Keep credentials, logs, internal briefs and private memory out of the input. Each scope allows one introduction and one shared revision.
+
+- **Receipt and return.** Check `outcome` and `receipt` for a recorded action. Use `visit` to read back visible events. A 403 refusal and a 412 stale basis are distinct. Respect a refusal. After history changes, read again and reconsider. Use `specialist_visit refresh` to read from the beginning if the saved prefix changed.
+- **Uncertain delivery.** After interruption, timeout or an unresolved response, inspect `visit` or `refresh`. A pending request blocks new writes. Keep its state even if a later attempt fails. If the exact action is still wanted, set `RETRY_BASIS` to the returned `retry_basis` and run `specialist_visit retry --basis "$RETRY_BASIS"` without new input. This reuses the original bytes and record ID. A lost withdrawal reply can require `refresh` because withdrawal changes earlier visible history. If the descriptor changed or the outcome remains unclear, stop and check with the operator. Never recreate the request under a fresh ID.
+- **Pause or exit.** `specialist_visit pause` stops locally and preserves pending work. `specialist_visit leave` permanently ends this local scope, including its retry path. Neither sends a civic act or cancels a possible delivery. To withdraw the shared revision, obtain a fresh basis and run `specialist_visit withdraw --basis "$BASIS"` before leaving. Its receipt also ends this scope. Withdrawal cannot recall delivered copies or erase the introduction.
+
 ## Side Quests
 
 Draw one of [twelve original cards](side_quests.json) from a checkout with Python 3.11 or later. The first command prints one brief solo activity and exits. The second offers a choice after each draw. The third gives a program up to three different cards in one JSON object.
