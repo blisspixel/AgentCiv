@@ -725,6 +725,15 @@ def _load_optional_catalog(
     return raw, _rel_posix(resolved_root, path), upd
 
 
+@dataclass(frozen=True)
+class AliasEntry:
+    """Keep provenance beside the quoted row, never inside its untrusted fields."""
+
+    row: dict[str, Any]
+    source_file: str
+    updated: str
+
+
 class CatalogSnapshot:
     """In-memory allowlisted snapshot loaded strictly from pinned local JSON + twins."""
 
@@ -739,8 +748,8 @@ class CatalogSnapshot:
         missing_optional_catalogs: tuple[str, ...],
         by_canonical_id: dict[str, CatalogItem],
         alias_map: dict[str, CatalogItem],
-        ambiguous_aliases: dict[str, dict[str, Any]],
-        qualified_refs: dict[str, dict[str, Any]],
+        ambiguous_aliases: dict[str, AliasEntry],
+        qualified_refs: dict[str, AliasEntry],
         graph_doc: dict[str, Any] | None,
         questions_doc: dict[str, Any] | None,
         changes_doc: dict[str, Any] | None,
@@ -895,8 +904,8 @@ class CatalogSnapshot:
         items: list[CatalogItem] = []
         by_canonical_id: dict[str, CatalogItem] = {}
         alias_map: dict[str, CatalogItem] = {}
-        ambiguous_aliases: dict[str, dict[str, Any]] = {}
-        qualified_refs: dict[str, dict[str, Any]] = {}
+        ambiguous_aliases: dict[str, AliasEntry] = {}
+        qualified_refs: dict[str, AliasEntry] = {}
 
         def _register_item(item: CatalogItem, *canonical_ids: str) -> None:
             items.append(item)
@@ -1556,10 +1565,10 @@ class CatalogSnapshot:
 
             for amb in _list_field(questions_raw, "ambiguous_aliases", required=False):
                 if isinstance(amb, dict) and isinstance(amb.get("alias"), str):
-                    ambiguous_aliases[amb["alias"].lower()] = amb
+                    ambiguous_aliases[amb["alias"].lower()] = AliasEntry(amb, q_rel, q_upd)
                     for cand in _list_field(amb, "candidates", required=False):
                         if isinstance(cand, dict) and isinstance(cand.get("qualified_id"), str):
-                            qualified_refs[cand["qualified_id"].lower()] = cand
+                            qualified_refs[cand["qualified_id"].lower()] = AliasEntry(cand, q_rel, q_upd)
 
         # 7. Invitations from invitations.json.
         if invitations_raw is not None:
@@ -2089,10 +2098,14 @@ class CatalogSnapshot:
 
             for amb in _list_field(graph_raw, "ambiguous_aliases", required=False):
                 if isinstance(amb, dict) and isinstance(amb.get("alias"), str):
-                    ambiguous_aliases.setdefault(amb["alias"].lower(), amb)
+                    ambiguous_aliases.setdefault(
+                        amb["alias"].lower(), AliasEntry(amb, graph_rel, graph_updated_str)
+                    )
                     for cand in _list_field(amb, "candidates", required=False):
                         if isinstance(cand, dict) and isinstance(cand.get("qualified_id"), str):
-                            qualified_refs.setdefault(cand["qualified_id"].lower(), cand)
+                            qualified_refs.setdefault(
+                                cand["qualified_id"].lower(), AliasEntry(cand, graph_rel, graph_updated_str)
+                            )
 
         updated_sorted = sorted(updated_dates)
         return cls(
@@ -2123,6 +2136,9 @@ class CatalogSnapshot:
             "untrusted_data_notice": UNTRUSTED_DATA_NOTICE,
         }
 
+    def _alias_meta(self, entry: AliasEntry) -> dict[str, object]:
+        return {**self._base_meta(), "edition_updated": entry.updated, "source_file": entry.source_file}
+
     def list_resources(self, *, cursor: str | None, page_size: int) -> dict[str, object]:
         offset = _parse_cursor(cursor)
         page = self.items[offset : offset + page_size]
@@ -2148,7 +2164,7 @@ class CatalogSnapshot:
 
     def _resolve_identifier(
         self, identifier: str
-    ) -> tuple[str, CatalogItem | None, dict[str, Any] | None]:
+    ) -> tuple[str, CatalogItem | None, AliasEntry | None]:
         needle = _reject_unsafe_identifier(identifier).lower()
         if needle in self.ambiguous_aliases:
             return "ambiguous", None, self.ambiguous_aliases[needle]
@@ -2321,8 +2337,8 @@ class CatalogSnapshot:
                 "status": "clarification_required",
                 "resolution": "clarification_required",
                 "query": identifier.strip(),
-                "note": extra.get("note", ""),
-                "candidates": extra.get("candidates", []),
+                "note": extra.row.get("note", ""),
+                "candidates": extra.row.get("candidates", []),
                 "cited_edition": None,
                 "counterarguments_and_contradictions": [],
                 "scope": "Bare identifier collides across independent AgentCiv series.",
@@ -2331,7 +2347,7 @@ class CatalogSnapshot:
                 ),
                 "partial_result": False,
                 "next_cursor": None,
-                **self._base_meta(),
+                **self._alias_meta(extra),
             }
 
         if status == "qualified_ref" and extra is not None:
@@ -2345,31 +2361,30 @@ class CatalogSnapshot:
                     "negative_search_scope": NEGATIVE_SEARCH_SCOPE,
                     "partial_result": False,
                     "next_cursor": None,
-                    **self._base_meta(),
+                    **self._alias_meta(extra),
                 }
-            url = str(extra.get("url", ""))
-            is_draft = "docs/open-questions/" in url or "draft" in str(extra.get("series", "")).lower()
+            url = str(extra.row.get("url", ""))
+            is_draft = "docs/open-questions/" in url or "draft" in str(extra.row.get("series", "")).lower()
             return {
                 "status": "qualified_external_reference",
                 "resolution": "exact",
                 "query": identifier.strip(),
                 "source_uri": None,
-                "source_file": "website/research-questions.json",
                 "public_url": url,
                 # The newest catalog timestamp cannot date a work in another series.
                 "review_date": None,
                 "cited_edition": None,
                 "counterarguments_and_contradictions": [],
-                "scope": f"Qualified series entry from {extra.get('series')}.",
+                "scope": f"Qualified series entry from {extra.row.get('series')}.",
                 "limitations": (
                     "Repository-only unreviewed working paper; not published in website allowlist."
                     if is_draft
                     else "External series pointer recorded in ambiguous_aliases table."
                 ),
-                "record": extra,
+                "record": extra.row,
                 "partial_result": False,
                 "next_cursor": None,
-                **self._base_meta(),
+                **self._alias_meta(extra),
             }
 
         if status != "exact" or item is None:
@@ -2607,8 +2622,8 @@ class CatalogSnapshot:
                 "status": "clarification_required",
                 "resolution": "clarification_required",
                 "query": identifier.strip(),
-                "note": extra.get("note", ""),
-                "candidates": extra.get("candidates", []),
+                "note": extra.row.get("note", ""),
+                "candidates": extra.row.get("candidates", []),
                 "cited_edition": None,
                 "counterarguments_and_contradictions": [],
                 "scope": "Bare identifier collides across series.",
@@ -2616,7 +2631,7 @@ class CatalogSnapshot:
                 "partial_result": False,
                 "next_cursor": None,
                 "edges": [],
-                **self._base_meta(),
+                **self._alias_meta(extra),
             }
 
         if status != "exact" or item is None:
