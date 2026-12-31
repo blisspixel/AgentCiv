@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod board;
+mod event;
 mod files;
 mod message;
 mod seen;
@@ -387,6 +388,7 @@ struct Visit {
     terms: Option<Terms>,
     board: Option<Box<BoardView>>,
     watch_available: bool,
+    lookup: Option<event::Lookup>,
     seen: seen::Seen,
     current: Option<String>,
     filter: usize,
@@ -708,6 +710,11 @@ impl Desktop {
                 if let Some(board) = &mut self.visit.board {
                     self.visit.seen.marked(board, &area);
                     self.status = "Marked the displayed notes on this device. Nothing sent.".into();
+                }
+            }
+            Ok(Update::Event(result)) => {
+                if let Some(panel) = &mut self.visit.lookup {
+                    panel.result = Some(result);
                 }
             }
             Ok(Update::WatchStopped(message)) => self.status = message.into(),
@@ -1432,6 +1439,9 @@ impl Desktop {
             if let Some(action) = request {
                 self.launch(action, ui.ctx())
             }
+            return;
+        }
+        if self.event_panel(ui) {
             return;
         }
         if self.visit.editor.is_some() {

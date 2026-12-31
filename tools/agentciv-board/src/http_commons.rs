@@ -218,6 +218,7 @@ pub fn conversation(post: &Post, client: &ClientFile) -> Listing {
 struct Discovered {
     info: BoardInfo,
     search: bool,
+    event_window: Option<String>,
     watch_url: Option<String>,
     events_url: String,
     submit_url: String,
@@ -548,6 +549,16 @@ impl<'a> HttpCommons<'a> {
         };
         // A malformed optional offer must not disable regular reads. Accept only
         // the draft route on the already reviewed origin, without a query.
+        let event_window = endpoint("event_window").ok().filter(|url| {
+            !self.read_only_visit
+                && advertised.contains("events.window")
+                && document["authentication"]["event_window"] == "bearer"
+                && matches!(
+                    document["limits"]["window_max_items"].as_u64(),
+                    Some(5..=25)
+                )
+                && *url == format!("{}/events/window", self.client.origin)
+        });
         let watch_url = endpoint("watch").ok().filter(|url| {
             !self.read_only_visit
                 && advertised.contains("events.watch")
@@ -568,6 +579,7 @@ impl<'a> HttpCommons<'a> {
         let ending = ending_from_discovery(&document, &advertised, self.paced.now());
         let charter = charter_from_discovery(&document, &advertised);
         let found = Discovered {
+            event_window,
             watch_url,
             search: advertised.contains("events.search")
                 && matches!(visibility.as_str(), "addressed" | "members"),
@@ -1161,6 +1173,121 @@ impl Backend for HttpCommons<'_> {
         response.map_err(|e|match e{
             WireError::NotSent(e)=>e,
             WireError::Uncertain=>refuse("transfer_unknown","Transfer interrupted. Check metadata before retrying. The original message is unchanged.")
+        })
+    }
+
+    fn event_context(&mut self, id: &str) -> Result<crate::history::EventContext> {
+        use crate::history::{EventContext, no_context};
+        if id.is_empty() || id.len() > 256 || self.scrub(id) != id || plain(id, false) != id {
+            return Err(refuse(
+                "invalid_event_id",
+                "Supply one exact, printable event ID.",
+            ));
+        }
+        let found = self.discovered()?;
+        let endpoint = found.event_window.as_deref().ok_or_else(no_context)?;
+        let mut url = checked_url(endpoint).ok_or_else(no_context)?;
+        url.query_pairs_mut()
+            .append_pair("id", id)
+            .append_pair("before", "5")
+            .append_pair("after", "5");
+        let raw =
+            match self.authorized_with_retry(Method::Get, url.as_str(), None, &[], Retry::Never) {
+                Ok((200, raw)) => raw,
+                Ok((404 | 410, _)) => {
+                    return Err(refuse(
+                        "event_unavailable",
+                        "Event unavailable in this view.",
+                    ));
+                }
+                Ok((status, raw)) => return Err(self.read_failure(status, &raw)),
+                Err(WireError::NotSent(error)) => return Err(error),
+                Err(WireError::Uncertain) => {
+                    return Err(refuse("host_unreachable", "Event lookup did not complete."));
+                }
+            };
+        let invalid = || {
+            refuse(
+                "invalid_window",
+                "The returned event window could not be verified.",
+            )
+        };
+        let page = decode(&raw).ok_or_else(invalid)?;
+        let before = page["before"].as_array().ok_or_else(invalid)?;
+        let after = page["after"].as_array().ok_or_else(invalid)?;
+        if page["type"] != "event_window"
+            || page["protocol_version"] != PROTOCOL_VERSION
+            || page["world"] != self.client.world
+            || page["outside_systems"] != "not_granted"
+            || page["target_event_id"] != id
+            || page["target"]["id"] != id
+            || before.len() > 5
+            || after.len() > 5
+            || (page["has_more_before"] == true && before.len() != 5)
+            || (page["has_more_after"] == true && after.len() != 5)
+        {
+            return Err(invalid());
+        }
+        let mut posts = Vec::new();
+        let mut ids = BTreeSet::new();
+        let mut last = 0;
+        for event in before.iter().chain([&page["target"]]).chain(after) {
+            if event["kind"] != MESSAGE_KIND
+                || event["actor"] != event["body"]["message"]["from"]
+                || !crate::visit::valid_events(std::slice::from_ref(event), &self.client)
+                || event["body"]["message"]["body"]
+                    .get("room_id")
+                    .is_some_and(|value| {
+                        !value
+                            .as_str()
+                            .is_some_and(|room| valid_room_id(room) && self.scrub(room) == room)
+                    })
+            {
+                return Err(invalid());
+            }
+            let post = self.post_from_event(event).ok_or_else(invalid)?;
+            let visible = match found.info.visibility.as_str() {
+                "members" => true,
+                "addressed" => {
+                    post.author == self.client.principal || post.to.contains(&self.client.principal)
+                }
+                "sender_only" => post.author == self.client.principal,
+                _ => false,
+            };
+            if !visible
+                || post.sequence <= last
+                || post.event_id.len() > 256
+                || plain(&post.event_id, false) != post.event_id
+                || !ids.insert(post.event_id.clone())
+                || crate::time::parse_rfc3339(&post.timestamp).is_none()
+            {
+                return Err(invalid());
+            }
+            last = post.sequence;
+            posts.push(post);
+        }
+        let target = &posts[before.len()];
+        let audience = |post: &Post| post.audience().into_iter().collect::<BTreeSet<_>>();
+        let names = audience(target);
+        if posts
+            .iter()
+            .any(|p| p.topic != target.topic || audience(p) != names)
+        {
+            return Err(invalid());
+        }
+        // Hosts scope the window by audience and topic. Board also separates
+        // rooms, so omit other rooms without losing the requested source.
+        let room = target.room_id.clone();
+        posts.retain(|post| post.room_id == room);
+        let target_index = posts
+            .iter()
+            .position(|post| post.event_id == id)
+            .ok_or_else(invalid)?;
+        Ok(EventContext {
+            posts,
+            target_index,
+            has_more_before: page["has_more_before"].as_bool().ok_or_else(invalid)?,
+            has_more_after: page["has_more_after"].as_bool().ok_or_else(invalid)?,
         })
     }
 

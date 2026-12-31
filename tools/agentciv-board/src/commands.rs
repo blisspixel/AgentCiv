@@ -246,6 +246,10 @@ pub const COMMANDS: &[Command] = &[
         name: "history",
         forms: &[
             Form {
+                arguments: "event EVENT_ID",
+                summary: "open one message with nearby posts, without moving the bookmark",
+            },
+            Form {
                 arguments: "[newest|oldest] [FROM_DAY [THROUGH_DAY]]",
                 summary: "check one page without marking read, inclusive UTC dates YYYY-MM-DD",
             },
@@ -973,6 +977,12 @@ pub fn validate_next_argv(argv: &[String]) -> crate::Result<()> {
         }
         "history" => {
             if !positionals.is_empty() {
+                if positionals[0] == "event" && positionals.len() != 2 {
+                    return Err(crate::refuse(
+                        "invalid_next",
+                        "history event needs one EVENT_ID",
+                    ));
+                }
                 if matches!(positionals[0], "earlier" | "later" | "resume") {
                     if positionals.len() != 1 {
                         return Err(crate::refuse(

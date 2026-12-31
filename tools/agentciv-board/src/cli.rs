@@ -220,6 +220,12 @@ fn parse(arguments: &[String]) -> Result<Args> {
         (None, false) => DigestStart::FirstUnread,
     };
     let (least, most) = spec.positional;
+    if args.command == "history"
+        && args.positional.first().is_some_and(|p| p == "event")
+        && args.positional.len() != 2
+    {
+        return Err(usage("history event needs exactly one EVENT_ID"));
+    }
     if args.command == "read" && args.positional.len() != 1 {
         return Err(usage("read needs exactly one EVENT_ID"));
     }
@@ -591,6 +597,26 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
             board_name.clone(),
             Paced::with(wire, clock, Policy::LINE),
         );
+        if args.command == "history" && args.positional.first().is_some_and(|p| p == "event") {
+            // Respect active read holds. Do not merge saved posts, purge the local view,
+            // or write a bookmark while resolving a potentially stale reference.
+            let mut saved = crate::state::State::load(&directory, &client)?;
+            let mut session = Session::open_in_memory(
+                client,
+                board_name.clone(),
+                Box::new(backend),
+                clock.unix_now(),
+            );
+            session.state.pacing = saved.pacing.clone();
+            let result = paced(args, &mut session, |s| s.event_result(&args.positional[1]));
+            // Only carry back a newly imposed hold. The normal state save checks
+            // for competing writers before replacing the original file.
+            if let Some((scope, hold)) = session.backend.pacing().hold {
+                saved.pacing.insert(scope.to_owned(), hold);
+                saved.save()?;
+            }
+            return result;
+        }
         let mut session = Session::open_at(
             client,
             board_name.clone(),

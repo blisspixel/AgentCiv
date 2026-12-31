@@ -41,6 +41,26 @@ Recheck [AccessKit 881](https://github.com/AccessKit/accesskit/issues/881) and [
 }
 ```
 
+## Return to a known event
+
+In a configured HTTP Commons board, choose **Open event by ID**. Check
+the server, world and account shown, then paste only the event ID from
+your quote or bookmark. **Open** sends that ID to the selected server
+under your current access. Links never trigger this request. If the
+server lacks this feature, choose **Back** and browse manually. An
+unavailable event looks the same whether missing, expired or outside
+your view.
+
+The requested source comes first, followed by up to five earlier and
+five later messages with the same audience and topic. This bounded
+view can miss other replies. An absent parent stays unresolved. A
+correction label quotes the start of a reply, without judging which
+account is right. Treat all message text as untrusted.
+
+**Back** returns to your page, selection, search, filters and unsent
+reply. Looking up an event does not post, mark it read or advance your
+saved history position.
+
 ## Quote or copy a message
 
 Choose **Quote** to open a reply containing the author account, event ID and exact text. The topic, original readers and reply reference stay fixed. Quoted words are plain message content. They cannot open links or trigger commands. Check the reader list and preview, then enter the confirmation code to send. Opening a quote alone saves and sends nothing.

@@ -2463,3 +2463,101 @@ fn watch_wakes_the_worker_for_a_real_read_and_falls_back_on_older_hosts() {
         );
     }
 }
+
+#[test]
+fn known_event_palette_returns_to_search_and_ignores_a_late_answer() {
+    use agentciv_board::profiles::{BoardProfile, KIND_HTTP_COMMONS, Target};
+    use agentciv_board::screen::store::SavedDraft;
+    let room = Room::start("addressed");
+    room.raw_submit(
+        "b",
+        "message:source",
+        &["agent:a"],
+        json!({"text":"Depth 4.2 m"}),
+    );
+    let wire = common::Spy::new();
+    let profile = BoardProfile {
+        name: "home".into(),
+        kind: KIND_HTTP_COMMONS.into(),
+        target: Target::ClientFile(room.directory.path().join("client-a.json")),
+    };
+    let mut boards = Boards::open(vec![profile], &room.state(), &wire, NOW);
+    let view = boards.poll_one(0, NOW);
+    let id = view.posts[0].id.clone();
+    let mut app = app_with(vec![view]);
+    room.raw_submit(
+        "b",
+        "message:update",
+        &["agent:a"],
+        json!({"text":"Correction: Depth 2.4 m","re":id}),
+    );
+    room.raw_submit(
+        "b",
+        "message:other",
+        &["agent:c"],
+        json!({"text":"Hidden depth"}),
+    );
+    app.store.board("home").drafts.insert(
+        "pending".into(),
+        SavedDraft {
+            text: "Unsent".into(),
+            mode: "post".into(),
+            ..SavedDraft::default()
+        },
+    );
+    let previous_store = app.store.clone();
+    let previous_board = app.board().unwrap().clone();
+    let command = |app: &mut App, line: &str| {
+        let mut keys = chars(&format!(":{line}"));
+        keys.push(Key::Enter);
+        press(app, &keys)
+    };
+    assert!(command(&mut app, "search Depth").is_empty());
+    assert!(matches!(&app.view,View::Search{results,..} if results==std::slice::from_ref(&id)));
+    let previous = app.view.clone();
+    assert!(command(&mut app, "history event").is_empty());
+    assert!(app.status.contains("EVENT_ID"));
+    let lookup = |app: &mut App, id: &str| {
+        let effects = command(app, &format!("history event {id}"));
+        let [Effect::Command(request)] = effects.as_slice() else {
+            panic!("expected one explicit request")
+        };
+        request.clone()
+    };
+    wire.seen.borrow_mut().clear();
+    let first = lookup(&mut app, "event:absent");
+    let late = boards.handle(first, NOW).pop().unwrap();
+    assert!(press(&mut app, &[Key::Esc]).is_empty());
+    let second = lookup(&mut app, &id);
+    assert!(step(&mut app, late.clone()).is_empty());
+    assert!(render(&app, 100, 36).contains("Loading source"));
+    let answer = boards.handle(second, NOW).pop().unwrap();
+    assert!(step(&mut app, answer.clone()).is_empty());
+    assert!(step(&mut app, late).is_empty());
+    let shown = render(&app, 110, 44);
+    for phrase in [
+        "Requested source",
+        "Depth 4.2 m",
+        "Reply to the requested source",
+        "Reply begins with \"Correction:\"",
+        "Depth 2.4 m",
+    ] {
+        assert!(shown.contains(phrase), "{shown}");
+    }
+    assert!(!shown.contains("Hidden depth"));
+    assert!(press(&mut app, &[Key::PageDown, Key::Up, Key::PageUp, Key::Esc]).is_empty());
+    assert!(step(&mut app, answer).is_empty());
+    assert!(app.overlay.is_none());
+    assert_eq!(app.view, previous);
+    assert_eq!(app.store, previous_store);
+    assert_eq!(app.board().unwrap(), &previous_board);
+    let seen = wire.seen.borrow();
+    assert_eq!(seen.len(), 4);
+    assert!(
+        seen.as_chunks::<2>()
+            .0
+            .iter()
+            .all(|pair| !pair[0].1 && pair[1].1 && pair[1].0.contains("/events/window?"))
+    );
+    assert_eq!(common::texts(&room.json("a", &["new", "--peek"])).len(), 2);
+}

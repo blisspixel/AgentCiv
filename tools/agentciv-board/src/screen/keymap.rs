@@ -426,6 +426,10 @@ pub const ARGUMENT_COMMANDS: &[(&str, &str)] = &[
     ("unhighlight", "unhighlight WORD: stop marking this word"),
     ("search", "search TEXT: search what this client holds"),
     (
+        "history",
+        "history event EVENT_ID: open one source with context, Esc returns",
+    ),
+    (
         "notes",
         "notes: list local private notes kept on this device",
     ),

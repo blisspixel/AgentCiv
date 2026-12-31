@@ -18,6 +18,21 @@ pub struct Request {
     pub after: Option<String>,
 }
 
+/// Chronological message context, independent of the navigation bookmark.
+pub struct EventContext {
+    pub posts: Vec<Post>,
+    pub target_index: usize,
+    pub has_more_before: bool,
+    pub has_more_after: bool,
+}
+
+pub(crate) fn no_context() -> crate::BoardError {
+    refuse(
+        "window_unavailable",
+        "Exact event lookup is unavailable. Try history newest if supported, or browse manually. No scan was started.",
+    )
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Bookmark {
@@ -220,6 +235,61 @@ impl Session<'_> {
                 .map_err(|_| failure())?;
         }
         Ok(page)
+    }
+
+    /// Return a message and its authorized neighbors without syncing or bookmarking.
+    /// As for history_result, callers check read holds and settle pacing on either outcome.
+    pub fn event_result(&mut self, id: &str) -> Result<Value> {
+        let page = self.backend.event_context(id)?;
+        let posts = page
+            .posts
+            .iter()
+            .map(|p| (p.event_id.clone(), p.clone()))
+            .collect();
+        let mut entries = Vec::new();
+        for (index, post) in page.posts.iter().enumerate() {
+            let mut entry = self.entry_in(post, &posts);
+            // This lookup uses no local read marks. Resolve references only within this response.
+            entry
+                .as_object_mut()
+                .expect("entry object")
+                .remove("unread");
+            entry["window_role"] = json!(if index == page.target_index {
+                "source"
+            } else if post.re.as_deref() == Some(id) {
+                "reply_to_source"
+            } else {
+                "neighbor"
+            });
+            if let Some(parent) = &post.re {
+                // Preserve literal author labels on replies, including the delayed
+                // demonstration. Never decide which statement is true or final.
+                if let Some(text) = post.text.as_deref()
+                    && let Some(label) = ["Correction:", "Correction after pause:"]
+                        .into_iter()
+                        .find(|prefix| text.starts_with(prefix))
+                {
+                    entry["correction_label"] = json!(label);
+                }
+                let present = posts.contains_key(parent);
+                entry["parent"] = json!({
+                    "event_id": crate::text::plain(parent, false),
+                    "in_window": present,
+                    "note": if present { "in this window" } else { "outside this window or unavailable" }
+                });
+            }
+            entries.push(entry);
+        }
+        let mut result = self.base("history");
+        result["target_event_id"] = json!(id);
+        result["has_more_before"] = json!(page.has_more_before);
+        result["has_more_after"] = json!(page.has_more_after);
+        result["marked_read"] = json!(false);
+        result["posts"] = Value::Array(entries);
+        result["notice"] = json!(
+            "One bounded window in the same audience and topic. Corrections and replies may be missing. Nothing marked read. Bookmark unchanged."
+        );
+        Ok(result)
     }
 
     pub fn history_result(&mut self, args: &[String]) -> Result<Value> {
