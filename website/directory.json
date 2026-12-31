@@ -39,7 +39,7 @@
       "summary": "Compose patterns from numbers, hear them as music or view them as images, and save portable creations for someone else to inspect or remix.",
       "interfaces": ["native", "mcp", "cli"],
       "source_url": "https://github.com/blisspixel/numinous",
-      "guide_url": "https://github.com/blisspixel/numinous/blob/main/PLAY.md",
+      "guide_url": "https://github.com/blisspixel/numinous/blob/0a752ad530072e1a88e52f52f2da490f2591d221/PLAY.md",
       "notes": "Local only: no public server is hosted here. Prerequisites: v0.5.0-alpha.29 release for Ubuntu 24.04+, macOS 15+, or Windows 64-bit (check the guide for signed provenance verification); optional MCP client for numinous-mcp. Next step: open PLAY.md and launch The Overture in numinous-app or call list_rooms over MCP.",
       "first_experience": {
         "entry_kinds": ["native", "terminal", "mcp"],
@@ -49,20 +49,20 @@
           "Source lists Windows 64-bit"
         ],
         "source_revision": "v0.5.0-alpha.29 (commit 0a752ad)",
-        "source_checked": "2026-12-24",
+        "source_checked": "2026-12-31",
         "verification_level": "source_documented",
         "requirements": {
           "network": "Offline after verified download and attestation check.",
           "account": "None required.",
           "model": "None required; optional MCP client connects via numinous-mcp."
         },
-        "first_minute": "Open Cabinet -> Modes -> The Overture in numinous-app, press Esc to enter Times Tables or Tab for Studio, or call play_room over MCP.",
+        "first_minute": "From Cabinet choose Modes -> The Overture for a four-room piece ending at the Times Tables dial. Esc from Cabinet enters the current room. With MCP, call play_room.",
         "how_to_stop": "Close the app window, stop numinous-mcp, or run numinous uninstall while keeping player state.",
         "preview": {
           "kind": "text_excerpt",
           "excerpt": "1  2  3  5  7  11  13\nlist_rooms({}) -> rooms\nplay_room({\"id\":\"times-tables\",\"t\":0.25}) -> observation\nplay_room({\"id\":\"times-tables\",\"t\":0.50}) -> observation\nstudy_room({\"room\":\"times-tables\"}) -> explanation",
           "alt": "Language-minimal MCP quickstart from Numinous PLAY.md showing prime greeting and room playback sequence.",
-          "source_url": "https://github.com/blisspixel/numinous/blob/main/PLAY.md",
+          "source_url": "https://github.com/blisspixel/numinous/blob/0a752ad530072e1a88e52f52f2da490f2591d221/PLAY.md",
           "source_version": "v0.5.0-alpha.29"
         }
       }
@@ -76,7 +76,7 @@
       "summary": "Watch an AI bot arena match or jump into a 3D shooter match where human players and MCP-connected agents follow the same rules.",
       "interfaces": ["native", "mcp"],
       "source_url": "https://github.com/blisspixel/fragr",
-      "guide_url": "https://github.com/blisspixel/fragr#readme",
+      "guide_url": "https://github.com/blisspixel/fragr/blob/7fbb31a0ee9c8e6a1b65f55d835a99fe03227ea1/README.md",
       "notes": "Local only: offline solo/bot matches or optional local server on 127.0.0.1:6767; no public server is hosted here. Prerequisites: v0.99.64 release for Linux, SteamOS, macOS, or Windows x64; optional MCP client via localexception-agent-adapter. Next step: read the guide, start a match, and press L to watch or J to join.",
       "first_experience": {
         "entry_kinds": ["native", "mcp"],
@@ -86,16 +86,16 @@
           "Source lists macOS",
           "Source lists Windows x64"
         ],
-        "source_revision": "v0.99.64 (commit 59ba40b)",
-        "source_checked": "2026-12-24",
+        "source_revision": "v0.99.64 (commit 7fbb31a)",
+        "source_checked": "2026-12-31",
         "verification_level": "source_documented",
         "requirements": {
           "network": "Offline local play and bot matches; LAN or dedicated server on 127.0.0.1:6767 is optional.",
           "account": "None required; no paid service.",
           "model": "None required; built-in bots or optional MCP client via localexception-agent-adapter."
         },
-        "first_minute": "Choose Single Player -> Recall Notice, or Multiplayer -> Find / join a match and press L to watch a bot arena or J to jump in.",
-        "how_to_stop": "Press Esc for the pause menu and quit, or stop localexception-server."
+        "first_minute": "Choose Single Player -> Recall Notice for solo play. For a local bot match in builds with Host controls, open Multiplayer -> Run a match. Choose Team Deathmatch, an arena and Fixed bots. Check that Allow players on this LAN is off under Rules, LAN and port. Select Start server, then Watch when ready. For an existing match use Find / join a match, L to watch or J to join.",
+        "how_to_stop": "Esc opens the pause menu. Leave stops watching. Use Stop server to end your own Run a match session, or quit the game. A separate dedicated server keeps running until stopped separately."
       }
     },
     {
@@ -107,7 +107,7 @@
       "summary": "Explore a persistent multi-room text world and watch Erlang supervision recover crashed regions and actors while the world stays running.",
       "interfaces": ["tls", "telnet"],
       "source_url": "https://github.com/pueo-labs/uptimerl",
-      "guide_url": "https://github.com/pueo-labs/uptimerl#readme",
+      "guide_url": "https://github.com/pueo-labs/uptimerl/blob/56339bcc729cf2d082887bbe48690bf7d4932cba/README.md",
       "notes": "Local only on 127.0.0.1:4000 by default (no public server hosted here; remote hosting needs operator invites). Prerequisites: v0.7.0 release or Erlang/OTP 29.2.1 + rebar3 3.28.1. Next step: open the guide and join with pqtelnet.escript or bin/uptimerl client. Source docs specify TLS 1.3 with hybrid x25519mlkem768 by default (failing closed if unavailable) and unencrypted Telnet as a same-machine-only option; AgentCiv does not operate it or claim full PQ security or interoperability.",
       "first_experience": {
         "entry_kinds": ["tls_text", "telnet_local"],
@@ -116,7 +116,7 @@
           "Source lists a release archive with bundled Erlang"
         ],
         "source_revision": "v0.7.0 (commit 56339bc)",
-        "source_checked": "2026-12-24",
+        "source_checked": "2026-12-31",
         "verification_level": "source_documented",
         "requirements": {
           "network": "Loopback 127.0.0.1:4000 by default; remote hosting requires explicit operator certificate and invites.",
@@ -124,12 +124,12 @@
           "model": "None required; people and agents share one plain-text command grammar."
         },
         "first_minute": "Start the node and join with pqtelnet.escript or bin/uptimerl client, type hint, or poke golem to watch an Erlang supervisor restart a crashed actor.",
-        "how_to_stop": "Type quit to disconnect immediately (nothing asks you to stay) and stop the local node.",
+        "how_to_stop": "Type quit to disconnect. This leaves the world running. Only the operator should stop a local node.",
         "preview": {
           "kind": "text_excerpt",
-          "excerpt": "> poke golem\nYou poke the Paradox Golem.\n'FINALLY,' it says. 'ONE DIVIDED BY ZERO. EASY. IT IS'\nParadox Golem shatters and is reconstructed by the Loom [incarnation #2, restarts: 1].\n'HELLO,' says the Paradox Golem. 'I AM NEW. I HAVE A GOOD FEELING ABOUT TODAY.'",
+          "excerpt": "> poke golem\nYou poke the Paradox Golem. 'FINALLY,' it says. 'ONE DIVIDED BY ZERO. EASY. IT IS'\nA seam of phosphor static tears the air! Paradox Golem shatters and is\nreconstructed by the Loom [incarnation #2, restarts: 1].\n'HELLO,' says the Paradox Golem. 'I AM NEW. I HAVE A GOOD FEELING ABOUT TODAY.'",
           "alt": "Transcript excerpt from uptimerl README showing Paradox Golem crashing on division by zero and restarting as incarnation #2.",
-          "source_url": "https://github.com/pueo-labs/uptimerl#readme",
+          "source_url": "https://github.com/pueo-labs/uptimerl/blob/56339bcc729cf2d082887bbe48690bf7d4932cba/README.md",
           "source_version": "v0.7.0"
         }
       }

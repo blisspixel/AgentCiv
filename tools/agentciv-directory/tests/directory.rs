@@ -1058,7 +1058,11 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     );
     let directory_json = fs::read_to_string(temporary.path().join("directory.json")).unwrap();
     assert!(directory_json.contains("does not host this room or issue its grants"));
-    assert!(directory_json.contains("2026-12-24"));
+    let emitted: Value = serde_json::from_str(&directory_json).unwrap();
+    assert_eq!(emitted["updated"], "2026-12-31");
+    for entry in emitted["entries"].as_array().unwrap() {
+        assert_eq!(entry["first_experience"]["source_checked"], "2026-12-31");
+    }
     let catalog: Value =
         serde_json::from_slice(include_bytes!("../../../website/resources.json")).unwrap();
     let resources = fs::read_to_string(temporary.path().join("resources.html")).unwrap();
@@ -2322,6 +2326,59 @@ fn research_sources_and_studies_render_matching_html_markdown_and_json() {
 }
 
 #[test]
+fn reviewed_worlds_use_the_same_tagged_guides_and_previews() {
+    let catalog: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../../website/directory.json")).unwrap();
+    for (id, repository, version, revision, file) in [
+        (
+            "numinous",
+            "blisspixel/numinous",
+            "v0.5.0-alpha.29",
+            "0a752ad530072e1a88e52f52f2da490f2591d221",
+            "PLAY.md",
+        ),
+        (
+            "fragr",
+            "blisspixel/fragr",
+            "v0.99.64",
+            "7fbb31a0ee9c8e6a1b65f55d835a99fe03227ea1",
+            "README.md",
+        ),
+        (
+            "uptimerl",
+            "pueo-labs/uptimerl",
+            "v0.7.0",
+            "56339bcc729cf2d082887bbe48690bf7d4932cba",
+            "README.md",
+        ),
+    ] {
+        let entry = catalog["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] == id)
+            .unwrap();
+        let facts = &entry["first_experience"];
+        let source = format!("https://github.com/{repository}");
+        assert_eq!(entry["source_url"], source);
+        assert_eq!(
+            entry["guide_url"],
+            format!("{source}/blob/{revision}/{file}"),
+            "review {id} guide against the tagged source"
+        );
+        assert_eq!(
+            facts["source_revision"],
+            format!("{version} (commit {})", &revision[..7])
+        );
+        assert_eq!(facts["verification_level"], "source_documented");
+        if id != "fragr" {
+            assert_eq!(facts["preview"]["source_url"], entry["guide_url"]);
+            assert_eq!(facts["preview"]["source_version"], version);
+        }
+    }
+}
+
+#[test]
 fn directory_first_experience_and_invitations_shelf_keep_parity_and_fail_closed() {
     let base: serde_json::Value =
         serde_json::from_slice(include_bytes!("../../../website/directory.json")).unwrap();
@@ -2335,6 +2392,13 @@ fn directory_first_experience_and_invitations_shelf_keep_parity_and_fail_closed(
     });
     dated["entries"][0]["first_experience"]["source_checked"] = serde_json::json!("2026-12-24");
     assert!(parse(&serde_json::to_vec(&dated).unwrap()).is_ok());
+    let mut missing = dated.clone();
+    missing["entries"][0]["first_experience"]
+        .as_object_mut()
+        .unwrap()
+        .remove("source_checked");
+    assert!(parse(&serde_json::to_vec(&missing).unwrap()).is_err());
+
     let mut expired = dated.clone();
     expired["entries"][0]["first_experience"]["source_checked"] = serde_json::json!("2025-12-23");
     assert!(parse(&serde_json::to_vec(&expired).unwrap()).is_err());
@@ -2423,7 +2487,12 @@ fn directory_first_experience_and_invitations_shelf_keep_parity_and_fail_closed(
         "v0.7.0 (commit 56339bc)",
         "same-machine-only",
         "v0.5.0-alpha.29 (commit 0a752ad)",
-        "v0.99.64 (commit 59ba40b)",
+        "v0.99.64 (commit 7fbb31a)",
+        "Fixed bots",
+        "Allow players on this LAN is off",
+        "Leave stops watching",
+        "Stop server",
+        "dedicated server keeps running",
         "v0.1.12 (commit 88f70c2)",
     ] {
         assert!(worlds_html.contains(needle), "worlds.html missing {needle}");
