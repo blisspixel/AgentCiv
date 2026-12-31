@@ -24,12 +24,13 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub const SCREEN_USAGE: &str = "screen: agentciv-board [--state-dir DIR] [--board NAME | --only-board NAME | --demo]\n\
-       [--theme NAME] [--color auto|truecolor|256|16|none] [--layout 1|2|3] [--poll SECONDS]\n\
+       [--theme NAME] [--color auto|truecolor|256|16|none] [--layout 1|2|3] [--poll SECONDS] [--watch]\n\
        [--require-pq-tls] [--reduced-motion] [--screen-reader]\n\
 \n\
   By default the screen reads every board in boards.json and the built-in Town Square.\n\
   --board chooses the starting view. --only-board opens and polls just one listed board.\n\
   --demo opens an offline fictional board with no account, no network and nothing saved.\n\
+  --watch with --only-board asks an advertising host once midway between polls.\n\
   Polling stops when the screen closes.\n\
   --screen-reader prints line commands. With --demo it gives only fictional examples.\n\
   Without a terminal it prints this help and exits with status 2. It never prompts.\n";
@@ -48,6 +49,7 @@ pub struct Options {
     pub color: Option<String>,
     pub layout: Option<u8>,
     pub poll_seconds: Option<u64>,
+    pub watch: bool,
     pub require_pq_tls: bool,
     pub reduced_motion: bool,
     pub screen_reader: bool,
@@ -107,6 +109,7 @@ pub fn parse_options(arguments: &[String]) -> Result<Options, String> {
                 );
             }
             "--demo" => options.demo = true,
+            "--watch" => options.watch = true,
             "--require-pq-tls" => options.require_pq_tls = true,
             "--reduced-motion" => options.reduced_motion = true,
             "--screen-reader" => options.screen_reader = true,
@@ -121,6 +124,9 @@ pub fn parse_options(arguments: &[String]) -> Result<Options, String> {
     }
     if arguments.iter().any(|arg| arg == "--only-board") && options.only_board.is_none() {
         return Err("--only-board needs a board name".to_owned());
+    }
+    if options.watch && options.only_board.is_none() {
+        return Err("--watch requires --only-board NAME".to_owned());
     }
     Ok(options)
 }
@@ -490,12 +496,14 @@ fn run_terminal(options: &Options, directory: &Path) -> std::io::Result<()> {
     let board_directory = directory.to_owned();
     let require_pq = options.require_pq_tls;
     let interval = Duration::from_secs(app.poll_seconds);
+    let watch = options.watch;
     std::thread::spawn(move || {
         let wire = crate::http::HttpWire::default();
         if require_pq && !crate::http::Wire::require_post_quantum(&wire) {
             return;
         }
-        let boards = worker::Boards::open(profiles, &board_directory, &wire, crate::time::now());
+        let boards = worker::Boards::open(profiles, &board_directory, &wire, crate::time::now())
+            .with_watch(watch);
         worker::serve(boards, &orders, &board_events, interval, &crate::time::now);
     });
 
@@ -686,11 +694,18 @@ mod tests {
         .unwrap();
         assert_eq!(options.layout, Some(3));
         assert_eq!(options.poll_seconds, Some(30));
+        assert!(!options.watch);
+        assert!(
+            parse_options(&strings(&["--only-board", "home", "--watch"]))
+                .unwrap()
+                .watch
+        );
         assert!(options.require_pq_tls && options.reduced_motion && options.screen_reader);
         for (bad, why) in [
             (vec!["--color", "rainbow"], "--color"),
             (vec!["--layout", "4"], "--layout"),
             (vec!["--poll", "1"], "--poll"),
+            (vec!["--watch"], "--only-board"),
             (vec!["--json"], "not known"),
             (vec!["--board"], "needs a value"),
         ] {

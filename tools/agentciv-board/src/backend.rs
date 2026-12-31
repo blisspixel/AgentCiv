@@ -322,6 +322,15 @@ pub trait Backend {
     fn automatic_post_retry(&self) -> bool {
         true
     }
+    /// True only after discovery validated an optional wakeup endpoint.
+    fn watch_available(&self) -> bool {
+        false
+    }
+    /// Wait for a hint once, authenticated when supported. A true result requests
+    /// a normal read. Never advance any cursor from a hint. Observe read pacing.
+    fn watch_once(&mut self, _after_seq: i64) -> Result<bool> {
+        Ok(false)
+    }
     fn offers_search(&self) -> bool {
         false
     }

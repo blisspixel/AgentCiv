@@ -218,6 +218,7 @@ pub fn conversation(post: &Post, client: &ClientFile) -> Listing {
 struct Discovered {
     info: BoardInfo,
     search: bool,
+    watch_url: Option<String>,
     events_url: String,
     submit_url: String,
     rooms_url: Option<String>,
@@ -545,12 +546,29 @@ impl<'a> HttpCommons<'a> {
         } else {
             None
         };
+        // A malformed optional offer must not disable regular reads. Accept only
+        // the draft route on the already reviewed origin, without a query.
+        let watch_url = endpoint("watch").ok().filter(|url| {
+            !self.read_only_visit
+                && advertised.contains("events.watch")
+                && document["authentication"]["watch"] == "bearer"
+                && matches!(
+                    document["limits"]["watch_max_wait_seconds"].as_u64(),
+                    Some(1..=60)
+                )
+                && matches!(
+                    document["limits"]["watch_max_per_principal"].as_u64(),
+                    Some(1..=16)
+                )
+                && *url == format!("{}/watch", self.client.origin)
+        });
         let signature = offer(&document);
         let credential = self.credential(signature.as_ref());
         let oversight = self.oversight_from_discovery(&document, &advertised);
         let ending = ending_from_discovery(&document, &advertised, self.paced.now());
         let charter = charter_from_discovery(&document, &advertised);
         let found = Discovered {
+            watch_url,
             search: advertised.contains("events.search")
                 && matches!(visibility.as_str(), "addressed" | "members"),
             signature,
@@ -631,6 +649,17 @@ impl<'a> HttpCommons<'a> {
         body: Option<&[u8]>,
         headers: &[(&str, &str)],
     ) -> std::result::Result<(u16, Vec<u8>), WireError> {
+        self.authorized_with_retry(method, url, body, headers, Retry::Safe)
+    }
+
+    fn authorized_with_retry(
+        &mut self,
+        method: Method,
+        url: &str,
+        body: Option<&[u8]>,
+        headers: &[(&str, &str)],
+        retry: Retry,
+    ) -> std::result::Result<(u16, Vec<u8>), WireError> {
         if self.read_only_visit && (method != Method::Get || body.is_some()) {
             return Err(WireError::NotSent(refuse(
                 "read_only_visit",
@@ -650,7 +679,7 @@ impl<'a> HttpCommons<'a> {
             if method == Method::Post && (self.single_attempt || found.terms_revision.is_some()) {
                 Retry::Never
             } else {
-                Retry::Safe
+                retry
             };
         let Some(offer) = self.signer(&found).map_err(WireError::NotSent)? else {
             return self
@@ -947,6 +976,46 @@ impl Backend for HttpCommons<'_> {
 
     fn discover(&mut self) -> Result<BoardInfo> {
         self.discovered().map(|found| found.info)
+    }
+
+    fn watch_available(&self) -> bool {
+        self.discovered
+            .as_ref()
+            .is_some_and(|d| d.watch_url.is_some())
+    }
+
+    fn watch_once(&mut self, after_seq: i64) -> Result<bool> {
+        const MAX_SEQUENCE: i64 = 9_007_199_254_740_991;
+        let Some(endpoint) = self.discovered.as_ref().and_then(|d| d.watch_url.as_ref()) else {
+            return Ok(false);
+        };
+        if !(0..MAX_SEQUENCE).contains(&after_seq) {
+            return Ok(false);
+        }
+        let url = format!("{endpoint}?after_seq={after_seq}&wait_seconds=1");
+        let raw = match self.authorized_with_retry(Method::Get, &url, None, &[], Retry::Never) {
+            Ok((200, body)) => body,
+            Ok((status, body)) => return Err(self.read_failure(status, &body)),
+            Err(WireError::NotSent(error)) => return Err(error),
+            Err(WireError::Uncertain) => {
+                return Err(refuse(
+                    "watch_failed",
+                    "The watch request did not complete.",
+                ));
+            }
+        };
+        let Some(hint) = decode(&raw) else {
+            return Ok(false);
+        };
+        Ok(hint["type"] == "watch_wakeup"
+            && hint["protocol_version"] == PROTOCOL_VERSION
+            && hint["world"].as_str() == Some(self.client.world.as_str())
+            && hint["hint_only"] == true
+            && hint["outside_systems"] == "not_granted"
+            && hint["changed"] == true
+            && hint["latest_visible_seq"]
+                .as_i64()
+                .is_some_and(|n| n > after_seq && n <= MAX_SEQUENCE))
     }
 
     fn offers_search(&self) -> bool {
@@ -2036,5 +2105,77 @@ mod tests {
         let info = backend.discover().unwrap();
         assert!(!info.capabilities.persistent_rooms);
         assert_eq!(backend.list_rooms().unwrap_err().code, "rooms_unavailable");
+    }
+
+    fn watch_descriptor() -> Value {
+        let (_, body) = discovery("civ:x", &["events.watch"]);
+        let mut doc: Value = serde_json::from_str(&body).unwrap();
+        doc["endpoints"]["watch"] = json!("https://board.example/watch");
+        doc["authentication"]["watch"] = json!("bearer");
+        doc["limits"] = json!({"watch_max_wait_seconds": 5, "watch_max_per_principal": 1});
+        doc
+    }
+
+    #[test]
+    fn watch_needs_an_explicit_complete_local_offer() {
+        for (path, value) in [
+            ("/endpoints/watch", json!("https://other.example/watch")),
+            ("/endpoints/watch", json!("https://board.example/submit")),
+            ("/endpoints/watch", json!("https://board.example/watch?x=1")),
+            ("/authentication/watch", Value::Null),
+            ("/capabilities", json!([])),
+            ("/limits/watch_max_wait_seconds", json!(0)),
+            ("/limits/watch_max_per_principal", json!(17)),
+        ] {
+            let mut doc = watch_descriptor();
+            *doc.pointer_mut(path).unwrap() = value;
+            let wire = Answers(RefCell::new(vec![(200, doc.to_string())]));
+            let mut board = HttpCommons::new(client(), None, &wire);
+            assert!(!board.watch_once(1).unwrap());
+            board.discover().unwrap();
+            assert!(!board.watch_available());
+            assert!(!board.watch_once(1).unwrap());
+        }
+        let wire = Answers(RefCell::new(vec![(200, watch_descriptor().to_string())]));
+        let mut visit = HttpCommons::for_visit(client(), &wire);
+        visit.discover().unwrap();
+        assert!(!visit.watch_available());
+    }
+
+    #[test]
+    fn watch_accepts_only_a_strictly_new_visible_hint_and_honours_a_hold() {
+        let hint = json!({"type":"watch_wakeup", "world":"civ:x", "protocol_version":PROTOCOL_VERSION,
+            "hint_only":true, "outside_systems":"not_granted", "changed":true,"latest_visible_seq":2});
+        let wire = Answers(RefCell::new(vec![(200, watch_descriptor().to_string())]));
+        let mut board = HttpCommons::new(client(), None, &wire);
+        board.discover().unwrap();
+        assert!(board.watch_available());
+        assert!(!board.watch_once(-1).unwrap());
+        for (key, value) in [
+            ("world", json!("civ:other")),
+            ("type", json!("event_page")),
+            ("protocol_version", json!("future")),
+            ("hint_only", json!(false)),
+            ("outside_systems", json!("granted")),
+            ("latest_visible_seq", json!(1)),
+            ("latest_visible_seq", json!(9_007_199_254_740_992_u64)),
+            ("changed", json!(false)),
+        ] {
+            let mut bad = hint.clone();
+            bad[key] = value;
+            wire.0.borrow_mut().push((200, bad.to_string()));
+            assert!(!board.watch_once(1).unwrap());
+        }
+        wire.0.borrow_mut().extend([
+            (200, "{".to_owned()),
+            (200, hint.to_string()),
+            (403, "{}".to_owned()),
+            (429, "{}".to_owned()),
+        ]);
+        assert!(!board.watch_once(1).unwrap());
+        assert!(board.watch_once(1).unwrap());
+        assert_eq!(board.watch_once(1).unwrap_err().code, "forbidden");
+        assert!(board.watch_once(1).is_err());
+        assert!(board.pacing().hold.is_some());
     }
 }

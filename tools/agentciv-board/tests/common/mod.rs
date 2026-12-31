@@ -132,6 +132,19 @@ impl Room {
                 "max_account_bytes":2000000,"max_total_bytes":2000000,"min_free_bytes":0});
             std::fs::write(&config_path, value.to_string()).unwrap();
         }
+        Self::start_configured(directory, config_path)
+    }
+
+    pub fn start_watching() -> Self {
+        let (directory, config_path) = Self::host_config("addressed", &[]);
+        let mut value: Value =
+            serde_json::from_slice(&std::fs::read(&config_path).unwrap()).unwrap();
+        value["resources"] = json!({"watch": true, "watch_max_wait_seconds": 1});
+        std::fs::write(&config_path, value.to_string()).unwrap();
+        Self::start_configured(directory, config_path)
+    }
+
+    fn start_configured(directory: TempDir, config_path: PathBuf) -> Self {
         let config = load_config(&config_path).unwrap();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
