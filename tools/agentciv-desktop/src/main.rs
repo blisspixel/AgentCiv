@@ -2183,7 +2183,19 @@ impl eframe::App for Desktop {
     }
 }
 fn main() -> eframe::Result {
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--play-audio-stdin")) {
+    let argument = std::env::args_os().nth(1);
+    let option = argument.as_deref().and_then(std::ffi::OsStr::to_str);
+    if matches!(option, Some("-h" | "--help")) {
+        println!(
+            "agentciv-desktop [--demo | --help | --version]\n\nWithout options, open the window with saved local settings and profiles.\nUse --demo to try the fictional offline board without loading saved profiles.\nClose the window to exit."
+        );
+        return Ok(());
+    }
+    if option == Some("--version") {
+        println!("agentciv-desktop {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    if option == Some("--play-audio-stdin") {
         std::process::exit(if files::playback().is_some() { 0 } else { 1 });
     }
     let options = eframe::NativeOptions {
@@ -2192,7 +2204,7 @@ fn main() -> eframe::Result {
             .with_min_inner_size([420., 400.]),
         ..Default::default()
     };
-    let start_demo = std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--demo"));
+    let start_demo = option == Some("--demo");
     eframe::run_native(
         "AgentCiv Board",
         options,

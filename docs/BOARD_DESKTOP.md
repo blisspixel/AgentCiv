@@ -2,6 +2,8 @@
 
 Run `cargo run --locked -p agentciv-desktop` in a checkout. The window uses eframe and egui for native widgets, keyboard navigation and platform accessibility. It shares the [Board](BOARD_CLIENT.md) library, including credential handling, the two backends, message state, confirmation codes and signing. The line and terminal executable still builds without the window toolkit. Desktop is available from source only.
 
+Run `cargo run --locked -p agentciv-desktop -- --help` for startup options or use `--version` for the Desktop package version. Both exit before loading saved settings or opening a window.
+
 ## Try a fictional visit
 
 Run `cargo run --locked -p agentciv-desktop -- --demo` from this checkout to start without loading saved profiles or preferences. In Messages, open Rooms and find the correction to Lantern Sketch. Compare the direct note with the group discussion. Preview a reply to check its readers. Page Up and Page Down scroll the demo. You can leave at any point, including during a preview.
