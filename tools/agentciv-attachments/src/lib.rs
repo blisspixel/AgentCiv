@@ -130,7 +130,7 @@ fn plain_png(data: &[u8]) -> bool {
     false
 }
 pub fn picture(data: &[u8]) -> Option<image::RgbaImage> {
-    use image::{ImageFormat, ImageReader, Limits};
+    use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
     if data.len() as u64 > MAX_IMAGE {
         return None;
     }
@@ -147,11 +147,19 @@ pub fn picture(data: &[u8]) -> Option<image::RgbaImage> {
         r.limits(limits.clone());
         r
     };
-    let (w, h) = reader().into_dimensions().ok()?;
-    if !dimensions(w, h) {
-        return None;
-    }
-    Some(reader().decode().ok()?.into_rgba8())
+    let orientation = {
+        let mut decoder = reader().into_decoder().ok()?;
+        let (w, h) = decoder.dimensions();
+        if !dimensions(w, h) {
+            return None;
+        }
+        decoder.orientation().ok()?
+    };
+    // Keep the reader's allocation checks. Rotate only the bounded RGBA8
+    // raster so a quarter turn needs at most four extra bytes per pixel.
+    let mut raster = DynamicImage::ImageRgba8(reader().decode().ok()?.into_rgba8());
+    raster.apply_orientation(orientation);
+    Some(raster.into_rgba8())
 }
 
 pub fn prepare(path: &Path, limit: u64) -> Option<(Offer, Vec<u8>)> {
@@ -268,6 +276,61 @@ mod tests {
     }
 
     #[test]
+    fn photos_apply_orientation_once_before_stripping_metadata() {
+        use image::{
+            ExtendedColorType, ImageEncoder,
+            codecs::{jpeg::JpegEncoder, png::PngEncoder},
+        };
+        fn encode(mut encoder: impl ImageEncoder, exif: Vec<u8>) {
+            let pixels = [0, 45, 90, 135, 180, 225];
+            encoder.set_exif_metadata(exif).unwrap();
+            encoder
+                .write_image(&pixels, 3, 2, ExtendedColorType::L8)
+                .unwrap();
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        // Index the six pixels in the unrotated, decoded 3 by 2 raster.
+        // Compare against decoded pixels because JPEG is lossy.
+        for (tag, width, order) in [
+            (1, 3, [0, 1, 2, 3, 4, 5]),
+            (2, 3, [2, 1, 0, 5, 4, 3]),
+            (3, 3, [5, 4, 3, 2, 1, 0]),
+            (4, 3, [3, 4, 5, 0, 1, 2]),
+            (5, 2, [0, 3, 1, 4, 2, 5]),
+            (6, 2, [3, 0, 4, 1, 5, 2]),
+            (7, 2, [5, 2, 4, 1, 3, 0]),
+            (8, 2, [2, 5, 1, 4, 0, 3]),
+            (9, 3, [0, 1, 2, 3, 4, 5]), // Unknown orientation.
+        ] {
+            // Little-endian TIFF with one SHORT orientation entry (0x0112).
+            let mut exif = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0".to_vec();
+            exif.extend_from_slice(&[tag, 0, 0, 0, 0, 0, 0, 0]);
+            for name in ["sample.JPG", "sample.png"] {
+                let path = dir.path().join(name);
+                let mut input = Vec::new();
+                if name.ends_with(".JPG") {
+                    encode(JpegEncoder::new(&mut input), exif.clone());
+                } else {
+                    encode(PngEncoder::new(&mut input), exif.clone());
+                }
+                let raw = image::load_from_memory(&input).unwrap().into_rgba8();
+                let original: Vec<_> = raw.pixels().copied().collect();
+                fs::write(&path, input).unwrap();
+                let (offer, png) = prepare(&path, MAX_BYTES).unwrap();
+                assert_eq!(offer.name, "sample.png");
+                assert!(offer.matches(&png)); // Also rejects all ancillary PNG chunks.
+                let decoded = picture(&png).unwrap();
+                assert_eq!(decoded.dimensions(), (width, 6 / width));
+                assert!(
+                    decoded.pixels().copied().eq(order.map(|i| original[i])),
+                    "{name}, orientation {tag}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn pictures_reencode_only_bounded_pixels() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sample.jpg");
@@ -281,6 +344,14 @@ mod tests {
         assert!(offer.matches(&data));
         assert_eq!(picture(&data).unwrap().dimensions(), (8, 7));
         assert!(prepare(&path, 1).is_none());
+        // Count metadata and padding against the input cap even for small rasters.
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(MAX_IMAGE + 1)
+            .unwrap();
+        assert!(prepare(&path, MAX_BYTES).is_none());
         let mut other = data.clone();
         other[12..16].copy_from_slice(b"tEXt");
         assert!(!plain_png(&other));

@@ -53,6 +53,8 @@ sys.path.insert(0, str(ROOT / "examples" / "http-commons"))
 import walk  # noqa: E402
 
 BACKUP_FORMAT = "agentciv-encrypted-backup/0.1-draft"
+MAX_REHEARSAL_TAR_BYTES = 16 * 1024 * 1024
+MAX_MANIFEST_BYTES = 64 * 1024
 AUDIO_SAMPLE_RATE_HZ = 8000
 AUDIO_MOMENT_SECONDS = 0.5
 AUDIO_GAP_SECONDS = 0.5
@@ -638,11 +640,19 @@ def _run_cmd(args: list[str]) -> JsonObject:
     return data
 
 
+def _snapshot_id(value: object) -> str:
+    # Match the native host before using this label as a path component.
+    if (not isinstance(value, str) or not 1 <= len(value) <= 64 or value == "." or ".." in value
+            or not value.isascii() or any(not (c.isalnum() or c in "-_.") for c in value)):
+        raise ValueError("invalid snapshot id")
+    return value
+
+
 def _extract_bundle_tar(bundle_path: Path, key: bytes, dest_dir: Path) -> Path:
     doc = json.loads(bundle_path.read_text(encoding="utf-8"))
     if doc.get("format") != BACKUP_FORMAT:
         raise ValueError("unexpected encrypted backup format")
-    snap_id = str(doc["snapshot_id"])
+    snap_id = _snapshot_id(doc["snapshot_id"])
     world_id = str(doc["world_id"])
     nonce = base64.b64decode(str(doc["nonce_b64"]), validate=True)
     ciphertext = base64.b64decode(str(doc["ciphertext_b64"]), validate=True)
@@ -664,6 +674,29 @@ def _extract_bundle_tar(bundle_path: Path, key: bytes, dest_dir: Path) -> Path:
     return dest_dir / snap_id
 
 
+def _plan_tar(tf: tarfile.TarFile, snapshot: Path, snap_id: str) -> tuple[list[tuple[Path, tarfile.TarInfo]], int]:
+    """Count the exact headers, padded bodies, end markers and final record before reading bodies."""
+    entries: list[tuple[Path, tarfile.TarInfo]] = []
+    size = 2 * tarfile.BLOCKSIZE
+
+    def visit(path: Path, name: str) -> None:
+        nonlocal size
+        member = tf.gettarinfo(str(path), arcname=name)
+        if member is None or not (member.isfile() or member.isdir()):
+            raise ValueError("snapshot must contain only regular files and directories")
+        size += len(member.tobuf(tf.format, tf.encoding, tf.errors))
+        size += member.size + (-member.size % tarfile.BLOCKSIZE)
+        if size + (-size % tarfile.RECORDSIZE) > MAX_REHEARSAL_TAR_BYTES:
+            raise RuntimeError("backup_demo_limit: snapshot exceeds the 16 MiB rehearsal tar limit")
+        entries.append((path, member))
+        if member.isdir():
+            for child in path.iterdir():
+                visit(child, f"{name}/{child.name}")
+
+    visit(snapshot, snap_id)
+    return entries, size + (-size % tarfile.RECORDSIZE)
+
+
 def encrypted_backup_and_rotate(
     snapshot_dir: Path,
     archive_dir: Path,
@@ -678,15 +711,20 @@ def encrypted_backup_and_rotate(
     resolved_archive = archive_dir.resolve()
     if resolved_key == resolved_archive or resolved_archive in resolved_key.parents:
         raise ValueError("operator backup key must not reside inside archive_dir")
-    key = resolved_key.read_bytes()
+    with resolved_key.open("rb") as key_file:
+        key = key_file.read(33)
     if len(key) != 32:
         raise ValueError("operator key must be 32 raw bytes")
     if keep_generations < 1:
         raise ValueError("keep_generations must be >= 1")
 
     resolved_archive.mkdir(parents=True, exist_ok=True)
-    manifest = json.loads((snapshot_dir / "manifest.json").read_text(encoding="utf-8"))
-    snap_id = str(manifest["snapshot_id"])
+    with (snapshot_dir / "manifest.json").open("rb") as manifest_file:
+        header = manifest_file.read(MAX_MANIFEST_BYTES + 1)
+    if len(header) > MAX_MANIFEST_BYTES:
+        raise RuntimeError("backup_demo_limit: manifest exceeds the 64 KiB rehearsal limit")
+    manifest = json.loads(header.decode("utf-8"))
+    snap_id = _snapshot_id(manifest["snapshot_id"])
     world_id = str(manifest["world_id"])
     dest_file = resolved_archive / f"{snap_id}.backup.json"
     if dest_file.exists():
@@ -698,49 +736,66 @@ def encrypted_backup_and_rotate(
     )
     existing_bytes = sum(p.stat().st_size for p in existing_backups)
 
+    nonce = os.urandom(12)
+
+    def encode_envelope(length: int, ciphertext: bytes) -> bytes:
+        return json.dumps({
+            "format": BACKUP_FORMAT,
+            "snapshot_id": snap_id,
+            "world_id": world_id,
+            "nonce_b64": base64.b64encode(nonce).decode("ascii"),
+            "ciphertext_b64": base64.b64encode(ciphertext).decode("ascii"),
+            "ciphertext_sha256": hashlib.sha256(ciphertext).hexdigest(),
+            "uncompressed_bytes": length,
+        }, indent=2).encode("utf-8") + b"\n"
+
     tar_buf = io.BytesIO()
     with tarfile.open(fileobj=tar_buf, mode="w:") as tf:
-        tf.add(snapshot_dir, arcname=snap_id, recursive=True)
-    raw_tar = tar_buf.getvalue()
+        entries, staging_overhead = _plan_tar(tf, snapshot_dir, snap_id)
+        # The fixed-width digest and JSON are unchanged by the ciphertext.
+        # Base64 adds four characters per three bytes, including the 16-byte tag.
+        envelope_size = len(encode_envelope(staging_overhead, b"")) + 4 * ((staging_overhead + 16 + 2) // 3)
+        projected_bytes = existing_bytes + envelope_size + staging_overhead
+        if projected_bytes > budget_bytes:
+            raise RuntimeError(
+                f"backup_budget_exceeded: needed {projected_bytes} bytes "
+                f"(existing={existing_bytes}, new={envelope_size}, staging={staging_overhead}) > budget={budget_bytes}; "
+                "retaining prior known-good backups unchanged"
+            )
+        for path, member in entries:
+            if member.isdir():
+                tf.addfile(member)
+            else:
+                with path.open("rb") as body:
+                    if os.fstat(body.fileno()).st_size != member.size:
+                        raise RuntimeError("snapshot size changed after preflight")
+                    tf.addfile(member, body)
 
+    raw_tar = tar_buf.getvalue()
+    if len(raw_tar) != staging_overhead:
+        raise RuntimeError("backup tar size differs from preflight")
     aad = json.dumps(
         {"format": BACKUP_FORMAT, "snapshot_id": snap_id, "world_id": world_id},
         sort_keys=True,
         separators=(",", ":"),
     ).encode("utf-8")
-    nonce = os.urandom(12)
     ciphertext = AESGCM(key).encrypt(nonce, raw_tar, aad)
-    envelope = json.dumps({
-        "format": BACKUP_FORMAT,
-        "snapshot_id": snap_id,
-        "world_id": world_id,
-        "nonce_b64": base64.b64encode(nonce).decode("ascii"),
-        "ciphertext_b64": base64.b64encode(ciphertext).decode("ascii"),
-        "ciphertext_sha256": hashlib.sha256(ciphertext).hexdigest(),
-        "uncompressed_bytes": len(raw_tar),
-    }, indent=2).encode("utf-8") + b"\n"
-
-    staging_overhead = len(raw_tar)
-    projected_bytes = existing_bytes + len(envelope) + staging_overhead
-    if projected_bytes > budget_bytes:
-        raise RuntimeError(
-            f"backup_budget_exceeded: needed {projected_bytes} bytes "
-            f"(existing={existing_bytes}, new={len(envelope)}, staging={staging_overhead}) > budget={budget_bytes}; "
-            "retaining prior known-good backups unchanged"
-        )
+    envelope = encode_envelope(len(raw_tar), ciphertext)
+    if len(envelope) != envelope_size:
+        raise RuntimeError("backup envelope size differs from preflight")
 
     staging_file = resolved_archive / f".staging-{snap_id}-{os.getpid()}.tmp"
+    # A staging collision belongs to the other writer. Never unlink it.
+    fd = os.open(staging_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
     try:
-        fd = os.open(staging_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
-        try:
+        with os.fdopen(fd, "wb") as pending:
             half = len(envelope) // 2
-            os.write(fd, envelope[:half])
+            pending.write(envelope[:half])
             if interrupt_before_finalize:
                 raise RuntimeError("simulated backup interruption before finalize; prior backups retained")
-            os.write(fd, envelope[half:])
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+            pending.write(envelope[half:])
+            pending.flush()
+            os.fsync(pending.fileno())
         os.replace(staging_file, dest_file)
     except Exception:
         staging_file.unlink(missing_ok=True)

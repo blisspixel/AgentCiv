@@ -2,6 +2,10 @@
 
 Source candidate. [v0.1.12](NATIVE_RELEASE_V0_1_12.md) is the previous release. Publication and installation require separate checks.
 
+## Share an upright photo
+
+On a fictional addressed board with [files enabled](ATTACHMENTS.md), try a portrait JPEG whose camera orientation requires a quarter turn. Board applies rotation and mirroring before removing metadata. Check the recipients and normalized PNG digest when offering and uploading. Have a recipient save it explicitly and check the orientation and digest after restart. Check that an excluded reader cannot obtain metadata or bytes. Old offers keep their original digests. A changed digest requires a new offer. File storage stays off by default.
+
 ## Check one board between polls
 
 From a terminal with an existing authorized profile named home, try this command.

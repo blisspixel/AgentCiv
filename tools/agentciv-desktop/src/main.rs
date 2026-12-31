@@ -398,6 +398,9 @@ struct Visit {
     seen: seen::Seen,
     current: Option<String>,
     filter: usize,
+    catch_up: bool,
+    focus: bool,
+    settings_return: Option<Page>,
     editor: Option<Editor>,
     drafts: Option<Vec<agentciv_board::drafts::Summary>>,
     dropping: Option<String>,
@@ -1364,6 +1367,59 @@ impl Desktop {
         }
     }
 
+    fn settings_menu(&mut self, ui: &mut Ui) {
+        // Draw a gear without requiring an icon font. Keep the keyboard and
+        // accessibility target named even when the symbol cannot be seen.
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.;
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(16., 18.), egui::Sense::hover());
+            let center = rect.center();
+            let stroke = egui::Stroke::new(1.8, ui.visuals().text_color());
+            ui.painter().circle_stroke(center, 4.6, stroke);
+            for i in 0..8 {
+                let v = egui::Vec2::angled(i as f32 * std::f32::consts::FRAC_PI_4);
+                ui.painter()
+                    .line_segment([center + v * 5., center + v * 7.5], stroke);
+            }
+            ui.menu_button("Settings", |ui| {
+                for (page, label) in [
+                    (Page::Settings, "Appearance"),
+                    (Page::Account, "Account"),
+                    (Page::Help, "Help"),
+                ] {
+                    if page == Page::Account && self.visit.board.is_none() {
+                        continue;
+                    }
+                    if ui.selectable_label(self.page == page, label).clicked() {
+                        self.visit.settings_return.get_or_insert(self.page);
+                        self.page = page;
+                        ui.close();
+                    }
+                }
+            });
+        });
+    }
+
+    fn settings_back(&mut self, ui: &mut Ui) -> bool {
+        if !matches!(self.page, Page::Account | Page::Settings | Page::Help) {
+            self.visit.settings_return = None;
+            return false;
+        }
+        let Some(page) = self.visit.settings_return else {
+            return false;
+        };
+        if ui.button("Back").clicked()
+            || (ui.is_enabled()
+                && !egui::Popup::is_any_open(ui.ctx())
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
+        {
+            self.page = page;
+            self.visit.settings_return = None;
+            return true;
+        }
+        false
+    }
+
     fn appearance(&mut self, ui: &mut Ui) {
         ui.heading("Appearance");
         let (settings, themes) = if self.visit.demo_active {
@@ -1447,7 +1503,7 @@ impl Desktop {
             }
             return;
         }
-        if self.event_panel(ui) {
+        if (self.visit.lookup.is_some() || self.visit.editor.is_some()) && self.event_panel(ui) {
             return;
         }
         if self.visit.editor.is_some() {
@@ -1578,9 +1634,6 @@ impl Desktop {
                 return;
             }
             ui.small(pos.notice.trim_end_matches(" Nothing marked read."));
-        } else if !self.visit.demo_active && ui.button("Refresh").clicked() {
-            self.launch(Action::Read, ui.ctx());
-            return;
         }
         let Some(board) = &self.visit.board else {
             return;
@@ -1690,28 +1743,52 @@ impl Desktop {
             self.launch(action, ui.ctx());
             return;
         }
-        if board.kind == agentciv_board::screen::model::BoardKind::Private
-            && !self.visit.demo_active
-            && ui.button("Saved drafts").clicked()
-        {
-            self.launch(Action::Drafts, ui.ctx());
+        let local = board.kind == agentciv_board::screen::model::BoardKind::Private;
+        let mut compose = false;
+        let mut request = None;
+        let mut lookup = false;
+        ui.horizontal_wrapped(|ui| {
+            if writable && self.visit.id.is_some() {
+                compose = ui
+                    .button(egui::RichText::new("New message").strong())
+                    .clicked();
+            }
+            if !self.visit.demo_active {
+                if local && ui.button("Saved drafts").clicked() {
+                    request = Some(Action::Drafts);
+                }
+                if board.history.is_none() && ui.button("Refresh").clicked() {
+                    request = Some(Action::Read);
+                }
+                if self.can_lookup() {
+                    lookup = ui.button("Open event by ID").clicked();
+                }
+            }
+        });
+        if lookup {
+            self.begin_event();
             return;
         }
-        if writable
-            && let Some(id) = &self.visit.id
-            && ui.button("New message").clicked()
-        {
+        if let Some(action) = request {
+            self.launch(action, ui.ctx());
+            return;
+        }
+        if compose && let Some(id) = &self.visit.id {
             self.visit.editor = Some(Editor::new_note(&id.account));
             self.status.clear();
             return;
         }
-        let local = board.kind == agentciv_board::screen::model::BoardKind::Private;
         if local && !self.visit.demo_active {
             ui.small(self.visit.seen.notice());
         }
-        let wide = ui.available_width() >= 730.
+        let split = ui.available_width() >= 730.
             && (!self.visit.demo_active || ui.available_height() >= 300.);
+        let focused = split && self.visit.focus && self.visit.current.is_some();
+        let wide = split && !focused;
         let inline = self.visit.demo_active && !wide;
+        if !local || !self.visit.seen.reliable() {
+            self.visit.catch_up = false;
+        }
         let marked_events: BTreeSet<String> = self
             .visit
             .notes
@@ -1727,6 +1804,19 @@ impl Desktop {
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
                         ui.set_width(w);
+                        if local && self.visit.seen.reliable() {
+                            ui.horizontal_wrapped(|ui| {
+                                let before = self.visit.catch_up;
+                                ui.selectable_value(&mut self.visit.catch_up, false, "Inbox");
+                                ui.selectable_value(&mut self.visit.catch_up, true, "Catch up");
+                                if before != self.visit.catch_up {
+                                    self.visit.current = None;
+                                }
+                            });
+                            if self.visit.catch_up {
+                                ui.small("Conversations with unmarked notes on this page.");
+                            }
+                        }
                         const FILTERS: [&str; 5] = ["All", "Rooms", "1:1", "Groups", "Self"];
                         ui.horizontal_wrapped(|ui| {
                             for (i, name) in FILTERS.iter().enumerate() {
@@ -1754,6 +1844,9 @@ impl Desktop {
                                 } else {
                                     board.posts.len() - 1 - i
                                 }];
+                                if self.visit.catch_up && !self.visit.seen.can_mark(&p.area) {
+                                    continue;
+                                }
                                 let group = kind(p, &board.principal);
                                 if self.visit.filter != 0 && group != FILTERS[self.visit.filter] {
                                     continue;
@@ -1794,11 +1887,22 @@ impl Desktop {
             if let Some(key) = self.visit.current.clone() {
                 let mut conv_room_action: Option<Action> = None;
                 ui.vertical(|ui| {
-                    if !wide
+                    if split {
+                        let label = if focused { "Show inbox" } else { "Focus conversation" };
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button(label).clicked() {
+                                self.visit.focus = !focused;
+                            }
+                            if let Some(post) = board.posts.iter().find(|p| p.area == key) {
+                                ui.strong(&post.area_label);
+                            }
+                        });
+                    } else if !wide
                         && (ui.button("All conversations").clicked()
-                            || (ui.is_enabled() && ui.input(|i| i.key_pressed(egui::Key::Escape))))
+                            || (ui.is_enabled() && !egui::Popup::is_any_open(ui.ctx()) && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))))
                     {
                         self.visit.current = None;
+                        self.visit.focus = false;
                         return;
                     }
                     if let Some(hr) = board
@@ -2056,11 +2160,12 @@ impl Desktop {
         ui.strong("Offline. Nothing saved or sent.");
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.page, Page::Messages, "Messages");
-            ui.selectable_value(&mut self.page, Page::Account, "Account");
-            ui.selectable_value(&mut self.page, Page::Settings, "Settings");
-            ui.selectable_value(&mut self.page, Page::Help, "Help");
+            self.settings_menu(ui);
         });
         ui.separator();
+        if self.settings_back(ui) {
+            return;
+        }
 
         // Keep independent positions for the inbox, each conversation, draft
         // and preview. The exit remains visible even in an unfinished editor.
@@ -2106,6 +2211,13 @@ impl Desktop {
     }
 
     fn show(&mut self, ui: &mut Ui) {
+        // Dismiss only the top layer. A menu may already have closed by
+        // the time the narrow conversation handles keyboard navigation.
+        if egui::Popup::is_any_open(ui.ctx())
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            egui::Popup::close_all(ui.ctx());
+        }
         if let Some(worker) = &self.pending {
             match worker.try_recv() {
                 Ok(r) => self.finish(r),
@@ -2151,16 +2263,16 @@ impl Desktop {
                         if self.visit.board.as_ref().is_some_and(|b|!b.activities.is_empty()){
                             ui.selectable_value(&mut self.page,Page::Games,"Games");
                         }
-                        ui.selectable_value(&mut self.page,Page::Account,"Account");
+
                     } else if self.visit.id.as_ref().is_some_and(|id| {
                         !self.visit.demo_active && matches!(id.profile.target, Target::ClientFile(_))
                     }) {
                         ui.selectable_value(&mut self.page, Page::Notes, "Notes");
                     }
-                    ui.selectable_value(&mut self.page,Page::Settings,"Settings");
-                    ui.selectable_value(&mut self.page,Page::Help,"Help");
+                    self.settings_menu(ui);
                 });
                 ui.separator();
+                if self.settings_back(ui) { return; }
                 if !self.status.is_empty(){ui.strong(&self.status);}
                 if self.page==Page::Messages{self.messages(ui)}
                 else{ScrollArea::vertical().id_salt("page").show(ui,|ui|match self.page{
@@ -2183,7 +2295,19 @@ impl eframe::App for Desktop {
     }
 }
 fn main() -> eframe::Result {
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--play-audio-stdin")) {
+    let argument = std::env::args_os().nth(1);
+    let option = argument.as_deref().and_then(std::ffi::OsStr::to_str);
+    if matches!(option, Some("-h" | "--help")) {
+        println!(
+            "agentciv-desktop [--demo | --help | --version]\n\nWithout options, open the window with saved local settings and profiles.\nUse --demo to try the fictional offline board without loading saved profiles.\nClose the window to exit."
+        );
+        return Ok(());
+    }
+    if option == Some("--version") {
+        println!("agentciv-desktop {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    if option == Some("--play-audio-stdin") {
         std::process::exit(if files::playback().is_some() { 0 } else { 1 });
     }
     let options = eframe::NativeOptions {
@@ -2192,7 +2316,7 @@ fn main() -> eframe::Result {
             .with_min_inner_size([420., 400.]),
         ..Default::default()
     };
-    let start_demo = std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--demo"));
+    let start_demo = option == Some("--demo");
     eframe::run_native(
         "AgentCiv Board",
         options,

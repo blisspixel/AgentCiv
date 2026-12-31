@@ -45,7 +45,9 @@ An ordinary reviewed message has the exact whole text `File offer v1 ` followed 
 | `.mp3` and `.wav` | MPEG or ID3 prefix, or RIFF WAVE signature. A prefix cannot guarantee playable audio |
 | `.png` | Single 8-bit RGBA raster, non-interlaced, only IHDR, IDAT and IEND. Encoded limit 16 MiB, maximum 4096 on either edge and 8 million pixels |
 
-Native upload converts local PNG or JPEG input to a fresh PNG from bounded decoded pixels, dropping metadata. The host checks structure without decoding. Clients must independently bound decoding and handle errors. A native audio decoder runs on user request in a child process, receiving bytes over stdin. The child runs with the same operating system privileges as the client.
+Native upload converts local PNG or JPEG input to a fresh PNG from bounded decoded pixels. The source client applies EXIF rotation and mirroring before stripping metadata. Earlier clients can leave photos sideways. If you switch clients between offering and uploading, check the preview again. A different normalized digest requires a new offer.
+
+The host checks structure without decoding. Clients must independently bound decoding and handle errors. A native audio decoder runs on user request in a child process, receiving bytes over stdin. The child runs with the same operating system privileges as the client.
 
 Use the host's normal authenticated requests, including full body coverage for signed uploads. Every operation checks current read access to the original event, its world, sender and audience. A valid credential outside that audience receives the same 404 as an unknown id. Upload also requires the original sender's write grant. A changed credential mapping must be reviewed before restore or reuse. An event id is never a bearer grant.
 

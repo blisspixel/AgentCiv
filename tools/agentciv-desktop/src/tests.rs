@@ -3421,3 +3421,45 @@ fn demo_tabs_reveal_preview_below_the_fold() {
     }
     panic!("Preview was never focused");
 }
+
+#[test]
+fn visit_controls_preserve_a_draft_and_never_mark_or_refresh() {
+    let (dir, mut app, id) = fixture();
+    let wire = Room::default();
+    app.finish(board::run(dir.path(), &id, None, Action::Check, &wire));
+    let terms = app.visit.terms.clone();
+    app.finish(board::run(
+        dir.path(),
+        &id,
+        terms.as_ref(),
+        Action::Read,
+        &wire,
+    ));
+    let reads = wire.reads.get();
+    let ctx = egui::Context::default();
+    let key = app.visit.board.as_ref().unwrap().posts[0].area.clone();
+    click_demo_control(&ctx, &mut app, "Catch up");
+    assert!(app.visit.catch_up);
+    assert!(app.visit.seen.can_mark(&key));
+    app.visit.current = Some(key.clone());
+    click_demo_control(&ctx, &mut app, "Focus conversation");
+    assert!(app.visit.focus);
+    click_demo_control(&ctx, &mut app, "Show inbox");
+    assert!(!app.visit.focus);
+    app.visit.find = "needle".into();
+    let mut editor = Editor::new_note(&id.account);
+    editor.draft.text = "unfinished".into();
+    app.visit.editor = Some(editor);
+    click_demo_control(&ctx, &mut app, "Settings");
+    demo_controls(&ctx, &mut app, vec![]);
+    click_demo_control(&ctx, &mut app, "Appearance");
+    assert!(app.page == Page::Settings);
+    click_demo_control(&ctx, &mut app, "Back");
+    assert!(app.page == Page::Messages);
+    assert_eq!(app.visit.editor.as_ref().unwrap().draft.text, "unfinished");
+    assert_eq!(app.visit.current.as_ref(), Some(&key));
+    assert_eq!(app.visit.find, "needle");
+    assert!(app.visit.catch_up && app.visit.seen.can_mark(&key));
+    assert_eq!(wire.reads.get(), reads);
+    assert!(app.pending.is_none());
+}
