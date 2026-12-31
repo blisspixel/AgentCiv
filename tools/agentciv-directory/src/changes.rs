@@ -523,8 +523,15 @@ mod tests {
             .iter()
             .filter(|e| e.modified.as_str() > "2026-12-18")
             .collect();
-        assert_eq!(new_since_dec_10.len(), 5);
-        assert_eq!(new_since_dec_18.len(), 3);
+        assert_eq!(new_since_dec_10.len(), 6);
+        assert_eq!(new_since_dec_18.len(), 5);
+        // Both corrected observations must resurface under their original IDs.
+        for id in [
+            "aciv:chg:2026-12-17-reading-room-local-check",
+            "aciv:chg:2026-12-02-missing-grant-pilot-negative-finding",
+        ] {
+            assert!(new_since_dec_18.iter().any(|entry| entry.id == id));
+        }
         assert!(html1.contains("delivery=deployed_live"));
         assert!(html1.contains("delivery=merged_in_main"));
         assert!(html1.contains("evidence=reviewed_synthesis"));

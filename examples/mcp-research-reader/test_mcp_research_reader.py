@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from typing import Any
 import urllib.request
 
@@ -906,6 +907,23 @@ class BuiltSnapshotAndHttpParityTests(unittest.TestCase):
         mcp_stats = report["mcp_stdio"]
         assert isinstance(mcp_stats, dict)
         self.assertEqual(mcp_stats["citation_complete_hits"], 2)
+
+
+class ReaderLocationTests(unittest.TestCase):
+    def test_checkout_keeps_default(self) -> None:
+        self.assertEqual(reader._build_arg_parser().parse_args([]).root, REPO_ROOT)
+
+    def test_standalone_copy_requires_explicit_snapshot(self) -> None:
+        base = Path(SCRIPT_PATH.anchor)
+        for parent in (base, base / "kit", base / "other" / "mcp-research-reader"):
+            with self.subTest(parent=parent), patch.object(reader, "__file__", str(parent / SCRIPT_PATH.name)):
+                parser = reader._build_arg_parser()
+                args = parser.parse_args(["--root", "snapshot"])
+                self.assertEqual(args.root, Path("snapshot"))
+                with patch("sys.stderr", new_callable=io.StringIO) as errors, self.assertRaises(SystemExit) as stopped:
+                    parser.parse_args([])
+                self.assertEqual(stopped.exception.code, 2)
+                self.assertIn("--root", errors.getvalue())
 
 
 class McpResearchReaderTests(unittest.TestCase):

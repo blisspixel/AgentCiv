@@ -57,7 +57,7 @@ With filler, both rules found B in all 24 festivals at every overlap level. The 
 
 **Keep a way to open the original.** Grouping on a checked link recovered the neighbor while the best retelling could still outrank its own source. A root-only view recovered the originals here but can omit useful later wording. Two independent accounts with identical text stayed separate. The documented duplicate grouped. An absent or disputed parent did not merge. A false link incorrectly marked as checked can still cause a false merge. Never infer common origin from word overlap alone.
 
-These are short constructed records, with a common author for cases and checks. The templates, tie rule and context terms can drive the result. Independent source checks, genuinely held-out prose and evidence from a real archive remain absent. No conclusion about human memory or cultural importance follows.
+These are short constructed records, with a common author for cases and checks. The templates, tie rule and context terms can drive the result. This first comparison lacks held-out prose. The [second comparison](#does-displacement-survive-a-change-of-wording) separates the writing tasks. Both lack independent checks against a real archive. No conclusion about human memory or cultural importance follows.
 
 ## Reproduce
 
