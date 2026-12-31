@@ -770,6 +770,89 @@ impl<W: HttpWire> CommonsClient<W> {
         })
     }
 
+    /// Wait once for a visible change, then read one ordinary page with the
+    /// original cursor and prefix option. Use the last verified visible sequence,
+    /// or zero before any events. Drain earlier pages with [Self::events] first.
+    ///
+    /// A quiet hint returns `None`. Without watch support, read immediately.
+    /// Only a returned page can advance the cursor. No retries or background work.
+    pub fn wait_for_events(
+        &mut self,
+        after_seq: u64,
+        after: Option<&str>,
+        wait_seconds: u64,
+        validate_prefix: bool,
+    ) -> Result<Option<EventPage>, SdkError> {
+        const MAX_SEQUENCE: u64 = 9_007_199_254_740_991;
+        if after_seq > MAX_SEQUENCE {
+            return Err(SdkError::new(
+                "invalid_cursor",
+                "Use the last verified visible event sequence or zero.",
+            ));
+        }
+        if !(1..=25).contains(&wait_seconds) {
+            return Err(SdkError::new(
+                "invalid_wait",
+                "SDK watch waits must be 1 to 25 seconds.",
+            ));
+        }
+        let endpoint = format!("{}/watch", self.profile.origin);
+        let disc = self.discover()?;
+        if !disc.capabilities.contains("events.watch") {
+            return self.events(after, validate_prefix).map(Some);
+        }
+        let doc = &disc.raw;
+        let limits = &doc["limits"];
+        let maximum = limits["watch_max_wait_seconds"].as_u64().unwrap_or(0);
+        if doc["endpoints"]["watch"].as_str() != Some(endpoint.as_str())
+            || doc["authentication"]["watch"] != "bearer"
+            || !matches!(limits["watch_max_per_principal"].as_u64(), Some(1..=16))
+            || !(1..=60).contains(&maximum)
+        {
+            return Err(SdkError::new(
+                "invalid_watch",
+                "Invalid watch endpoint, authentication or limits.",
+            ));
+        }
+
+        let url = format!(
+            "{endpoint}?after_seq={after_seq}&wait_seconds={}",
+            wait_seconds.min(maximum)
+        );
+        let (status, raw) =
+            self.authorized(Method::Get, &url, None, &[])
+                .map_err(|err| match err {
+                    WireError::NotSent(sdk) => sdk,
+                    WireError::Uncertain => {
+                        SdkError::new("host_unreachable", "Waiting for events did not complete.")
+                    }
+                })?;
+        if status != 200 {
+            return Err(problem_error(status, &raw));
+        }
+        let invalid = || SdkError::new("invalid_watch", "Invalid watch hint.");
+        let hint = parse_unique_json(&raw).ok_or_else(invalid)?;
+        if hint["type"] != "watch_wakeup"
+            || hint["protocol_version"] != PROTOCOL_VERSION
+            || hint["world"].as_str() != Some(self.profile.world.as_str())
+            || hint["hint_only"] != true
+            || hint["outside_systems"] != OUTSIDE_SYSTEMS_NOT_GRANTED
+        {
+            return Err(invalid());
+        }
+        match (hint["changed"].as_bool(), hint.get("latest_visible_seq")) {
+            (Some(false), Some(Value::Null)) => Ok(None),
+            (Some(true), Some(seq))
+                if seq
+                    .as_u64()
+                    .is_some_and(|n| after_seq < n && n <= MAX_SEQUENCE) =>
+            {
+                self.events(after, validate_prefix).map(Some)
+            }
+            _ => Err(invalid()),
+        }
+    }
+
     /// Fetch ordered change notifications from `/changes` when advertised.
     pub fn changes(&mut self, after: Option<&str>) -> Result<ChangePage, SdkError> {
         let url_str = self.discover()?.changes_url.clone().ok_or_else(|| {

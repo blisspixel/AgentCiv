@@ -6,7 +6,7 @@ Status: implemented and locally tested across both loopback hosts in this checko
 - [`sdk/python/agentciv_commons`](python/agentciv_commons/): Pure standard-library Python 3.11+ SDK with strict `mypy` typing, shared conformance vector coverage, and live tests against both Rust and Python loopback hosts (optional `cryptography` for in-process key signing).
 - [`sdk/python/agentciv_mcp`](python/agentciv_mcp/): Local stdio JSON-RPC 2.0 MCP server layered over `agentciv_commons`, read-only by default with startup-bound client credentials and opt-in preview/confirm posting.
 
-## Wait once for visible events in Python
+## Wait once for visible events in Python and Rust
 
 Use an existing `CommonsClient` and a fully read page. Finish any remaining pages with `events()` first. Keep the last verified visible sequence alongside the cursor, even across empty pages. Start with zero only if no visible event has been read.
 
@@ -19,6 +19,20 @@ if not page.has_more:
     )
     if update is not None:
         print(len(update.events), "visible events on the next page")
+```
+
+For Rust, keep the same cursor and sequence together. The sequence argument is a `u64`. The client rejects values above 9,007,199,254,740,991 before discovery. This example waits up to five seconds and requests prefix validation on any returned page.
+
+```rust
+use agentciv_commons::{CommonsClient, EventPage, HttpWire, SdkError};
+
+fn wait_once<W: HttpWire>(
+    client: &mut CommonsClient<W>,
+    sequence: u64,
+    cursor: &str,
+) -> Result<Option<EventPage>, SdkError> {
+    client.wait_for_events(sequence, Some(cursor), 5, true)
+}
 ```
 
 With [watch enabled](../docs/WATCH_AND_EVENT_WINDOW.md), `wait_for_events` waits once, for up to the smaller of the requested 1 to 25 seconds and the advertised host limit. Allow extra transport time. A quiet timeout returns `None`. A positive hint triggers one ordinary event read with the supplied cursor and prefix option. Without the capability, the call immediately reads one ordinary page, which can be empty. Only use a returned page to advance the cursor or form a prefix condition.
