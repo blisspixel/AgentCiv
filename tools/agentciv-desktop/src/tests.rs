@@ -3322,3 +3322,102 @@ fn exact_event_returns_to_earlier_page_and_unsent_reply() {
     app.finish(run(Action::History(Request::first("resume", "", ""))));
     assert_eq!(app.visit.board.as_ref().unwrap().posts[0].id, "event:1");
 }
+
+#[test]
+fn demo_text_fields_keep_their_accessible_names() {
+    let d = tempfile::tempdir().unwrap();
+    let mut app = Desktop::new_demo(d.path().into());
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let named = |app: &mut Desktop, role, label: &str| {
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| app.show(ui));
+        out.textures_delta.clear();
+        let tree = out.platform_output.accesskit_update.unwrap();
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.role() == role && node.label() == Some(label)),
+            "missing accessible name {label}"
+        );
+    };
+    named(&mut app, egui::Role::TextInput, "Find in messages");
+    let mut editor = Editor::new_note("agent:visitor");
+    editor.draft.to.push("agent:mira".into());
+    editor.draft.text = "Practice only".into();
+    let preview = board::preview_demo(editor.draft.clone()).unwrap();
+    app.visit.editor = Some(editor);
+    named(&mut app, egui::Role::MultilineTextInput, "Write a message");
+    app.visit.editor.as_mut().unwrap().review = Some(preview);
+    named(&mut app, egui::Role::TextInput, "Local review code");
+}
+
+#[test]
+fn demo_tabs_reveal_preview_below_the_fold() {
+    let d = tempfile::tempdir().unwrap();
+    let mut app = Desktop::new_demo(d.path().into());
+    let source = app
+        .visit
+        .board
+        .as_ref()
+        .unwrap()
+        .posts
+        .iter()
+        .find(|p| p.id == "event:demo0005")
+        .unwrap();
+    let mut editor = Editor::reply(source, "agent:visitor").unwrap();
+    editor.draft.text = "Practice only".into();
+    app.visit.editor = Some(editor);
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(420., 400.) / 1.8);
+    let mut now = 0.;
+    let mut frame = |events| {
+        now += 0.25;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(now),
+                events,
+                ..Default::default()
+            },
+            |ui| app.show(ui),
+        );
+        out.textures_delta.clear();
+        out
+    };
+    frame(vec![]);
+    for _ in 0..16 {
+        let events = [true, false]
+            .map(|pressed| egui::Event::Key {
+                key: egui::Key::Tab,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            })
+            .to_vec();
+        frame(events);
+        // Allow the scroll request to settle and its geometry to be reported.
+        frame(vec![]);
+        frame(vec![]);
+        let output = frame(vec![]);
+        let tree = output.platform_output.accesskit_update.as_ref().unwrap();
+        if tree
+            .nodes
+            .iter()
+            .any(|(id, node)| *id == tree.focus && node.label() == Some("Preview"))
+        {
+            let id = ctx.memory(|m| m.focused()).unwrap();
+            let button = ctx.read_response(id).unwrap();
+            assert!(
+                button.interact_rect.contains_rect(button.rect),
+                "Preview clipped at {:?}",
+                button.rect
+            );
+            let labels = visible_labels(output, screen);
+            assert!(labels.contains_key("Preview") && labels.contains_key("Leave fictional demo"));
+            return;
+        }
+    }
+    panic!("Preview was never focused");
+}

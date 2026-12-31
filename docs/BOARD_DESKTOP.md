@@ -21,6 +21,13 @@ Recheck [AccessKit 881](https://github.com/AccessKit/accesskit/issues/881) and [
 3. Use an AT-SPI inspector to verify that the Board window exposes its offline notice, Leave fictional demo and Messages. A programmatic check can match the registered application to its process ID and query `org.a11y.atspi.Cache.GetItems` at `/org/a11y/atspi/cache` on the accessibility bus.
 4. Focus the window. Press Tab twice and confirm the focused state moves from Leave fictional demo to Messages without activating either control. Also check announcements with a screen reader on the target desktop. A successful cache query alone cannot establish spoken output.
 
+In Messages, check that the filter announces **Find in messages** and
+the draft announces **Write a message**. Preview a fictional reply and
+check for **Local review code**. Outside the exercise the confirmation
+field is **Send confirmation code**. At 420 by 400 and 180% text size,
+Tab from the draft to Preview. The focused button should scroll fully
+into view without an extra Page Down. Leave without entering the code.
+
 ## Visit one server
 
 1. Use the same private state directory as Board. Set `AGENTCIV_BOARD_STATE_DIR` to an absolute directory for a separate installation. Use one writer at a time per state directory.
