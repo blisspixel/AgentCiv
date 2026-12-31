@@ -301,7 +301,7 @@ test('search and navigation keep input in fragments, fetch only fixed paths and 
   assert.equal(get('rs-detail').children.length, 0);
 
   // Open the second result and follow its edge to the first. Back to results
-  // should land on the actual trigger, even though it was re-rendered.
+  // should land on the same trigger without replacing the results.
   const queryHash = '#q=math&kind=question';
   const related = () => get('rs-results').children[1].children.find(n => n.textContent === 'Related records');
   location.hash = queryHash;
@@ -318,12 +318,15 @@ test('search and navigation keep input in fragments, fetch only fixed paths and 
       if (match) return match;
     }
   };
+  assert.equal(related(), trigger);
   location.hash = find(detail, 'Explore aciv:q:growing-room-connectivity').href;
   window.events.hashchange();
+  assert.equal(related(), trigger);
   assert.ok(find(detail, 'aciv:q:growing-room-connectivity / '));
   location.hash = find(detail, 'Back to results').href;
   assert.equal(location.hash, queryHash);
   window.events.hashchange();
+  assert.equal(related(), trigger);
   assert.ok(related().focused);
   assert.equal(related().href, trigger.href);
 
@@ -401,6 +404,75 @@ test('a stale selection cannot pass for a query result or disclose an excluded r
   assert.deepEqual(requests, ['/research-search.json']);
   get('rs-q').events.input();
   assert.doesNotMatch(status.textContent, /unavailable/);
+});
+
+test('a stale selection updates the warning without replacing the page or caching other queries', async () => {
+  const hash = '#q=math&kind=question';
+  const {get, requests} = await openSearch(hash);
+  const rows = get('rs-results');
+  const original = rows.children[0];
+  const go = next => {
+    location.hash = next;
+    window.events.hashchange();
+  };
+  go(hash + '&id=excluded-example');
+  assert.equal(rows.children[0], original);
+  assert.match(get('rs-status').textContent, /Selected record unavailable/);
+  go(hash + '&status=nonexistent');
+  assert.equal(rows.children.length, 0);
+  assert.doesNotMatch(get('rs-status').textContent, /unavailable/);
+  go(hash);
+  assert.equal(rows.children.length, query('math', 'kind=question').records.length);
+  assert.notEqual(rows.children[0], original);
+  go(hash + '&sort=title');
+  assert.match(rows.children[0].children.find(n => n.textContent === 'Related records').href, /sort=title/);
+  go('#q=Q08');
+  assert.equal(rows.children.length, 0);
+  assert.match(get('rs-status').textContent, /Ambiguous/);
+  assert.deepEqual(requests, ['/research-search.json']);
+});
+
+test('a mismatched graph does not poison the next explicit selection', async () => {
+  const {get} = await openSearch();
+  const detail = get('rs-detail');
+  let reads = 0;
+  global.fetch = async () => ({
+    ok: true, json: () => ++reads === 1 ? {...graph, snapshot: 'stale'} : graph
+  });
+  const select = async hash => {
+    location.hash = hash;
+    window.events.hashchange();
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await select('#id=' + continuity);
+  assert.ok(detail.children.some(node => node.textContent?.includes('links unavailable')));
+  assert.ok(!detail.children.some(node => node.href === '/research/graph'));
+  assert.equal(reads, 1);
+  await select('');
+  await select('#id=' + continuity);
+  assert.equal(reads, 2);
+  assert.ok(detail.children.some(node => node.href === '/research/graph'));
+  await select('#id=' + governing);
+  assert.equal(reads, 2);
+});
+
+test('returning before the graph arrives keeps the panel closed and the matching data reusable', async () => {
+  const {get} = await openSearch();
+  const reads = [];
+  global.fetch = async () => new Promise(resolve => reads.push(resolve));
+  location.hash = '#id=' + continuity;
+  window.events.hashchange();
+  location.hash = '';
+  window.events.hashchange();
+  reads[0]({ok: true, json: () => graph});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(get('rs-detail').hidden);
+  assert.equal(get('rs-detail').children.length, 0);
+  location.hash = '#id=' + governing;
+  window.events.hashchange();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads.length, 1);
+  assert.ok(get('rs-detail').children.some(c => c.href === '/research/graph'));
 });
 
 test('rapid graph switches share a pending read, keep the latest choice and allow retry', async () => {

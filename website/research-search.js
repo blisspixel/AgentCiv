@@ -20,10 +20,16 @@ function checkIndex(data) {
   return data;
 }
 
-function values(record, key) {
-  if (key === 'lens') return record.lenses;
-  if (key === 'year') return [record.details.checked?.slice(0, 4)];
-  return [record[key] ?? record.details[key]];
+function accepts(record, key, wanted) {
+  if (key === 'lens') return record.lenses.some(v => wanted.has(v));
+  if (key === 'year') return wanted.has(record.details.checked?.slice(0, 4));
+  return wanted.has(record[key] ?? record.details[key]);
+}
+
+function exactId(record, q) {
+  return record.id.toLowerCase() === q || record.details.identifier?.toLowerCase() === q
+    || record.aliases?.some(id => id.toLowerCase() === q)
+    || (record.edition && q.includes('@') && (record.id + '@' + record.edition).toLowerCase() === q);
 }
 
 function search(index, params) {
@@ -37,23 +43,28 @@ function search(index, params) {
   }
   const filters = Object.keys(facets).map(key => [key, new Set(params.getAll(key))])
     .filter(([, wanted]) => wanted.size);
+  const sort = params.get('sort');
+  const ranked = q && sort !== 'title' && sort !== 'date' && sort !== 'id';
+  const qualified = /^(aciv:|dossier:|methods:|working-paper:|card:|issue:|study:)/.test(q);
+  const phrase = /^[\w:.-]+[-:][\w:.-]+$/.test(q);
   const matches = [];
   for (const record of index.records) {
-    if (!filters.every(([key, wanted]) => values(record, key).some(v => wanted.has(v)))) continue;
-    const ids = [record.id, ...(record.aliases || []), record.details.identifier || ''];
-    if (record.edition) ids.push(record.id + '@' + record.edition);
-    const exact = q && ids.some(id => id.toLowerCase() === q);
-    if (!exact && /^(aciv:|dossier:|methods:|working-paper:|card:|issue:|study:)/.test(q)) continue;
+    if (!filters.every(([key, wanted]) => accepts(record, key, wanted))) continue;
+    const exact = q && exactId(record, q);
     // Keep slugs and qualified identifiers together. Scattered common
     // words in a long dossier are not evidence of an exact record hit.
-    if (!exact && (/^[\w:.-]+[-:][\w:.-]+$/.test(q)
+    if (!exact && qualified) continue;
+    if (q && !exact && (phrase
       ? !record.text.includes(term) : !terms.every(t => record.text.includes(t)))) continue;
-    const title = words(record.title);
-    const rank = !q ? 0 : exact ? 5 : title === term ? 4 : title.includes(term) ? 3
-      : record.text.includes(term) ? 2 : 1;
+    // No title normalization or relevance pass for explicit non-relevance sorts.
+    let rank = 0;
+    if (ranked) {
+      const title = words(record.title);
+      rank = exact ? 5 : title === term ? 4 : title.includes(term) ? 3
+        : record.text.includes(term) ? 2 : 1;
+    }
     matches.push({record, rank});
   }
-  const sort = params.get('sort');
   matches.sort(({record: a, rank: x}, {record: b, rank: y}) => {
     if (sort === 'title') return compare(a.title.toLowerCase(), b.title.toLowerCase()) || byId(a, b);
     if (sort === 'date') return compare(b.details.checked || '', a.details.checked || '') || byId(a, b);
@@ -178,12 +189,16 @@ async function start() {
       element('code', record.id + ' / ' + index.revision));
     detail.focus();
     try {
-      if (!graph) {
+      let loaded = graph;
+      if (!loaded) {
         pendingGraph ??= read(app.dataset.neighborhoods).finally(() => { pendingGraph = undefined; });
-        graph = await pendingGraph;
+        loaded = await pendingGraph;
       }
+      // Reuse a matching read even after Back. A mismatched pair must
+      // remain retryable on the next selection.
+      const group = linksFor(index, loaded, record.id);
+      graph = loaded;
       if (current !== generation) return;
-      const group = linksFor(index, graph, record.id);
       const list = element('ul');
       for (const edge of group.neighbors) {
         const neighbor = records.get(edge.id);
@@ -203,6 +218,9 @@ async function start() {
     }
   }
 
+  // A graph step changes id and via only. Keep exactly one rendered page
+  // and its focus targets instead of searching the whole catalog again.
+  let displayed;
   let renderedHash;
   function render(reason) {
     renderedHash = location.hash;
@@ -214,7 +232,6 @@ async function start() {
       for (const box of boxes) box.checked = active.includes(box.value);
       heading.textContent = name + (active.length ? ' (' + active.length + ')' : '');
     }
-    const page = search(index, params);
     const status = get('status');
     // Only rendered results can be return targets. Carry the original through
     // further graph steps without adding it to the query or the result links.
@@ -222,22 +239,28 @@ async function start() {
     const id = params.get('id');
     params.delete('via');
     params.delete('id');
-    const triggers = new Map();
-    get('results').replaceChildren(...(page.records || []).map(r => result(r, params, triggers)));
+    const query = params.toString();
+    if (displayed?.query !== query) {
+      const page = search(index, params);
+      const triggers = new Map();
+      get('results').replaceChildren(...(page.records || []).map(r => result(r, params, triggers)));
+      const pager = get('pager');
+      pager.replaceChildren();
+      if (page.page > 1) pager.append(link('Previous', fragment(params, 'page', page.page - 1)));
+      if (page.page < page.pages) pager.append(link('Next', fragment(params, 'page', page.page + 1)));
+      displayed = {query, page, triggers};
+    }
+    const {page, triggers} = displayed;
     status.textContent = page.error || (page.total
       ? page.total + (page.total === 1 ? ' match' : ' matches') + ' / Page ' + page.page + ' of ' + page.pages
       : 'No matches. Try fewer terms or clear the filters.');
-    const pager = get('pager');
-    pager.replaceChildren();
-    if (page.page > 1) pager.append(link('Previous', fragment(params, 'page', page.page - 1)));
-    if (page.page < page.pages) pager.append(link('Next', fragment(params, 'page', page.page + 1)));
     // An invalid query must not send a reader straight to a stale selection.
     const record = page.error ? undefined : records.get(id);
     const missing = id && !record && !page.error;
     if (missing) status.textContent = 'Selected record unavailable in this snapshot. ' + status.textContent;
     const origin = triggers.has(via) ? via : id;
-    const target = !id && returnTo?.query === params.toString() ? triggers.get(returnTo.id) : undefined;
-    returnTo = record && triggers.has(origin) ? {id: origin, query: params.toString()} : undefined;
+    const target = !id && returnTo?.query === query ? triggers.get(returnTo.id) : undefined;
+    returnTo = record && triggers.has(origin) ? {id: origin, query} : undefined;
     void showLinks(params, record, {origin: returnTo?.id, onPage: triggers.has(id)}, ++generation);
     // Surface a copied query error on arrival. Leave focus in the form while typing.
     if (!record && (reason === 'navigate' || (reason === 'load' && (page.error || missing)))) {
