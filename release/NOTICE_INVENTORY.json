@@ -1,9 +1,9 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "1c127d6b8c66d3059ca423af87241de7bc80dacac53cb2cd2af32694327326ac",
+  "source_lock_sha256": "247a60e6fc850845bd16f38abf51e8aa5c54da3983d77e4d55874ee024c2ff22",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
-  "notices_sha256": "3ae8502d22ae23a4e4c09dbeb1b2cc11fce8b0e085ed442c5940ff00aec62263",
+  "notices_sha256": "e5768ba71c139978985a10413ee8833fc15407ff98d965cc87b09a464581428b",
   "scope": "All 742 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host, and a Unicode confusables.txt data subset embedded in agentciv-board (non_crate_sources). Project MIT does not relicense third-party components.",
   "source_method": {
     "full_metadata_command": "cargo metadata --offline --locked --format-version 1",
@@ -28922,21 +28922,21 @@
     },
     {
       "name": "tokio",
-      "version": "1.55.0",
+      "version": "1.55.1",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e",
+      "registry_archive_sha256": "a24fcb985fb3225094813ef0a31bf46ac93c9cae3c875f0930cf111b55c347ec",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "59e4e3c05790e0d7fc1c698de920ad09e52f66997d9965dcd5355ea59678115b"
+        "sha256": "75c066e2b4a1b8b0fb554803b00110ba6de77b02c3a4a6a7e08e1c6d052947c7"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "253cd04c6714889df2d32f3f64d669179a1c95c76ac43c40882c52eb06bc3552",
-          "byte_offset": 25234199,
+          "byte_offset": 25755818,
           "byte_length": 1070,
           "kind": "license_text"
         }
@@ -34302,7 +34302,7 @@
     ]
   },
   "release_blockers": [],
-  "source_review_date": "2026-12-30",
+  "source_review_date": "2026-12-31",
   "maintenance_lock_review_v0_1_1": {
     "record": "release/MAINTENANCE_LOCK_V0_1_1.json",
     "previous_lock_sha256": "c04074fcac1e4943a7d64cb6f713721358fed0c65ad2a897308a1bc894ae49c8",
@@ -41773,6 +41773,36 @@
     "new_or_updated_packages": [],
     "removed_or_superseded_packages": [],
     "retained_superseded_sections": [],
+    "packages_without_selected_notice_files": [],
+    "native_windows_membership_changed": [],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "automated_refresh_2026_12_31": {
+    "refreshed": "2026-12-31",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "1c127d6b8c66d3059ca423af87241de7bc80dacac53cb2cd2af32694327326ac",
+    "current_lock_sha256": "247a60e6fc850845bd16f38abf51e8aa5c54da3983d77e4d55874ee024c2ff22",
+    "previous_notices_sha256": "3ae8502d22ae23a4e4c09dbeb1b2cc11fce8b0e085ed442c5940ff00aec62263",
+    "previous_notices_bytes": 25755782,
+    "current_notices_bytes": 25756889,
+    "new_or_updated_packages": [
+      "tokio:1.55.1"
+    ],
+    "removed_or_superseded_packages": [
+      "tokio:1.55.0"
+    ],
+    "retained_superseded_sections": [
+      {
+        "package": "tokio:1.55.0",
+        "filename": "LICENSE",
+        "byte_offset": 25234199,
+        "byte_length": 1070,
+        "sha256": "253cd04c6714889df2d32f3f64d669179a1c95c76ac43c40882c52eb06bc3552"
+      }
+    ],
     "packages_without_selected_notice_files": [],
     "native_windows_membership_changed": [],
     "compiler_change": null,
