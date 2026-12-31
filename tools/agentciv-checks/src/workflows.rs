@@ -848,6 +848,46 @@ fn check_exception_entry(
     }
 }
 
+/// The steps that install the cargo-deny release crates.io reports as latest at
+/// run time. `SHA` stands for a full commit hash of `taiki-e/install-action`.
+/// A release newer than that action's manifest falls back to `cargo install --locked`.
+const PREBUILT_DENY: [&str; 13] = [
+    "- name: Find the latest cargo-deny release on crates.io",
+    "id: cargo-deny",
+    "shell: bash",
+    "run: |",
+    r#"version="$(cargo search --color never --limit 10 cargo-deny | sed -n 's/^cargo-deny = "\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)".*/\1/p')""#,
+    r#"if [ -z "$version" ]; then echo "latest cargo-deny release not found" >&2; exit 1; fi"#,
+    r#"echo "tool=cargo-deny@$version" >> "$GITHUB_OUTPUT""#,
+    "- name: Install the latest cargo-deny",
+    "uses: taiki-e/install-action@SHA",
+    "with:",
+    "tool: ${{ steps.cargo-deny.outputs.tool }}",
+    "checksum: true",
+    "fallback: cargo-install",
+];
+
+fn ci_has_prebuilt_deny(ci: &str) -> bool {
+    let lines: Vec<&str> = ci
+        .lines()
+        .map(strip_yaml_comment)
+        .filter(|line| !line.is_empty())
+        .collect();
+    lines.windows(PREBUILT_DENY.len() + 1).any(|window| {
+        let (steps, next) = window.split_at(PREBUILT_DENY.len());
+        next[0].starts_with("- ")
+            && steps.iter().zip(PREBUILT_DENY).all(|(line, expected)| {
+                match expected.strip_suffix("SHA") {
+                    Some(prefix) => line.strip_prefix(prefix).is_some_and(|sha| {
+                        sha.len() == 40
+                            && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                    }),
+                    None => *line == expected,
+                }
+            })
+    })
+}
+
 fn ci_has_active_command(ci: &str, exact_install: bool) -> bool {
     let install_re =
         Regex::new(r"^(?:-[ \t]+)?(?:run:[ \t]*)?cargo install cargo-deny --locked[ \t]*$")
@@ -880,7 +920,8 @@ fn ci_has_active_command(ci: &str, exact_install: bool) -> bool {
 /// Check that every RustSec exception in `deny.toml` names an advisory or crate,
 /// carries a written reason, and is preceded by a `# Review by YYYY-MM-DD.` line,
 /// and that CI runs the advisories gate with the latest cargo-deny release installed
-/// with `--locked`. This checks the shape of each exception, not whether its reason is true.
+/// with `--locked` or from a checksummed prebuilt binary. This checks the shape of each
+/// exception, not whether its reason is true.
 pub fn check_advisory_exceptions(root: &Path) -> CheckResult<Vec<String>> {
     let path = root.join("deny.toml");
     let content = fs::read_to_string(&path)?;
@@ -1009,11 +1050,11 @@ pub fn check_advisory_exceptions(root: &Path) -> CheckResult<Vec<String>> {
     }
     let ci_path = root.join(".github/workflows/ci.yml");
     let ci = fs::read_to_string(&ci_path)?;
-    // The latest cargo-deny release, built from its own lock file. A frozen
-    // `--version` would stop the gate from reading newer advisory formats.
-    if !ci_has_active_command(&ci, true) {
+    // The latest cargo-deny release, resolved at run time. A frozen version
+    // would stop the gate from reading newer advisory formats.
+    if !ci_has_active_command(&ci, true) && !ci_has_prebuilt_deny(&ci) {
         issues.push(format!(
-            "{}: install the latest cargo-deny release with `cargo install cargo-deny --locked` and no `--version` pin",
+            "{}: install the latest cargo-deny release resolved at run time, with `cargo install cargo-deny --locked` or the prebuilt install-action steps, and no version pin",
             ci_path.display()
         ));
     }
@@ -1310,6 +1351,48 @@ mod tests {
         assert!(issues[0].contains("[advisories]"));
         assert!(issues[1].contains("latest cargo-deny"));
         assert!(issues[2].contains("check advisories"));
+    }
+
+    #[test]
+    fn advisory_gate_accepts_only_the_latest_prebuilt_deny() {
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        let mut ci = String::new();
+        for line in PREBUILT_DENY {
+            ci.push_str("      ");
+            if line.ends_with("@SHA") {
+                ci.push_str(&line.replace("SHA", &format!("{sha} # v2.0.0")));
+            } else {
+                ci.push_str(line);
+            }
+            ci.push('\n');
+        }
+        ci.push_str("      - run: cargo deny --locked check advisories\n");
+        let dir = tempfile::tempdir().unwrap();
+        write_advisory_fixture(dir.path(), "[advisories]\n", &ci);
+        let issues = check_advisory_exceptions(dir.path()).unwrap();
+        assert!(issues.is_empty(), "{issues:?}");
+        assert!(ci_has_prebuilt_deny(&ci.replace('\n', "\r\n")));
+
+        for (from, to) in [
+            ("${{ steps.cargo-deny.outputs.tool }}", "cargo-deny@0.20.2"),
+            ("${{ steps.cargo-deny.outputs.tool }}", "cargo-deny"),
+            ("checksum: true", "checksum: false"),
+            ("fallback: cargo-install", "fallback: skip"),
+            ("exit 1;", "exit 0;"),
+            (sha, "v2"),
+            (sha, "ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ"),
+            (
+                "fallback: cargo-install",
+                "fallback: cargo-install\n        if: false",
+            ),
+        ] {
+            let broken = ci.replace(from, to);
+            assert_ne!(broken, ci);
+            assert!(!ci_has_prebuilt_deny(&broken), "{to}");
+        }
+        assert!(!ci_has_prebuilt_deny(
+            &PREBUILT_DENY.join("\n").replace("SHA", sha)
+        ));
     }
 
     #[test]
