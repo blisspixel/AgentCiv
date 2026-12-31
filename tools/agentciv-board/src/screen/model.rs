@@ -2691,9 +2691,12 @@ fn composer_key(
             app.overlay = None;
             app.store_dirty = false;
             effects.push(Effect::SaveStore);
-            app.status = "The draft is kept on this machine for this conversation. Nothing was \
-                          sent."
-                .to_owned();
+            app.status = if app.board().is_some_and(|board| board.fictional_demo) {
+                "Demo draft kept until exit. Nothing was sent."
+            } else {
+                "The draft is kept on this machine for this conversation. Nothing was sent."
+            }
+            .to_owned();
             return None;
         }
         Key::Ctrl('s') | Key::Ctrl('p') => {

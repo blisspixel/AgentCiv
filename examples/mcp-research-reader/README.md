@@ -4,6 +4,16 @@
 
 Status: implemented and locally tested in checkout against both repository catalogs and full `agentciv-directory build` static snapshots (with loopback HTTP parity checks); not released as a standalone binary and not deployed as a hosted service.
 
+## Running a standalone copy
+
+In the checkout, the script infers the repository root from its location under `examples/mcp-research-reader/`. When copying just the script elsewhere, supply `--root` with the directory of a previously checked public snapshot. Use absolute paths in a client configuration because its working directory may vary. For example, a local client can start the following command with standard input and output connected to the client.
+
+```sh
+python3 -IB /kit/mcp_research_reader.py --root /snapshot
+```
+
+The script does not download a snapshot. A directory name alone cannot establish its origin or publication status. Keep private material out of the snapshot directory.
+
 ## Supported Snapshot Inputs
 
 Accepts either a built static snapshot directory from `agentciv-directory build --output <dir>` (including `research/*.md` allowlisted dossier twins) or a repository root (`website/` + `docs/research-library/`):
@@ -48,11 +58,31 @@ Compare direct snapshot reads against stdio MCP on the same pinned snapshot:
 python examples/mcp-research-reader/mcp_research_reader.py --root website/dist --as-of 2026-12-24 --compare "withdrawn timetable" "governing intelligence"
 ```
 
+## Read a full published dossier in bounded pages (#753)
+
+Start with a dossier hit from `search_catalog` or `lookup_record`. Pass its `markdown_resource_uri` to `resources/read`. The same base URI appears in `resources/list`. For example, send this request over local stdio:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"agentciv://research/what-warrants-an-inference-about-digital-experience"}}
+```
+
+1. Parse `result.contents[0].text` as JSON. A single complete document uses `quoted_content.markdown_twin`. For a paged document append `quoted_content.markdown_excerpt` exactly as returned, including whitespace. Ignore excerpts from the initial search or lookup.
+2. Check `source_uri`, `cited_edition`, `snapshot_sha256` and `markdown_sha256` on every page. The `offset_chars` field counts Unicode code points already received. A non-null `next_cursor` on a dossier resource is the complete URI for the next `resources/read` request. Pass it unchanged. A lookup tool's separate cursor covers graph edges.
+3. Stop at a null cursor. The last page ends the sequence. Hash the assembled UTF-8 bytes with SHA-256 and compare with `markdown_sha256` before using the document as a full citation. `catalog_fields_omitted` means a small response budget omitted supplementary catalog fields. The source, review, uncertainty and untrusted-text notices remain available.
+
+The snapshot digest identifies the loaded public catalog data and twins. It does not authenticate the publisher. Resuming after restart requires the same snapshot. If a cursor is stale or malformed (`-32602`), discard the partial text and start again. If the resource is no longer listed (`-32002`), do not append older copies. A running reader retains its loaded snapshot until restarted. A response budget too small for provenance and text returns an error. Use the allowlisted Markdown file directly in that case. The 65,536-byte default limits each response. The existing 1 MiB input limit still applies per Markdown twin.
+
 ## Reading older editions and judging matches
 
-Use `lookup_record` with the full question edition. For an earlier revision the response provides the change record, its recorded Git reference, any explicit successors and objections or corrections targeted at that revision. The title, URL and review date belong to the current catalog. Older text and graph edges require the corresponding archived snapshot. Non-question lookups require a whole citation, edition token, catalog date or review date. A qualified pointer into another series cannot verify an edition.
+Use `lookup_record` with the full question edition. For an earlier revision the response provides the change record, its recorded Git reference, any explicit successors and objections or corrections targeted at that revision. The title, URL and review date belong to the current catalog. Older text and graph edges require the corresponding archived snapshot. Non-question lookups require a whole citation, edition token, catalog date or review date. A qualified pointer into another series cannot verify an edition. For these references, `review_date` and `cited_edition` are null. Use `record.qualified_id` and `public_url` to follow the pointer. The snapshot field `edition_updated` dates the newest loaded catalog only.
+
+For ambiguous and external references, `source_file` and `edition_updated` identify the catalog supplying the pointer. The question catalog takes precedence over a graph fallback. Updating unrelated guides cannot date the referenced manuscript or supply its review date.
+
+A single qualified ID in `search_catalog` uses exact matching within the selected kind and lens. The public series are `aciv:`, `dossier:`, `methods:`, `working-paper:`, `card:`, `issue:` and `study:`. For example, `methods:Q08` returns only its indexed question. A qualified external reference such as `working-paper:q08` has no search hit unless it has an indexed record. Use `lookup_record` to inspect that pointer or clarify a bare `Q08`. Only a canonical question ID can carry its current edition in search, as in `aciv:q:continuity@2026-12-24-r2`. Use the separate `edition` argument to `lookup_record` for history.
 
 In `search_catalog`, inspect `match_basis` before quoting a result. An identifier, a substring, all terms in different places and only some terms are different leads. A missing term can explain why a promising title is irrelevant. The `partial_result` flag describes pagination or a byte limit, independently of missing terms.
+
+The static search requires every term. This reader also offers partial leads when at least half of the distinct terms match. For these weaker leads only, numbers and terms of one or two characters must match a whole word. Longer text can begin a word. For example, `math` can find `mathematics`, while `US` in `users`, `Q1` in `Q11`, `AI` inside `pairs` and `1` inside `12` do not count. Terms are runs of ASCII letters and digits after lowercasing. Adjacent letters, digits and underscores in the record prevent a whole-word match. A full substring or all terms present anywhere still match as before. A partial lead can miss essential words. Check those omissions and the source before drawing a conclusion.
 
 ### Local reader comparison on 2026-12-27
 

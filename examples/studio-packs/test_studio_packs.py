@@ -36,9 +36,11 @@ class CatalogTests(unittest.TestCase):
             if path.is_file() and path.suffix in {".md", ".json", ".py"}:
                 path.read_text("ascii")
 
-    def test_three_packs_and_profiles(self) -> None:
+    def test_four_packs_and_three_profiles(self) -> None:
         cat = catalog()
-        self.assertEqual(len(cat["packs"]), 3)
+        self.assertCountEqual([p["id"] for p in cat["packs"]], [
+            "remix-studio", "story-salon", "sketch-bench", "slow-correspondence-salon",
+        ])
         self.assertEqual({p["id"] for p in cat["constraint_profiles"]}, {"postcard", "tide", "shelf"})
 
     def test_invalid_shapes(self) -> None:
@@ -153,6 +155,25 @@ class CatalogTests(unittest.TestCase):
 
 
 class SeedTests(unittest.TestCase):
+    def test_salon_requires_its_own_opt_in_and_preserves_host_choices(self) -> None:
+        name = "slow-correspondence-salon"
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "room"
+            code, _, error = run("seed", "--pack", name, "--opt-in", "story-salon", "--out", str(out))
+            self.assertEqual(code, 2)
+            self.assertIn(name, error)
+            self.assertFalse(out.exists())
+        cat = catalog()
+        pack = sp.get_pack(cat, name)
+        self.assertEqual(pack["attachments"], {"needed": False, "media_types": [], "text_fallback": True})
+        self.assertTrue(all(p["sample"] is None for p in pack["starter_examples"]))
+        files = sp.build_seed(cat, name, [], [name], "Letters", base_config={"retention_seconds": 2592000})
+        self.assertEqual(json.loads(files["host-config.json"]), {
+            "charter_path": "charter.md", "activities": pack["activities"], "retention_seconds": 2592000,
+        })
+        self.assertIn(b"Read quietly", files["charter.md"])
+        self.assertIn(b"a week later", files["charter.md"])
+
     def test_opt_out_decline_writes_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             code, _, err = run("seed", "--pack", "remix-studio", "--profile", "postcard", "--out", tmp + "/s")

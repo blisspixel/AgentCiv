@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 from datetime import date
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -74,6 +75,8 @@ JSONRPC_INVALID_PARAMS = -32602
 MCP_RESOURCE_NOT_FOUND = -32002
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
+# Same qualified series as website/research-search.js. Mixed prose stays lexical.
+_QUALIFIED_SEARCH_RE = re.compile(r"(?:aciv|dossier|methods|working-paper|card|issue|study):\S*")
 _RAW_SAFE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,127}$")
 _UNSAFE_SCHEME_RE = re.compile(r"^(?:file|https?|ftp|data|javascript):", re.IGNORECASE)
 _SEARCHABLE_KINDS = frozenset(
@@ -104,8 +107,11 @@ class MethodMissingError(Exception):
     """Signals JSON-RPC -32601 Method/tool not found."""
 
 
-def _default_repo_root() -> Path:
-    return Path(__file__).resolve().parents[2]
+def _default_repo_root() -> Path | None:
+    folder = Path(__file__).resolve().parent
+    if folder.name == "mcp-research-reader" and folder.parent.name == "examples":
+        return folder.parent.parent
+    return None
 
 
 def _parse_iso_date(raw: object, *, field: str) -> date:
@@ -416,6 +422,8 @@ class CatalogItem:
                 _snippet_copy(self.quoted_content) if snippet_only else self.quoted_content
             ),
         }
+        if self.kind == "dossier":
+            envelope["markdown_resource_uri"] = self.uri
         if self.lenses:
             envelope["lenses"] = list(self.lenses)
         if age_days > stale_after_days:
@@ -426,13 +434,36 @@ class CatalogItem:
         return envelope
 
 
+def _partial_hit(blob: str, token: str) -> bool:
+    """Only longer text prefixes count toward a partial lead."""
+    whole_word = len(token) <= 2 or token.isdigit()
+    start = blob.find(token)
+    while start >= 0:
+        end = start + len(token)
+        if (start == 0 or not (blob[start - 1].isalnum() or blob[start - 1] == "_")) and (
+            not whole_word or end == len(blob) or not (blob[end].isalnum() or blob[end] == "_")
+        ):
+            return True
+        start = blob.find(token, end)
+    return False
+
+
+def _matched_terms(blob: str, tokens: list[str]) -> set[str]:
+    """Keep complete substring searches. Require stronger evidence for partial leads."""
+    hits = {token for token in tokens if token in blob}
+    if len(hits) == len(tokens) or 2 * len(hits) < len(tokens):
+        return hits
+    return {token for token in hits if _partial_hit(blob, token)}
+
+
 def _match_basis(item: CatalogItem, query: str, tokens: list[str]) -> dict[str, object]:
     """A lexical lead can come from a single word in a long review note."""
     if query == item.item_id.lower() or query in (alias.lower() for alias in item.aliases):
         return {"kind": "identifier"}
     if query in item.title.lower() or query in item.description.lower() or query in item.search_blob:
         return {"kind": "substring"}
-    missing = [token for token in tokens if token not in item.search_blob]
+    matched = _matched_terms(item.search_blob, tokens)
+    missing = [token for token in tokens if token not in matched]
     return {"kind": "some_terms" if missing else "all_terms", "missing_terms": missing}
 
 
@@ -694,6 +725,15 @@ def _load_optional_catalog(
     return raw, _rel_posix(resolved_root, path), upd
 
 
+@dataclass(frozen=True)
+class AliasEntry:
+    """Keep provenance beside the quoted row, never inside its untrusted fields."""
+
+    row: dict[str, Any]
+    source_file: str
+    updated: str
+
+
 class CatalogSnapshot:
     """In-memory allowlisted snapshot loaded strictly from pinned local JSON + twins."""
 
@@ -708,14 +748,21 @@ class CatalogSnapshot:
         missing_optional_catalogs: tuple[str, ...],
         by_canonical_id: dict[str, CatalogItem],
         alias_map: dict[str, CatalogItem],
-        ambiguous_aliases: dict[str, dict[str, Any]],
-        qualified_refs: dict[str, dict[str, Any]],
+        ambiguous_aliases: dict[str, AliasEntry],
+        qualified_refs: dict[str, AliasEntry],
         graph_doc: dict[str, Any] | None,
         questions_doc: dict[str, Any] | None,
         changes_doc: dict[str, Any] | None,
         changes_source_file: str | None,
         invitations_doc: dict[str, Any] | None,
     ) -> None:
+        # Bind continuations to the entire loaded public view, including review
+        # metadata and all twins. A fresh process on the same view can resume.
+        digest = hashlib.sha256()
+        for item in sorted(items, key=lambda i: i.uri):
+            record = (item.uri, item.source_file, item.quoted_content)
+            digest.update(json.dumps(record, sort_keys=True, separators=(",", ":")).encode())
+        self.snapshot_sha256 = digest.hexdigest()
         self.items: list[CatalogItem] = items
         self.by_uri: dict[str, CatalogItem] = {item.uri: item for item in items}
         self.searchable: list[CatalogItem] = [
@@ -857,8 +904,8 @@ class CatalogSnapshot:
         items: list[CatalogItem] = []
         by_canonical_id: dict[str, CatalogItem] = {}
         alias_map: dict[str, CatalogItem] = {}
-        ambiguous_aliases: dict[str, dict[str, Any]] = {}
-        qualified_refs: dict[str, dict[str, Any]] = {}
+        ambiguous_aliases: dict[str, AliasEntry] = {}
+        qualified_refs: dict[str, AliasEntry] = {}
 
         def _register_item(item: CatalogItem, *canonical_ids: str) -> None:
             items.append(item)
@@ -1475,6 +1522,14 @@ class CatalogSnapshot:
                     json.dumps(q.get("source_notes", []), ensure_ascii=True),
                     json.dumps(q.get("withdrawn_contributions", []), ensure_ascii=True),
                 ]
+                # Match the revision fields selected by agentciv-directory/discovery.rs.
+                # A historical summary is a lead to the current question, not its old text.
+                for revision in revisions:
+                    blob_parts.extend((
+                        _str_field(revision, "edition"),
+                        _str_field(revision, "kind", required=False),
+                        _str_field(revision, "summary", required=False),
+                    ))
                 _register_item(
                     CatalogItem(
                         uri=f"agentciv://question/{anchor}",
@@ -1510,10 +1565,10 @@ class CatalogSnapshot:
 
             for amb in _list_field(questions_raw, "ambiguous_aliases", required=False):
                 if isinstance(amb, dict) and isinstance(amb.get("alias"), str):
-                    ambiguous_aliases[amb["alias"].lower()] = amb
+                    ambiguous_aliases[amb["alias"].lower()] = AliasEntry(amb, q_rel, q_upd)
                     for cand in _list_field(amb, "candidates", required=False):
                         if isinstance(cand, dict) and isinstance(cand.get("qualified_id"), str):
-                            qualified_refs[cand["qualified_id"].lower()] = cand
+                            qualified_refs[cand["qualified_id"].lower()] = AliasEntry(cand, q_rel, q_upd)
 
         # 7. Invitations from invitations.json.
         if invitations_raw is not None:
@@ -2043,10 +2098,14 @@ class CatalogSnapshot:
 
             for amb in _list_field(graph_raw, "ambiguous_aliases", required=False):
                 if isinstance(amb, dict) and isinstance(amb.get("alias"), str):
-                    ambiguous_aliases.setdefault(amb["alias"].lower(), amb)
+                    ambiguous_aliases.setdefault(
+                        amb["alias"].lower(), AliasEntry(amb, graph_rel, graph_updated_str)
+                    )
                     for cand in _list_field(amb, "candidates", required=False):
                         if isinstance(cand, dict) and isinstance(cand.get("qualified_id"), str):
-                            qualified_refs.setdefault(cand["qualified_id"].lower(), cand)
+                            qualified_refs.setdefault(
+                                cand["qualified_id"].lower(), AliasEntry(cand, graph_rel, graph_updated_str)
+                            )
 
         updated_sorted = sorted(updated_dates)
         return cls(
@@ -2077,6 +2136,9 @@ class CatalogSnapshot:
             "untrusted_data_notice": UNTRUSTED_DATA_NOTICE,
         }
 
+    def _alias_meta(self, entry: AliasEntry) -> dict[str, object]:
+        return {**self._base_meta(), "edition_updated": entry.updated, "source_file": entry.source_file}
+
     def list_resources(self, *, cursor: str | None, page_size: int) -> dict[str, object]:
         offset = _parse_cursor(cursor)
         page = self.items[offset : offset + page_size]
@@ -2102,7 +2164,7 @@ class CatalogSnapshot:
 
     def _resolve_identifier(
         self, identifier: str
-    ) -> tuple[str, CatalogItem | None, dict[str, Any] | None]:
+    ) -> tuple[str, CatalogItem | None, AliasEntry | None]:
         needle = _reject_unsafe_identifier(identifier).lower()
         if needle in self.ambiguous_aliases:
             return "ambiguous", None, self.ambiguous_aliases[needle]
@@ -2131,6 +2193,22 @@ class CatalogSnapshot:
                 return lid
         return low
 
+    def _qualified_search_item(self, query: str) -> CatalogItem | None:
+        """Match a complete public index ID, never a fragment or historical citation."""
+        if query in self.ambiguous_aliases:
+            return None
+        base, separator, edition = query.partition("@")
+        if not separator:
+            return self.by_canonical_id.get(base) or self.alias_map.get(base)
+        # Only the canonical question ID can carry its current edition in search.
+        # A historical edition needs lookup_record with a separate edition argument.
+        item = self.by_canonical_id.get(base)
+        if item is not None and item.kind == "question" and isinstance(item.quoted_content, dict):
+            current = item.quoted_content.get("edition")
+            if isinstance(current, str) and edition == current.lower():
+                return item
+        return None
+
     def search_catalog(
         self,
         query: str,
@@ -2156,6 +2234,8 @@ class CatalogSnapshot:
         resolved_lens = self._resolve_lens_filter(lens) if lens and lens.strip() else None
         tokens = list(dict.fromkeys(_WORD_RE.findall(q_clean.lower())))
         q_lower = q_clean.lower()
+        qualified = _QUALIFIED_SEARCH_RE.fullmatch(q_lower) is not None
+        target = self._qualified_search_item(q_lower) if qualified else None
         scored: list[tuple[int, CatalogItem]] = []
         for item in self.searchable:
             if kind != "all" and item.kind != kind:
@@ -2163,6 +2243,10 @@ class CatalogSnapshot:
             if resolved_lens is not None:
                 if resolved_lens not in [ln.lower() for ln in item.lenses]:
                     continue
+            if qualified:
+                if item is target:
+                    scored.append((20, item))
+                continue
             title_lower = item.title.lower()
             desc_lower = item.description.lower()
             score = 0
@@ -2175,7 +2259,7 @@ class CatalogSnapshot:
             if q_lower in item.search_blob:
                 score += 4
             if tokens:
-                hits = sum(1 for tok in tokens if tok in item.search_blob)
+                hits = len(_matched_terms(item.search_blob, tokens))
                 if hits == len(tokens):
                     score += 3 + hits
                 elif hits > 0 and len(tokens) > 1 and hits >= (len(tokens) + 1) // 2:
@@ -2206,7 +2290,7 @@ class CatalogSnapshot:
                         stale_after_days=stale_after_days,
                         snippet_only=True,
                     ),
-                    "match_basis": _match_basis(item, q_lower, tokens),
+                    "match_basis": {"kind": "identifier"} if qualified else _match_basis(item, q_lower, tokens),
                 }
                 for _, item in window
             ],
@@ -2253,8 +2337,8 @@ class CatalogSnapshot:
                 "status": "clarification_required",
                 "resolution": "clarification_required",
                 "query": identifier.strip(),
-                "note": extra.get("note", ""),
-                "candidates": extra.get("candidates", []),
+                "note": extra.row.get("note", ""),
+                "candidates": extra.row.get("candidates", []),
                 "cited_edition": None,
                 "counterarguments_and_contradictions": [],
                 "scope": "Bare identifier collides across independent AgentCiv series.",
@@ -2263,7 +2347,7 @@ class CatalogSnapshot:
                 ),
                 "partial_result": False,
                 "next_cursor": None,
-                **self._base_meta(),
+                **self._alias_meta(extra),
             }
 
         if status == "qualified_ref" and extra is not None:
@@ -2277,30 +2361,30 @@ class CatalogSnapshot:
                     "negative_search_scope": NEGATIVE_SEARCH_SCOPE,
                     "partial_result": False,
                     "next_cursor": None,
-                    **self._base_meta(),
+                    **self._alias_meta(extra),
                 }
-            url = str(extra.get("url", ""))
-            is_draft = "docs/open-questions/" in url or "draft" in str(extra.get("series", "")).lower()
+            url = str(extra.row.get("url", ""))
+            is_draft = "docs/open-questions/" in url or "draft" in str(extra.row.get("series", "")).lower()
             return {
                 "status": "qualified_external_reference",
                 "resolution": "exact",
                 "query": identifier.strip(),
                 "source_uri": None,
-                "source_file": "website/research-questions.json",
                 "public_url": url,
-                "review_date": self.newest_updated,
-                "cited_edition": f"{extra.get('qualified_id')}@{self.newest_updated}",
+                # The newest catalog timestamp cannot date a work in another series.
+                "review_date": None,
+                "cited_edition": None,
                 "counterarguments_and_contradictions": [],
-                "scope": f"Qualified series entry from {extra.get('series')}.",
+                "scope": f"Qualified series entry from {extra.row.get('series')}.",
                 "limitations": (
                     "Repository-only unreviewed working paper; not published in website allowlist."
                     if is_draft
                     else "External series pointer recorded in ambiguous_aliases table."
                 ),
-                "record": extra,
+                "record": extra.row,
                 "partial_result": False,
                 "next_cursor": None,
-                **self._base_meta(),
+                **self._alias_meta(extra),
             }
 
         if status != "exact" or item is None:
@@ -2538,8 +2622,8 @@ class CatalogSnapshot:
                 "status": "clarification_required",
                 "resolution": "clarification_required",
                 "query": identifier.strip(),
-                "note": extra.get("note", ""),
-                "candidates": extra.get("candidates", []),
+                "note": extra.row.get("note", ""),
+                "candidates": extra.row.get("candidates", []),
                 "cited_edition": None,
                 "counterarguments_and_contradictions": [],
                 "scope": "Bare identifier collides across series.",
@@ -2547,7 +2631,7 @@ class CatalogSnapshot:
                 "partial_result": False,
                 "next_cursor": None,
                 "edges": [],
-                **self._base_meta(),
+                **self._alias_meta(extra),
             }
 
         if status != "exact" or item is None:
@@ -3015,6 +3099,8 @@ class ReadOnlyMcpServer:
             return None
 
         try:
+            if method == "resources/read":
+                return self._read_resource(req_id, (params or {}).get("uri"))
             result, list_offset = self._dispatch(method, params or {})
         except ParamsError as exc:
             return self._error(req_id, JSONRPC_INVALID_PARAMS, str(exc))
@@ -3062,6 +3148,86 @@ class ReadOnlyMcpServer:
             ensure_ascii=True,
             separators=(",", ":"),
         )
+
+    def _read_resource(self, req_id: object, uri: object) -> str:
+        if not isinstance(uri, str) or not uri:
+            raise ParamsError("uri parameter must be a non-empty string")
+        if "\\" in uri or ".." in uri or "\x00" in uri or not uri.startswith("agentciv://"):
+            raise ResourceMissingError("Resource URI is not present in this allowlisted catalog snapshot")
+        base, marker, cursor = uri.partition("?")
+        item = self.snapshot.by_uri.get(base)
+        if item is None or (marker and item.kind != "dossier"):
+            raise ResourceMissingError("Resource URI is not present in this allowlisted catalog snapshot")
+        envelope = self.snapshot.read_resource_envelope(
+            base, as_of=self.as_of, stale_after_days=self.stale_after_days
+        )
+        assert envelope is not None
+        entry: dict[str, str] = {"uri": uri, "mimeType": "application/json"}
+        result = {"contents": [entry]}
+        if item.kind != "dossier":
+            entry["text"] = json.dumps(envelope, ensure_ascii=True, indent=2)
+            return self._encode_bounded_result(req_id, "resources/read", result)
+
+        quoted = envelope["quoted_content"]
+        assert isinstance(quoted, dict)
+        text = quoted["markdown_twin"]
+        assert isinstance(text, str)
+        snapshot = self.snapshot.snapshot_sha256
+
+        def page_cursor(position: int) -> str:
+            # Detect stale snapshots, changed offsets and cross-dossier mixups.
+            # This checksum grants no authority. Only by_uri selects content.
+            tag = hashlib.sha256(f"{snapshot}:{base}:{position}".encode()).hexdigest()
+            return f"page={position}.{tag}"
+
+        start = 0
+        if marker:
+            match = re.fullmatch(r"page=([1-9][0-9]{0,6})[.][a-f0-9]{64}", cursor)
+            if not match or (start := int(match[1])) >= len(text) or cursor != page_cursor(start):
+                raise ParamsError("Invalid or stale dossier continuation. Restart from the base URI.")
+
+        envelope.update(
+            snapshot_sha256=snapshot,
+            markdown_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            offset_chars=start,
+        )
+        # Measure both JSON layers, including escapes, request id and the next
+        # URI. Slice Unicode code points only. Never trim source whitespace.
+        metadata = {key: value for key, value in quoted.items() if key != "markdown_twin"}
+        remaining = len(text) - start
+        count = min(remaining, self.max_response_bytes)
+        while True:
+            end = start + count
+            more = end < len(text)
+            if start or more or not metadata:
+                envelope.update(
+                    partial_result=more,
+                    truncated=more,
+                    next_cursor=f"{base}?{page_cursor(end)}" if more else None,
+                    quoted_content={
+                        **metadata,
+                        ("markdown_excerpt" if start or more else "markdown_twin"): text[start:end],
+                    },
+                )
+            entry["text"] = json.dumps(envelope, ensure_ascii=True, separators=(",", ":"))
+            wire = json.dumps(
+                {"jsonrpc": "2.0", "id": req_id, "result": result},
+                ensure_ascii=True, separators=(",", ":"),
+            )
+            if len(wire) <= self.max_response_bytes:
+                return wire
+            if count <= 1:
+                if metadata:
+                    # Keep the full provenance envelope even under a tight cap.
+                    envelope["catalog_fields_omitted"] = True
+                    metadata = {}
+                    count = min(remaining, self.max_response_bytes)
+                    continue
+                error = self._error(req_id, JSONRPC_INVALID_PARAMS, "Dossier metadata exceeds response budget")
+                return error if len(error) <= self.max_response_bytes else self._error(
+                    None, JSONRPC_INVALID_REQUEST, "Request id exceeds response budget"
+                )
+            count //= 2
 
     def _bound_resource_read(self, req_id: object, result: dict[str, Any]) -> str:
         contents = result["contents"]
@@ -3514,31 +3680,6 @@ class ReadOnlyMcpServer:
                 self.snapshot.list_resources(cursor=raw_cursor, page_size=self.page_size),
                 _parse_cursor(raw_cursor),
             )
-        if method == "resources/read":
-            uri = params.get("uri")
-            if not isinstance(uri, str) or not uri:
-                raise ParamsError("uri parameter must be a non-empty string")
-            if "\\" in uri or ".." in uri or "\x00" in uri or not uri.startswith("agentciv://"):
-                raise ResourceMissingError("Resource URI is not present in this allowlisted catalog snapshot")
-            envelope = self.snapshot.read_resource_envelope(
-                uri,
-                as_of=self.as_of,
-                stale_after_days=self.stale_after_days,
-            )
-            if envelope is None:
-                raise ResourceMissingError("Resource URI is not present in this allowlisted catalog snapshot")
-            return (
-                {
-                    "contents": [
-                        {
-                            "uri": uri,
-                            "mimeType": "application/json",
-                            "text": json.dumps(envelope, ensure_ascii=True, indent=2),
-                        }
-                    ]
-                },
-                0,
-            )
         if method == "tools/list":
             return {"tools": self._tool_definitions()}, 0
         if method == "tools/call":
@@ -3744,10 +3885,12 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Run local read-only MCP research catalog server over stdio (#607, #694)."
     )
+    checkout = _default_repo_root()
     parser.add_argument(
         "--root",
         type=Path,
-        default=_default_repo_root(),
+        default=checkout,
+        required=checkout is None,
         help="Repository root or built static snapshot root from agentciv-directory build.",
     )
     parser.add_argument(

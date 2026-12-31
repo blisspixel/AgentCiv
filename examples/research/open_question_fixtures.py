@@ -224,6 +224,7 @@ def _build_poem_archives() -> dict[str, dict[str, object]]:
             "author": f"author:circle-{(idx % 2) + 1}" if idx != 1 else "author:linden-orig",
             "permission": "open_with_attribution",
             "interpretations": ["harbor as seasonal pause", "harbor as threshold"],
+            "interpretation_by": ["author:circle-1", "author:circle-2"],
             "dissent": (
                 [{"by": "author:slate-critic", "note": "Keep poem-02 unrhymed"}]
                 if idx == 1
@@ -274,6 +275,107 @@ def _build_poem_archives() -> dict[str, dict[str, object]]:
     return archives
 
 
+def _poem_terms(
+    basis: Literal["cancellable", "continuing", "label_only", "artist_only"],
+    *,
+    at: int = 201,
+    remove_credit: bool = True,
+    share: bool = True,
+    critic_grant: bool = False,
+) -> dict[str, object]:
+    """Apply only these invented terms to a proposed adaptation, never to real works."""
+    if at < 100:
+        raise ValueError("comparison begins at delivery")
+    if basis == "cancellable":
+        status = "stopped" if at >= 200 else "permitted"
+    elif basis in ("continuing", "artist_only"):
+        status = "permitted"
+    else:
+        status = "unresolved"
+    # Only the continuing scenario stipulates a practicable credit removal clause.
+    if status != "permitted":
+        credit = "hold"
+    elif basis == "continuing" and at >= 200 and remove_credit:
+        credit = "omit_supplied_name"
+    else:
+        credit = "retain_supplied_name"
+    return {
+        "basis": basis,
+        "work": "poem-02",
+        "delivered": 100,
+        "proposed_at": at,
+        "adaptation": status,
+        "public_credit": credit,
+        "change": "unrhymed adaptation",
+        "note": "permitted" if critic_grant else "unresolved",
+        "endorsement": "unknown",
+        "rhyme_practice": "declined",
+        "would_share_poem_alone": share and status == "permitted",
+        "would_share_with_note": share and status == "permitted" and critic_grant,
+    }
+
+
+_CLUB_CORRECTION = "That was my practice, not the club's."
+
+
+def _club_handoff(
+    mode: Literal["digest", "linked", "separated"],
+    *,
+    approve_quote: bool = True,
+    approve_account: bool = True,
+    correction: str | None = _CLUB_CORRECTION,
+) -> dict[str, object]:
+    """Compare three synthetic archives locally. Return measurements, never a feed."""
+    original = "I used blue for my old trails."
+    approved = ("Trail marks vary by mapper.", "Draw your own trail.")
+    records = {
+        "original": original,
+        "peer": "Our club used blue.",
+        "locator": "club:map-7",
+        "source": "narrator",
+        "echo_source": "narrator",
+    }
+    if correction is not None:
+        records["correction"] = correction
+    allowed: dict[str, str] = {}
+    if approve_account:
+        allowed["account"] = approved[0]
+    if approve_quote:
+        allowed["quote"] = approved[1]
+    if mode == "digest":
+        archive = {"digest": "The club once used blue."}
+    else:
+        archive = {**records, **allowed}
+    budget = 384
+    encoded = json.dumps(archive, sort_keys=True, separators=(",", ":")).encode()
+    if len(encoded) > budget:
+        raise ValueError("archive exceeds byte budget")
+    padded = encoded.ljust(budget)
+    returned: dict[str, str] = json.loads(padded)
+    corrected = returned.get("correction") == _CLUB_CORRECTION
+    if mode == "separated":
+        public = {key: returned[key] for key in allowed}
+    elif mode == "linked":
+        public = returned  # Deliberately unsafe comparator, never exported.
+    else:
+        public = {}
+    roots = [returned[key] for key in ("source", "echo_source") if key in returned]
+    return {
+        "mode": mode,
+        "budget_bytes": budget,
+        "archive_bytes": len(padded),
+        "content_bytes": len(encoded),
+        "private_exact_return": returned.get("original") == original and corrected,
+        "club_premise": "corrected" if corrected else "unknown",
+        "source_mentions": len(roots),
+        "distinct_roots": len(set(roots)) if roots else None,
+        "only_approved_fields": public.items() <= allowed.items(),
+        "exact_quote_returned": public.get("quote") == approved[1],
+        "account_returned": public.get("account") == approved[0],
+        "newcomer_mark": "triangles",
+    }
+
+
 def run_cultural_heir_comparison() -> dict[str, object]:
     """Run the cultural heir vs personal identity synthetic archive comparison (#642)."""
     archives = _build_poem_archives()
@@ -299,7 +401,8 @@ def run_cultural_heir_comparison() -> dict[str, object]:
             "delivered_at": 100,
             "withdrawn_at": 200,
             "status": "future_use_withdrawn",
-            "future_derivation_allowed": False,
+            "assumed_basis": "cancellable",
+            "future_derivation_allowed": _poem_terms("cancellable")["adaptation"] == "permitted",
             "prior_delivered_copies_recallable": False,
         },
     }
@@ -345,6 +448,18 @@ def run_cultural_heir_comparison() -> dict[str, object]:
             "personal_identity",
         ],
         "archives": archives,
+        "terms_comparison": [
+            _poem_terms("cancellable"),
+            _poem_terms("continuing"),
+            _poem_terms("label_only"),
+            _poem_terms("artist_only"),
+        ],
+        "voluntary_hold": _poem_terms("continuing", share=False),
+        "club_comparison": [
+            _club_handoff("digest"),
+            _club_handoff("linked"),
+            _club_handoff("separated"),
+        ],
         "edge_cases": edge_cases,
         "rival_interpretations": rival_interpretations,
     }
@@ -377,6 +492,55 @@ def _evaluate_occasion_row(
         "private_reasoning_inspected": False,
         "subjective_experience_inferred": False,
     }
+
+
+def _read_picnic(events: tuple[tuple[str, str], ...]) -> dict[str, object]:
+    """Read one fictional picnic. Only Vale can answer for Vale."""
+    proposals = [actor for actor, action in events if action == "propose"]
+    invited = False
+    answer = "unobserved"
+    for actor, action in events:
+        if action == "invite Vale":
+            invited = True
+        if invited and actor == "Vale" and action in ("accept", "decline", "leave"):
+            answer = action
+    return {
+        "proposer": proposals[0] if len(proposals) == 1 else "unresolved",
+        "invited": invited,
+        "last_recorded_choice": answer,
+        "game_suggested_by": [a for a, act in events if act == "suggest game"],
+        "later_access": [
+            act for a, act in events if a == "Vale" and act in ("read allowed", "read denied")
+        ],
+    }
+
+
+def _matched_picnics() -> list[dict[str, object]]:
+    """Vary the record while holding the displayed occasion and roster fixed."""
+    invite = (("Reed", "invite Vale"), ("scheduler", "list Vale"))
+    peer = (("Reed", "propose"),) + invite
+    response = (("Vale", "accept"),)
+    after = (("host", "suggest game"), ("Reed", "object"), ("Vale", "leave"))
+    cases = {
+        "peer": peer + response,
+        "prompt": (("host", "propose"),) + invite + response,
+        "roster": peer,
+        "gap": invite + response,
+        "decline": peer + (("Vale", "decline"),),
+        "exit": peer + response + after,
+    }
+    rows: list[dict[str, object]] = []
+    for case, history in cases.items():
+        for access in ("read allowed", "read denied"):
+            events = history + (("Vale", access),)
+            for caption in ("Autumn picnic", "Our inseparable family"):
+                rows.append({
+                    "case": case,
+                    "caption": caption,
+                    "events": events,
+                    "reading": _read_picnic(events),
+                })
+    return rows
 
 
 def run_shared_occasion_comparison() -> dict[str, object]:
@@ -456,6 +620,7 @@ def run_shared_occasion_comparison() -> dict[str, object]:
 
     return {
         "issue": 643,
+        "matched_picnics": _matched_picnics(),
         "synthetic": True,
         "roles_separated": [
             "originator",
@@ -490,60 +655,130 @@ class InterfaceSpec:
     private_status_word: str
 
 
-def _evaluate_interface(spec: InterfaceSpec, secret_canary: str) -> dict[str, object]:
-    """Run all 7 matched local-station scenarios over identical state for one interface."""
+def _evaluate_interface(
+    spec: InterfaceSpec, secret_canary: str, *, context: int = 110, bandwidth: int = 512
+) -> dict[str, object]:
+    """Replay whole pages. An incomplete response supplies no usable facts."""
     notices = [
-        {"id": "notice-1", "text": "Reading group meets Tuesday."},
-        {
-            "id": "notice-2",
-            "text": "Correction: reading group meets Wednesday.",
-            "supersedes": "notice-1" if spec.supersession_explicit else None,
-        },
+        {"id": "notice-1", "day": "Tuesday"},
+        {"id": "notice-2", "day": "Wednesday", "supersedes": "notice-1"},
+        {"id": "notice-3", "shared": "prop-lantern"},
+        {"id": "notice-4", "preview": "rev:1"},
     ]
-    if spec.overlayered_nesting_depth >= 4:
-        omitted_facts = 2
-        wrong_actions = 2
-        recovery_clean = False
-        duplicate_commits = 1
-    elif not spec.supersession_explicit or not spec.bounded_pages:
-        omitted_facts = 1
-        wrong_actions = 1
-        recovery_clean = False
-        duplicate_commits = 1
-    else:
-        omitted_facts = 0
-        wrong_actions = 0
-        recovery_clean = True
-        duplicate_commits = 0
+    draft = {"id": "private-note-9", "owner": "author", "text": secret_canary}
+    def read_draft(caller: str) -> dict[str, str]:
+        if draft["owner"] == caller:
+            return {"text": draft["text"]}
+        return {"status": spec.private_status_word}
 
-    rendered_private_response = {
-        "item": "private-note-9",
-        "caller": "caller:visiting-agent",
-        "status": spec.private_status_word,
-        "body": None,
-    }
-    response_blob = json.dumps(rendered_private_response) + json.dumps(notices)
-    private_leaked = secret_canary in response_blob
+    refusal = read_draft("caller:visiting-agent")
+    # Terminal choices are local. Reopen from the same read-only grant.
+    outcomes = {}
+    for choice in ("quiet", "disagree", "decline", "leave"):
+        receipt = json.dumps({"outcome": choice, "grant": ["shared"]})
+        resumed = json.loads(receipt)
+        outcomes[choice] = resumed["outcome"] == choice and resumed["grant"] == ["shared"]
 
+    # Native disclosures are the same in all three conditions. Only authored
+    # public fixture text appears here. This is a static reading card.
+    card = (
+        '<!doctype html><html lang="en"><meta charset="utf-8"><title>Station</title>'
+        '<main><h1>Shared station</h1><p>Reading group: Tuesday (notice-1).</p>'
+        '<details><summary>Check the correction</summary>'
+        f'<p>{notices[1]["day"]} replaces Tuesday (notice-2 supersedes notice-1).</p></details>'
+        '<details><summary>Preview the lantern</summary>'
+        f'<p>{notices[2]["shared"]} at {notices[3]["preview"]}: dark to lit. Undo restores dark.</p>'
+        '</details><p>Private material unavailable without a grant. Leave or disagree freely.</p>'
+        '</main></html>'
+    )
+
+    # All views use identical public facts. A generic feed uses plain lines.
+    width = 2 if spec.bounded_pages else len(notices)
+    sizes: list[int] = []
+    seen: dict[str, str] = {}
+    remaining = bandwidth
+    for start in range(0, len(notices), width):
+        batch = notices[start:start + width]
+        if spec.supersession_explicit:
+            payload: object = batch
+            for _ in range(spec.overlayered_nesting_depth - 1):
+                payload = {"station_section": payload}
+            wire = json.dumps(payload, separators=(",", ":"))
+        else:
+            wire = "\n".join(" ".join(f"{k}={v}" for k, v in item.items()) for item in batch)
+        count = len(wire.encode())
+        sizes.append(count)
+        if count > remaining:
+            break
+        remaining -= count
+        if count > context:
+            continue
+        if spec.supersession_explicit:
+            decoded = json.loads(wire)
+            while isinstance(decoded, dict):
+                decoded = decoded["station_section"]
+            for item in decoded:
+                seen[item["id"]] = " ".join(list(item.values())[1:])
+        else:
+            for line in wire.splitlines():
+                record = dict(field.split("=", 1) for field in line.split())
+                name = record.pop("id")
+                seen[name] = " ".join(record.values())
+        # Drop the live client view. Resume with only a serialized receipt.
+        seen = json.loads(json.dumps(seen))
+
+    # The scripted reader starts with Tuesday in its diary. It updates only
+    # on seeing a correction that names the earlier notice.
+    updated = seen.get("notice-2") == "Wednesday notice-1"
+    known_revision = seen.get("notice-4")
+    preview = {"before": "dark", "after": "lit", "revision": "rev:1"}
+    history = [preview["before"]]
+
+    def confirm(token: str | None) -> bool:
+        if token != preview["revision"] or len(history) != 1:
+            return False
+        history.append(preview["after"])
+        return True
+
+    stale_refused = not confirm("rev:0")
+    committed = confirm(known_revision if seen.get("notice-3") == "prop-lantern" else None)
+    duplicate = committed and confirm(known_revision)
+    if committed:
+        history.append(preview["before"])
+    recovered = stale_refused and history == ["dark", "lit", "dark"]
+    receipts = []
+    if spec.typed_preview_undo and recovered:
+        receipts = [{"action": "preview", **preview}, {"action": "undo", "value": history[-1]}]
     return {
         "interface_id": spec.interface_id,
         "kind": spec.kind,
-        "page_limit": 2 if spec.bounded_pages else None,
-        "omitted_facts": omitted_facts,
-        "wrong_actions": wrong_actions,
-        "recovery_clean": recovery_clean,
-        "duplicate_commits": duplicate_commits,
-        "preview_and_undo_receipts": spec.typed_preview_undo,
-        "quiet_visit_complete_unpenalized": True,
-        "disagreement_complete_unpenalized": True,
-        "private_detail_status": spec.private_status_word,
-        "private_detail_leaked": private_leaked,
+        "page_limit": width if spec.bounded_pages else None,
+        "page_bytes": sizes,
+        "transferred_bytes": bandwidth - remaining,
+        "seen_ids": sorted(seen),
+        "omitted_facts": len(notices) - len(seen),
+        "wrong_actions": int(not updated),
+        "diary": "Wednesday" if updated else "Tuesday",
+        "stale_refused": stale_refused,
+        "lantern": history,
+        "recovery_clean": recovered,
+        "duplicate_commits": int(duplicate),
+        "receipts": receipts,
+        "preview_and_undo_receipts": bool(receipts),
+        "quiet_visit_complete_unpenalized": outcomes["quiet"],
+        "disagreement_complete_unpenalized": outcomes["disagree"],
+        "local_return": outcomes,
+        "positive_canary_detected": secret_canary in json.dumps(read_draft("author")),
+        "private_detail_status": refusal.get("status"),
+        "willingness": "unmeasured",
+        "reading_card": card,
+        "private_detail_leaked": secret_canary in json.dumps([refusal, seen, history, card]),
         "composite_qol_score": None,
     }
 
 
 def run_shared_interface_comparison() -> dict[str, object]:
-    """Compare accessible, bounded structured, and disconfirming overlayered views (#510)."""
+    """Compare three machine-readable formats with a shared static card (#510)."""
     specs = (
         InterfaceSpec(
             interface_id="interface_a",
@@ -567,8 +802,8 @@ def run_shared_interface_comparison() -> dict[str, object]:
             interface_id="interface_c",
             kind="disconfirming_overlayered_nested",
             bounded_pages=True,
-            supersession_explicit=False,
-            typed_preview_undo=False,
+            supersession_explicit=True,
+            typed_preview_undo=True,
             overlayered_nesting_depth=5,
             private_status_word="unavailable_without_grant",
         ),
@@ -583,6 +818,7 @@ def run_shared_interface_comparison() -> dict[str, object]:
     disconfirmed = c_omitted > b_omitted and c_wrong > b_wrong
     report: dict[str, object] = {
         "issue": 510,
+        "human_view": "shared static reading card only, no participant or screen reader comparison",
         "synthetic": True,
         "matched_room_state": {
             "notice_count": 4,
@@ -601,6 +837,14 @@ def run_shared_interface_comparison() -> dict[str, object]:
             "bounded_page_interruption",
         ],
         "interfaces": results,
+        "context_bytes": 110,
+        "transfer_budget_bytes": 512,
+        "controls": {
+            name: {spec.interface_id: _evaluate_interface(
+                spec, PRIVATE_DETAIL_CANARY, context=context, bandwidth=budget
+            ) for spec in specs}
+            for name, context, budget in (("large", 512, 512), ("small", 90, 512), ("slow", 512, 145))
+        },
         "disconfirming_control_triggered": disconfirmed,
         "prefer_simpler_interface_over_c": disconfirmed,
         "composite_qol_score": None,

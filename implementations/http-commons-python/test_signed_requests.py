@@ -26,7 +26,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import host  # noqa: E402
-from test_host import REQUEST_TIMEOUT_SECONDS, at, config, expect_dict, expect_list, json_body, message, request  # noqa: E402
+from test_host import REQUEST_TIMEOUT_SECONDS, at, config, expect_dict, expect_list, json_body, message, raw_exchange, request  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 VECTORS = ROOT / "conformance" / "vectors" / "signed-request-vectors.json"
@@ -1707,6 +1707,30 @@ class PeerListHttpTests(unittest.TestCase):
         self.assertEqual(described["room_keys"], [self.room_key().descriptor()])
         self.assertEqual(described["referral_preference"], "listing_welcome")
         self.assertEqual(raw_request(server, "POST", self.PATH, [], b"")[0], 405)
+
+    def test_discovery_refusal_consumes_a_small_over_limit_body(self) -> None:
+        server = self.start(replace(config(self.directory), room_keys=(self.room_key(),)))
+        self.assertEqual(server.config.max_payload_bytes, 4096)
+        original = host.Handler._discard_small_overflow
+        consumed: list[tuple[int, int]] = []
+
+        def observe(handler: host.Handler, length: int) -> int:
+            discarded = original(handler, length)
+            consumed.append((length, discarded))
+            return discarded
+
+        # A loopback client can receive 405 despite unread bytes on some systems.
+        # Check the actual body consumption as well as the response.
+        with mock.patch.object(host.Handler, "_discard_small_overflow", observe):
+            for size in (5000, 8192):
+                status, headers, data = raw_request(server, "PUT", self.PATH, [], b"x" * size)
+                self.assertEqual((status, headers["allow"], data), (405, "GET, HEAD", b""))
+            # A declared body beyond the drain budget is refused without
+            # waiting for the missing bytes. The client half-closes its write end.
+            wire = f"PUT {self.PATH} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 8193\r\n\r\n"
+            self.assertTrue(raw_exchange(server, wire.encode("ascii")).startswith(b"HTTP/1.1 405 "))
+        self.assertEqual(consumed, [(5000, 5000), (8192, 8192), (8193, 0)])
+        self.assertEqual(server.config.max_payload_bytes, 4096)
 
     def test_a_host_without_a_list_answers_404_and_405(self) -> None:
         server = self.start(replace(config(self.directory), room_keys=(self.room_key(),)))

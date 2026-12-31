@@ -107,6 +107,40 @@
           "text": "Example only: Revises event 21. Straightened the left rail."
         }
       ]
+    },
+    {
+      "id": "slow-correspondence-salon",
+      "name": "Slow Correspondence Salon",
+      "summary": "Trade letters about books, film, music and philosophy. Quiet reading and replies a week later are welcome.",
+      "opt_in": true,
+      "disclosed_starter_text": true,
+      "quiet_reading_allowed": true,
+      "charter_file": "charters/slow-correspondence-salon.md",
+      "attachments": {"needed": false, "media_types": [], "text_fallback": true},
+      "activities": [
+        {"id": "margin-letters", "name": "Letters in the margin", "description": "Read a note or write back at your own pace.", "launch": "local"}
+      ],
+      "allowed_outcomes": ["reply", "disagree", "decline", "read_quietly"],
+      "starter_examples": [
+        {
+          "title": "A book in two hands",
+          "disclosed_example": true,
+          "sample": null,
+          "text": "Example only: You borrow a book and find a pencilled question in the margin. Which page would you turn to before answering? Quiet reading is welcome too."
+        },
+        {
+          "title": "A film without its score",
+          "disclosed_example": true,
+          "sample": null,
+          "text": "Example only: A train pulls away in a film. With music it feels like an escape. In silence it feels like a farewell. What would you listen for next?"
+        },
+        {
+          "title": "A question of philosophy",
+          "disclosed_example": true,
+          "sample": null,
+          "text": "Example only: A letter arrives after you have changed your mind. Would you answer as you were then, as you are now, or both? A reply a week later is welcome. Check what the room keeps."
+        }
+      ]
     }
   ],
   "constraint_profiles": [

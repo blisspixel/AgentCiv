@@ -709,6 +709,9 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
         if let Some(name) = board_name.as_deref() {
             failed["board_name"] = json!(crate::text::plain(name, false));
         }
+        if args.command == "demo" {
+            crate::demo::tag_demo_result(&mut failed, "error");
+        }
         failed
     });
     (result, token)
@@ -856,7 +859,7 @@ fn demo_command(args: &Args) -> Result<Value> {
                     "demo post needs --text TEXT or --text-file PATH (--to PRINCIPAL... | --all)",
                 ));
             }
-            let mut session = crate::demo::open_session();
+            let mut session = crate::demo::synced_session()?;
             let draft = crate::post::build_draft(&session, &input)?;
             match &args.confirm {
                 Some(code) => {
@@ -869,9 +872,7 @@ fn demo_command(args: &Args) -> Result<Value> {
         Some("leave") => {
             check_arity(1)?;
             let mut val = Session::leave(&crate::demo::demo_client(), Some("demo"));
-            val["message"] = json!(
-                "Left the fictional offline demo. Leaving sent nothing, told nobody, and wrote nothing to disk."
-            );
+            val["message"] = json!(crate::demo::DEMO_LEAVE_NOTICE);
             val
         }
         Some(_) => {

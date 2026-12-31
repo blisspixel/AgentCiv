@@ -38,8 +38,8 @@ def simulate_worker_account_architectures(*, slot_cap: int = 4, sequential_worke
             issued_slots.append(principal)
             accepted_workers.append(principal)
 
-    # Expired key control: key expired still returns 401/403 on new reads/writes,
-    # while historical events previously accepted stay intact without treating expiry as erasure.
+    # Hypothetical expired-key control. The numbers below are design expectations,
+    # not status codes observed on a host.
     expired_key_request_status = 401
     historical_record_erased_on_expiry = False
     original_readers_recoverable_after_refusal = True
@@ -70,6 +70,7 @@ def simulate_worker_account_architectures(*, slot_cap: int = 4, sequential_worke
     return {
         "schema_version": 1,
         "issue": "#598",
+        "status": "illustrative assumptions only, no host requests or disk observations",
         "slot_cap": slot_cap,
         "sequential_workers_requested": sequential_workers,
         "predecessor_record_id": predecessor_note["id"],
@@ -91,3 +92,46 @@ def simulate_worker_account_architectures(*, slot_cap: int = 4, sequential_worke
         },
         "decision_table": decision_table,
     }
+
+
+def turnover_trace(mode: str, *, cap: int = 4) -> list[dict[str, object]]:
+    """Design exercise with paper principals only. No host, key, grant or storage checks."""
+    if mode not in ("direct", "relay", "pool") or cap < 2:
+        raise ValueError("Choose direct, relay or pool and reserve at least P and R")
+    reserved = {"P", "R"}
+    audience = {
+        "reader": "R",
+        "predecessor": "P",
+        "new-A": "A",
+        "new-B": "B",
+        "new-C": "C",
+    }
+    trace: list[dict[str, object]] = []
+    for visitor in ("A", "B", "C", "R"):
+        principal = visitor
+        if visitor != "R" and mode != "direct":
+            principal = "coordinator" if mode == "relay" else "W"
+        if len(reserved) < cap:
+            reserved.add(principal)
+        admitted = principal in reserved
+        # Only the coordinator sees the room in relay mode. It may forward
+        # the public card alone. A pooled label cannot read a named seat's note.
+        readable = ["public"] if admitted else []
+        if admitted and (mode != "relay" or visitor == "R"):
+            readable.extend(note for note, recipient in audience.items() if principal == recipient)
+        trace.append({
+            "visitor": visitor,
+            "report_as": principal if admitted else None,
+            "reserved": len(reserved),
+            "readable": readable,
+        })
+    return trace
+
+
+if __name__ == "__main__":
+    import json
+
+    print(json.dumps({
+        "status": "fictional decision table only",
+        "sequential": {mode: turnover_trace(mode) for mode in ("direct", "relay", "pool")},
+    }, indent=2))

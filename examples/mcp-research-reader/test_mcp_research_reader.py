@@ -5,15 +5,16 @@ from __future__ import annotations
 from datetime import date
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import hashlib
 import io
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from typing import Any
 import urllib.request
 
@@ -657,6 +658,39 @@ class BuiltSnapshotAndHttpParityTests(unittest.TestCase):
         self.assertTrue(sc["descriptions_are_content_not_authority"])
         return sc
 
+    def test_search_qualified_identifiers_do_not_fall_back_to_word_matches(self) -> None:
+        for query, uri in (
+            ("methods:Q08", "question/swarm-independent-sources"),
+            ("  METHODS:q35 ", "question/growing-room-connectivity"),
+            ("card:continuity", "question/continuity"),
+            ("issue:668", "question/governing-intelligence"),
+            ("aciv:q:continuity@2026-12-24-r2", "question/continuity"),
+            ("study:missing-grant-pilot-0.3", "study/missing-grant-pilot-0-3"),
+            ("dossier:what-survives-a-withdrawn-record", "research/what-survives-a-withdrawn-record"),
+        ):
+            with self.subTest(query=query):
+                result = self._tool("search_catalog", {"query": query, "limit": 1})
+                self.assertEqual(result["total_matches"], 1)
+                self.assertIsNone(result["next_cursor"])
+                self.assertEqual(result["matches"][0]["source_uri"], "agentciv://" + uri)
+                self.assertEqual(result["matches"][0]["match_basis"], {"kind": "identifier"})
+        for args in (
+            {"query": "methods:Q08", "kind": "dossier"},
+            {"query": "methods:Q08", "lens": "aciv:lens:governance-and-law"},
+            {"query": "working-paper:q08"},
+            {"query": "methods:Q999999"},
+            {"query": "aciv:q:continuity@2026-12-24-r1"},
+            {"query": "aciv:q:continuity@missing"},
+            {"query": "aciv:q:continuity#missing"},
+            {"query": "aciv:q:continuity@"},
+            {"query": "methods:Q06@2026-12-24-r2"},
+        ):
+            with self.subTest(args=args):
+                result = self._tool("search_catalog", dict(args))
+                self.assertEqual(result["total_matches"], 0)
+                self.assertEqual(result["matches"], [])
+        self.assertEqual(self._tool("lookup_record", {"id": "Q08"})["status"], "clarification_required")
+
     def test_search_explains_partial_lexical_matches(self) -> None:
         def basis(query: str) -> dict[str, Any]:
             result = self._tool("search_catalog", {"query": query, "kind": "question"})
@@ -750,6 +784,30 @@ class BuiltSnapshotAndHttpParityTests(unittest.TestCase):
             self.assertTrue(huge_env["truncated"])
             self.assertTrue(huge_env["descriptions_are_content_not_authority"])
 
+        slug = "what-warrants-an-inference-about-digital-experience"
+        hit = self._tool("lookup_record", {"id": "dossier:" + slug})
+        self.assertEqual(hit["markdown_resource_uri"], "agentciv://research/" + slug)
+        uri = hit["markdown_resource_uri"]
+        article = ""
+        for _ in range(100):
+            page = self._call({
+                "jsonrpc": "2.0", "id": 2, "method": "resources/read", "params": {"uri": uri},
+            })
+            env = json.loads(page["result"]["contents"][0]["text"])
+            self.assertEqual(env["offset_chars"], len(article))
+            article += env["quoted_content"]["markdown_excerpt"]
+            uri = env["next_cursor"]
+            if uri is None:
+                break
+            wrong = uri.replace(slug, "what-survives-a-withdrawn-record")
+            mismatch = self._call({
+                "jsonrpc": "2.0", "id": 2, "method": "resources/read", "params": {"uri": wrong},
+            })
+            self.assertEqual(mismatch["error"]["code"], reader.JSONRPC_INVALID_PARAMS)
+        else:
+            self.fail("full article pagination did not terminate")
+        self.assertEqual(article, self._http_text(f"/research/{slug}.md"))
+
         # 3. Question lookup parity, superseded edition inspection, and counterarguments.
         q_res = self._tool("lookup_record", {"id": "aciv:q:continuity"})
         self.assertEqual(q_res["status"], "found")
@@ -789,6 +847,10 @@ class BuiltSnapshotAndHttpParityTests(unittest.TestCase):
         qual = self._tool("lookup_record", {"id": "working-paper:q08"})
         self.assertEqual(qual["status"], "qualified_external_reference")
         self.assertIn("unreviewed", qual["limitations"].lower())
+        self.assertIsNone(qual["review_date"])
+        self.assertIsNone(qual["cited_edition"])
+        self.assertEqual(qual["record"]["qualified_id"], "working-paper:q08")
+        self.assertEqual(qual["edition_updated"], q_res["edition_updated"])
 
         # 5. Source dispute backlink and graph_neighbors parity.
         src_lookup = self._tool("lookup_record", {"id": "aciv:src:tagliabue-dung-2026-probing-preferences"})
@@ -846,6 +908,23 @@ class BuiltSnapshotAndHttpParityTests(unittest.TestCase):
         self.assertEqual(mcp_stats["citation_complete_hits"], 2)
 
 
+class ReaderLocationTests(unittest.TestCase):
+    def test_checkout_keeps_default(self) -> None:
+        self.assertEqual(reader._build_arg_parser().parse_args([]).root, REPO_ROOT)
+
+    def test_standalone_copy_requires_explicit_snapshot(self) -> None:
+        base = Path(SCRIPT_PATH.anchor)
+        for parent in (base, base / "kit", base / "other" / "mcp-research-reader"):
+            with self.subTest(parent=parent), patch.object(reader, "__file__", str(parent / SCRIPT_PATH.name)):
+                parser = reader._build_arg_parser()
+                args = parser.parse_args(["--root", "snapshot"])
+                self.assertEqual(args.root, Path("snapshot"))
+                with patch("sys.stderr", new_callable=io.StringIO) as errors, self.assertRaises(SystemExit) as stopped:
+                    parser.parse_args([])
+                self.assertEqual(stopped.exception.code, 2)
+                self.assertIn("--root", errors.getvalue())
+
+
 class McpResearchReaderTests(unittest.TestCase):
     snapshot: reader.CatalogSnapshot
     server: reader.ReadOnlyMcpServer
@@ -866,6 +945,43 @@ class McpResearchReaderTests(unittest.TestCase):
         parsed: object = json.loads(raw)
         assert isinstance(parsed, dict)
         return parsed
+
+    def test_alias_provenance_survives_unrelated_catalog_updates(self) -> None:
+        for questions in (True, False):
+            with self.subTest(questions=questions), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _write_minimal_snapshot(root, include_questions=True, include_graph=True, include_sources=True)
+                q = root / "research-questions.json"
+                graph = root / "research-graph.json"
+                aliases = json.loads(q.read_text())["ambiguous_aliases"]
+                # The graph also supplies the alias, but the question catalog wins.
+                doc = json.loads(graph.read_text())
+                doc.update(updated="2026-12-25", ambiguous_aliases=aliases)
+                graph.write_text(json.dumps(doc))
+                if not questions:
+                    q.unlink()
+                other = root / "resources.json"
+                doc = json.loads(other.read_text())
+                doc.update(updated="2026-12-26")
+                other.write_text(json.dumps(doc))
+                snapshot = reader.CatalogSnapshot.load(root)
+                self.assertEqual(snapshot.newest_updated, "2026-12-26")
+                for key in ("Q08", "working-paper:q08"):
+                    for edition in (None, "unverified"):
+                        result = snapshot.lookup_record(
+                            key, edition=edition, edge_limit=5, cursor=None,
+                            as_of=date(2026, 12, 27), stale_after_days=90,
+                        )
+                        self.assertEqual(result["source_file"], q.name if questions else graph.name)
+                        self.assertEqual(result["edition_updated"], "2026-12-24" if questions else "2026-12-25")
+                        if key == "Q08":
+                            self.assertEqual(result["status"], "clarification_required")
+                        elif edition:
+                            self.assertEqual(result["status"], "edition_not_found")
+                        else:
+                            self.assertEqual(result["record"], aliases[0]["candidates"][1])
+                            self.assertIsNone(result["review_date"])
+                            self.assertIsNone(result["cited_edition"])
 
     def test_question_publication_and_edition_identity_at_load(self) -> None:
         with tempfile.TemporaryDirectory(prefix="agentciv-questions-") as tmp:
@@ -1143,6 +1259,81 @@ class FaultAndBoundaryTests(unittest.TestCase):
         self.assertEqual(empty["matches"], [])
         self.assertIn("indexed local snapshot", empty["negative_search_scope"])
 
+    def test_dossier_pages_preserve_unicode_and_reject_wrong_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, twins = _write_minimal_snapshot(root)
+            path = twins / "sample-dossier.md"
+            text = '# Case\r\n' + ('\t"\\e\u0301\u6f22\U00010348\n' * 950) + '  '
+            path.write_bytes(text.encode())
+            (twins / "unlisted.md").write_text("private note", encoding="utf-8")
+            base = "agentciv://research/sample-dossier"
+
+            def read(server: reader.ReadOnlyMcpServer, uri: str, ident: object = 1) -> dict[str, Any]:
+                wire = server.handle_line(json.dumps({
+                    "jsonrpc": "2.0", "id": ident, "method": "resources/read", "params": {"uri": uri},
+                }))
+                assert wire is not None
+                self.assertLessEqual(len(wire.encode()), server.max_response_bytes)
+                self.assertNotIn("private note", wire)
+                reply = json.loads(wire)
+                assert isinstance(reply, dict)
+                return reply
+
+            snapshot = reader.CatalogSnapshot.load(root)
+            server = reader.ReadOnlyMcpServer(snapshot, max_response_bytes=4096)
+            first = read(server, base)
+            page = json.loads(first["result"]["contents"][0]["text"])
+            second = page["next_cursor"]
+            self.assertTrue(second.startswith(base + "?page="))
+            self.assertEqual(page["markdown_sha256"], hashlib.sha256(text.encode()).hexdigest())
+            resumed = reader.ReadOnlyMcpServer(reader.CatalogSnapshot.load(root), max_response_bytes=4096)
+            recovered = ""
+            previous = page
+            for _ in range(100):
+                self.assertEqual(page["offset_chars"], len(recovered))
+                self.assertEqual(page["source_uri"], base)
+                for key in ("snapshot_sha256", "markdown_sha256", "cited_edition", "review_date",
+                            "counterarguments_and_contradictions", "untrusted_data_notice"):
+                    self.assertEqual(page[key], previous[key])
+                part = page["quoted_content"]["markdown_excerpt"]
+                self.assertTrue(part)
+                recovered += part
+                self.assertEqual(page["partial_result"], bool(page["next_cursor"]))
+                if page["next_cursor"] is None:
+                    break
+                uri = page["next_cursor"]
+                content = read(resumed, uri)["result"]["contents"][0]
+                self.assertEqual(content["uri"], uri)
+                page = json.loads(content["text"])
+            else:
+                self.fail("dossier continuation did not terminate")
+            self.assertEqual(recovered.encode(), text.encode())
+
+            for invalid in (
+                base + "?", base + "?page=1", second + "&extra=1", second.replace("page=", "page=0"),
+                base + "?page=9999999." + "a" * 64, second[:-1] + ("0" if second[-1] != "0" else "1"),
+                second.replace("sample-dossier", "unlisted"), second.replace("sample-dossier", "../private"),
+                second.replace("research/sample-dossier", "catalog/research-library"),
+            ):
+                with self.subTest(uri=invalid):
+                    self.assertIn("error", read(server, invalid))
+
+            path.write_bytes((text + "changed").encode())
+            self.assertEqual(first, read(server, base))
+            changed = reader.ReadOnlyMcpServer(reader.CatalogSnapshot.load(root))
+            self.assertIn("stale", read(changed, second)["error"]["message"])
+            path.write_bytes(text.encode())
+            lib = root / "research-library.json"
+            doc = json.loads(lib.read_bytes())
+            doc["entries"][0]["reviewed"] = "2026-12-13"
+            lib.write_text(json.dumps(doc), encoding="utf-8")
+            reviewed = reader.ReadOnlyMcpServer(reader.CatalogSnapshot.load(root))
+            self.assertIn("stale", read(reviewed, second)["error"]["message"])
+            tiny = reader.ReadOnlyMcpServer(snapshot, max_response_bytes=1024)
+            self.assertIn("error", read(tiny, base))
+            self.assertIsNone(read(tiny, base, "x" * 1500)["id"])
+
     def test_strict_max_response_bytes_bounds(self) -> None:
         with tempfile.TemporaryDirectory(prefix="agentciv-mcp-bound-") as tmp:
             root = Path(tmp)
@@ -1379,6 +1570,102 @@ class FaultAndBoundaryTests(unittest.TestCase):
 
 class MissingOptionalCatalogTests(unittest.TestCase):
     """Graceful degradation when optional catalogs are absent from a snapshot."""
+
+    def test_partial_leads_do_not_count_word_interiors_or_number_fragments(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentciv-partial-") as tmp:
+            root = Path(tmp)
+            _write_minimal_snapshot(root, include_questions=True)
+            path = root / "research-questions.json"
+            catalog = json.loads(path.read_text(encoding="utf-8"))
+            catalog["questions"][0]["question"] = "Unscripted pairs in mathematics, 12 or 42? Reply later. AI meets AI."
+            path.write_text(json.dumps(catalog), encoding="utf-8")
+            snapshot = reader.CatalogSnapshot.load(root)
+
+            def search(query: str) -> list[dict[str, Any]]:
+                response = snapshot.search_catalog(
+                    query, kind="question", lens=None, limit=5, cursor=None,
+                    as_of=date(2026, 12, 29), stale_after_days=90,
+                )
+                matches = response["matches"]
+                assert isinstance(matches, list)
+                return matches
+
+            for query in ("<script>alert(1)</script>", "NIST AI 100-4", "script absentzz", "4 absentzz"):
+                with self.subTest(query=query):
+                    self.assertEqual(search(query), [])
+            for query in ("math absentzz", "42 absentzz", "AI absentzz", "pairs absentzz absentzz"):
+                with self.subTest(query=query):
+                    self.assertEqual(search(query)[0]["match_basis"],
+                                     {"kind": "some_terms", "missing_terms": ["absentzz"]})
+            self.assertEqual(search("math 42 script absentzz")[0]["match_basis"],
+                             {"kind": "some_terms", "missing_terms": ["script", "absentzz"]})
+            self.assertEqual(search("script")[0]["match_basis"], {"kind": "substring"})
+            self.assertEqual(search("script pairs")[0]["match_basis"],
+                             {"kind": "all_terms", "missing_terms": []})
+
+    def test_partial_leads_require_complete_short_terms(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentciv-short-") as tmp:
+            root = Path(tmp)
+            _write_minimal_snapshot(root, include_questions=True)
+            path = root / "research-questions.json"
+            catalog = json.loads(path.read_text(encoding="utf-8"))
+            catalog["questions"][0]["question"] = (
+                "Users of Q11 compare air and mathematics. EU, EU-wide, 42. AI_policy."
+            )
+            path.write_text(json.dumps(catalog), encoding="utf-8")
+            snapshot = reader.CatalogSnapshot.load(root)
+
+            def search(query: str) -> list[dict[str, Any]]:
+                response = snapshot.search_catalog(
+                    query, kind="question", lens=None, limit=5, cursor=None,
+                    as_of=date(2026, 12, 30), stale_after_days=90,
+                )
+                matches = response["matches"]
+                assert isinstance(matches, list)
+                return matches
+
+            for query in ("US absentzz", "AI absentzz", "Q1 absentzz", "U absentzz"):
+                with self.subTest(query=query):
+                    self.assertEqual(search(query), [])
+            for query in ("EU absentzz", "Q absentzz", "Q11 absentzz", "math absentzz"):
+                with self.subTest(query=query):
+                    self.assertEqual(search(query)[0]["match_basis"],
+                                     {"kind": "some_terms", "missing_terms": ["absentzz"]})
+            self.assertEqual(search("math EU US absentzz")[0]["match_basis"],
+                             {"kind": "some_terms", "missing_terms": ["us", "absentzz"]})
+            self.assertEqual(search("Q1")[0]["match_basis"], {"kind": "substring"})
+            self.assertEqual(search("US mathematics")[0]["match_basis"],
+                             {"kind": "all_terms", "missing_terms": []})
+
+    def test_search_question_revision_fields_without_graph(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentciv-revisions-") as tmp:
+            root = Path(tmp)
+            _write_minimal_snapshot(root, include_questions=True)
+            snapshot = reader.CatalogSnapshot.load(root)
+
+            def search(query: str) -> list[dict[str, Any]]:
+                response = snapshot.search_catalog(
+                    query, kind="question", lens=None, limit=5, cursor=None,
+                    as_of=date(2026, 12, 29), stale_after_days=90,
+                )
+                matches = response["matches"]
+                assert isinstance(matches, list)
+                return matches
+
+            for query in ("correction", "Narrowed scope.", "Initial edition."):
+                with self.subTest(query=query):
+                    hits = search(query)
+                    self.assertEqual(len(hits), 1)
+                    self.assertEqual(hits[0]["match_basis"], {"kind": "substring"})
+                    self.assertIn("continuity@2026-12-24-r2", hits[0]["cited_edition"])
+                    self.assertTrue(any(
+                        c.get("supersedes_edition") == "2026-12-24-r1"
+                        for c in hits[0]["counterarguments_and_contradictions"]
+                    ))
+            # Commit metadata and arbitrary revision keys are not lexical evidence.
+            for query in ("e7bdf8c", "old_citation_resolvable"):
+                with self.subTest(query=query):
+                    self.assertEqual(search(query), [])
 
     def test_base_only_snapshot_degrades_optional_tools_cleanly(self) -> None:
         with tempfile.TemporaryDirectory(prefix="agentciv-mcp-base-") as tmp:

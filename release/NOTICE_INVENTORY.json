@@ -1,9 +1,9 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "a3722208faa1ed3fa60cdae518fcba208df2c1040216ea25e82745e186b20090",
+  "source_lock_sha256": "1c127d6b8c66d3059ca423af87241de7bc80dacac53cb2cd2af32694327326ac",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
-  "notices_sha256": "3b747dd20926145e2a18979b63af8f1d55bbe0e870e62ec2648dcbad15d1666d",
+  "notices_sha256": "3ae8502d22ae23a4e4c09dbeb1b2cc11fce8b0e085ed442c5940ff00aec62263",
   "scope": "All 742 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host, and a Unicode confusables.txt data subset embedded in agentciv-board (non_crate_sources). Project MIT does not relicense third-party components.",
   "source_method": {
     "full_metadata_command": "cargo metadata --offline --locked --format-version 1",
@@ -39,7 +39,7 @@
     },
     {
       "name": "agentciv-archive",
-      "version": "0.1.10"
+      "version": "0.1.12"
     },
     {
       "name": "agentciv-attachments",
@@ -47,7 +47,7 @@
     },
     {
       "name": "agentciv-board",
-      "version": "0.1.10"
+      "version": "0.1.12"
     },
     {
       "name": "agentciv-bulletin",
@@ -63,7 +63,7 @@
     },
     {
       "name": "agentciv-conformance",
-      "version": "0.1.10"
+      "version": "0.1.12"
     },
     {
       "name": "agentciv-desktop",
@@ -75,7 +75,7 @@
     },
     {
       "name": "agentciv-host",
-      "version": "0.1.10"
+      "version": "0.1.12"
     },
     {
       "name": "agentciv-mls-client",
@@ -83,7 +83,7 @@
     },
     {
       "name": "agentciv-reader",
-      "version": "0.1.10"
+      "version": "0.1.12"
     },
     {
       "name": "agentciv-room",
@@ -12192,28 +12192,28 @@
     },
     {
       "name": "keyring-core",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "281c851dbae0de36d405299dd463126df4826dc32665c1314e931696b8cdee77",
+      "registry_archive_sha256": "b62474079ee378452204a211fd13a2ba8fe769f6e57505bdf6265cc60aa951a2",
       "source_available": true,
       "license": "MIT OR Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "3621d574dac918c49e6d0f75065d951a35e975afd7663337d0581659446c8d24"
+        "sha256": "2ef8f0ef6dc2f30c34cff8eaa47d512afb7c20bbd00d29edef3248b27b6de8d2"
       },
       "source_notices": [
         {
           "filename": "LICENSE-APACHE",
           "sha256": "78ebc2ea2a1cec9cbec2e1a6fc15e73474fe22bdad7575518e7f4628651d49c4",
-          "byte_offset": 21544765,
+          "byte_offset": 25711589,
           "byte_length": 10842,
           "kind": "license_text"
         },
         {
           "filename": "LICENSE-MIT",
           "sha256": "157cc607717b1b372a69f6b4526f6ad18c1279af9f3267835cca2943f37bc07d",
-          "byte_offset": 21555654,
+          "byte_offset": 25722478,
           "byte_length": 1062,
           "kind": "license_text"
         }
@@ -29828,28 +29828,28 @@
     },
     {
       "name": "ureq",
-      "version": "3.6.0",
+      "version": "3.6.1",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "d14ef2a0a9a4a8ae4425f87bf7e33a29dcbb7ccfa382d5becaae62dca7e588a4",
+      "registry_archive_sha256": "b019e091c7f0b7d69ff216293c10bfaffc2073516b55ee4bb38e897fbed17559",
       "source_available": true,
       "license": "MIT OR Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "315b8a7442b75390b2d214c3dc0a9175d0a74cda408cca3e69c6dec38cd6c878"
+        "sha256": "2bc15c697c1aa16ce305f5f2aa12d88178191d270ff13392cdf40c9012ece306"
       },
       "source_notices": [
         {
           "filename": "LICENSE-APACHE",
           "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
-          "byte_offset": 22392016,
+          "byte_offset": 25730799,
           "byte_length": 11357,
           "kind": "license_text"
         },
         {
           "filename": "LICENSE-MIT",
           "sha256": "7e5886959f67f8c75063a9d55cd3cb08c5a8cbea9a944fa1df2d4ae038f53721",
-          "byte_offset": 22403412,
+          "byte_offset": 25742195,
           "byte_length": 1072,
           "kind": "license_text"
         }
@@ -29861,28 +29861,28 @@
     },
     {
       "name": "ureq-proto",
-      "version": "0.7.2",
+      "version": "0.7.3",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "cab9375d563e483ef4fa1268fbd7c0fefc0e39598920872e1e7eff4f05210b57",
+      "registry_archive_sha256": "c52bf72dd94070b2931265ffa590a5a6db92a6878e1795ce0c5591196edb0704",
       "source_available": true,
       "license": "MIT OR Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "c410b80bcc379ce0ee5151ba1b1416865fe7b45a49d1caa18c00a5c0b511f0cd"
+        "sha256": "92c6d5e3a8d3aa2d779454d21fc176eae292935dc0e9c7f9d191afeecc371cf7"
       },
       "source_notices": [
         {
           "filename": "LICENSE-APACHE.txt",
           "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
-          "byte_offset": 22404536,
+          "byte_offset": 25743319,
           "byte_length": 11358,
           "kind": "license_text"
         },
         {
           "filename": "LICENSE-MIT.txt",
           "sha256": "5b460f37be48ac4cf2181596181cc6cae432fc2caae05944873f380730829a4b",
-          "byte_offset": 22415943,
+          "byte_offset": 25754726,
           "byte_length": 1055,
           "kind": "license_text"
         }
@@ -33222,21 +33222,21 @@
     },
     {
       "name": "zbus",
-      "version": "6.9.0",
+      "version": "6.11.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "e4adc72f1c326825fe21d3f56b348c70f0c300910f33154204b9b661f0803142",
+      "registry_archive_sha256": "8be2b504253f0d71dd7b6ac3c8e192b8074715b8a1ab368be6701223a8f35788",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "06d71151c6ae459b1a82e54019d8447c674c280ea58781011caa2f56eb2c20ac"
+        "sha256": "ba9c683a1f72ac8619a1b44d1969c5adcb25cb9c0ca9899287ea741fefbd11d3"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad",
-          "byte_offset": 25578212,
+          "byte_offset": 25723576,
           "byte_length": 1080,
           "kind": "license_text"
         }
@@ -33248,21 +33248,21 @@
     },
     {
       "name": "zbus_macros",
-      "version": "6.9.0",
+      "version": "6.11.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "20a1d9475002d1c9c4384c132dc115c530a26780472885d271202e1c7366e375",
+      "registry_archive_sha256": "18e51f77d7cf7051b9b5857d3e9b96f441b6465aa7b32c50010ee87b67b9b404",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "d1cb8ecb4d34cf13620727d50d2060a856aae58fc0b0f5a04a3e28a852c96ecc"
+        "sha256": "21c2d72ce6e3d54134646d06ead99fc22fef80b5fc744374d6d3d0c5400eb875"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad",
-          "byte_offset": 25579334,
+          "byte_offset": 25724699,
           "byte_length": 1080,
           "kind": "license_text"
         }
@@ -33274,21 +33274,21 @@
     },
     {
       "name": "zbus_utils",
-      "version": "6.2.0",
+      "version": "6.2.1",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "7b180774785a9d3ae6695dbf0d0baac91eb4facef62f7be0007d3e3965d86fc6",
+      "registry_archive_sha256": "a7e8e49bed430910cae6500b5908ba2ed2cecdcf7a1a545a28cf0b7b31bc7434",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "5f989b266d2709607ea00552453ab1eed49cfd4e29d53b6006a166653b2145f9"
+        "sha256": "50860dea7d22a15bad96a619abeb85c4f7199581ca8ce91c87d47f5d77604f08"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad",
-          "byte_offset": 21829847,
+          "byte_offset": 25725820,
           "byte_length": 1080,
           "kind": "license_text"
         }
@@ -33913,21 +33913,21 @@
     },
     {
       "name": "zocket",
-      "version": "0.2.2",
+      "version": "0.3.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "17f93525a9098423fbb5e6106aec63a65c00ef72ead7e25b8c494b68ba6ce66c",
+      "registry_archive_sha256": "be8eafa6d56f6eb4297814ce6df32f8a08a4f48a045e6afcc64704ef7c5cb291",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "b12dd09178564a586fd2aa1f96bba005e402a0706e70af235ce502879345012f"
+        "sha256": "5d94e24fd4dc63194ae06949af575e90dd97bf7ff308b0046c3631b42f59c097"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "b4c00db7dba80e6f08a72c5343bb560a21318f561b742fff9597ba168e3f8171",
-          "byte_offset": 25580451,
+          "byte_offset": 25726937,
           "byte_length": 1082,
           "kind": "license_text"
         }
@@ -33939,21 +33939,21 @@
     },
     {
       "name": "zoter",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "f443372a23cd604c033c0ada0ac496fab76f72d77bc994ab6a25b71a293bb71b",
+      "registry_archive_sha256": "b726c9307cab4f40398255f35c4fcab7388ab2a842a1833cef0c33d25c7e35b8",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "6ae8972cf2cb7af2adc3145c2ee994ad2d219350cde45cd323934c4c0168b441"
+        "sha256": "ea66266a0dab9ff13a02f750bd9f9f47658077daf987056a1fca0e003998c5e1"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "a76d10f662356f54b99048d616d400a5b758a342e91fb1a1809abafd70305a3a",
-          "byte_offset": 25581569,
+          "byte_offset": 25728055,
           "byte_length": 1081,
           "kind": "license_text"
         }
@@ -33965,30 +33965,30 @@
     },
     {
       "name": "zruntime",
-      "version": "0.2.5",
+      "version": "0.3.1",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "48c0667dd8e1db295f4b839a567215743351653ab1668026f47bf8ebc848eb23",
+      "registry_archive_sha256": "e2cd8a3fd6e3ebdf7f59450972a15f22d86fb97c6e6b07b574f9c7391ec20e4f",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "5452e69eb538c79c38a6ae55a23c5617aea83cf69c4f5495d6eecfb12a1392dc"
+        "sha256": "319912605198943dfc88487bdbe9db2fd1bf158a7b644458a73b252388d7839a"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
-          "sha256": "ec2e030f7cd75edbe3e981d10b458a100a90a6c6056334538ab933f8db71654e",
-          "byte_offset": 25582689,
-          "byte_length": 1401,
+          "sha256": "37b53ea2c31ebb1b841bbf250b2b945eaff91dfbdbe340164eb3f92cb5e1140a",
+          "byte_offset": 25729175,
+          "byte_length": 1427,
           "kind": "license_text"
         },
         {
-          "filename": "src/broadcast.rs",
+          "filename": "src/broadcast/error.rs",
           "source_byte_offset": 0,
-          "source_file_sha256": "c0d04452c490b32e2d0447169daa67e674e09263777af843b1d4d474d5df3751",
+          "source_file_sha256": "0be49fcfa94b6b555c55b331cc00f5d022c27a31277903ce271e471818b37b9f",
           "sha256": "268886f13ab9bb72ef5ff645f651cbb4b9e99a1d94b1d649f7c08d6b8a343ddf",
-          "byte_offset": 25584157,
+          "byte_offset": 25730675,
           "byte_length": 82,
           "kind": "original_source_header"
         }
@@ -34302,7 +34302,7 @@
     ]
   },
   "release_blockers": [],
-  "source_review_date": "2026-12-27",
+  "source_review_date": "2026-12-30",
   "maintenance_lock_review_v0_1_1": {
     "record": "release/MAINTENANCE_LOCK_V0_1_1.json",
     "previous_lock_sha256": "c04074fcac1e4943a7d64cb6f713721358fed0c65ad2a897308a1bc894ae49c8",
@@ -41545,6 +41545,236 @@
     "native_windows_membership_changed": [
       "getrandom:0.3.4"
     ],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "automated_refresh_2026_12_29": {
+    "refreshed": "2026-12-29",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "a3722208faa1ed3fa60cdae518fcba208df2c1040216ea25e82745e186b20090",
+    "current_lock_sha256": "adb12e8e98588dcb4677d78d7d62b1b9577a65871f7e50f71f003f6e9200692a",
+    "previous_notices_sha256": "3b747dd20926145e2a18979b63af8f1d55bbe0e870e62ec2648dcbad15d1666d",
+    "previous_notices_bytes": 25711540,
+    "current_notices_bytes": 25723541,
+    "new_or_updated_packages": [
+      "keyring-core:1.1.1"
+    ],
+    "removed_or_superseded_packages": [
+      "keyring-core:1.1.0"
+    ],
+    "retained_superseded_sections": [
+      {
+        "package": "keyring-core:1.1.0",
+        "filename": "LICENSE-APACHE",
+        "byte_offset": 21544765,
+        "byte_length": 10842,
+        "sha256": "78ebc2ea2a1cec9cbec2e1a6fc15e73474fe22bdad7575518e7f4628651d49c4"
+      },
+      {
+        "package": "keyring-core:1.1.0",
+        "filename": "LICENSE-MIT",
+        "byte_offset": 21555654,
+        "byte_length": 1062,
+        "sha256": "157cc607717b1b372a69f6b4526f6ad18c1279af9f3267835cca2943f37bc07d"
+      }
+    ],
+    "packages_without_selected_notice_files": [],
+    "native_windows_membership_changed": [],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "automated_refresh_2026_12_29_2": {
+    "refreshed": "2026-12-29",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "adb12e8e98588dcb4677d78d7d62b1b9577a65871f7e50f71f003f6e9200692a",
+    "current_lock_sha256": "c8bbfd656d5888081a2888a929f81de7dc96ee3acfc808d3e1d952806bf1162e",
+    "previous_notices_sha256": "27bc8decf87956b39fb296fca0a87e995167130a4953fe5551e67466998e0d82",
+    "previous_notices_bytes": 25723541,
+    "current_notices_bytes": 25730758,
+    "new_or_updated_packages": [
+      "zbus:6.11.0",
+      "zbus_macros:6.11.0",
+      "zbus_utils:6.2.1",
+      "zocket:0.3.0",
+      "zoter:0.3.1",
+      "zruntime:0.3.1"
+    ],
+    "removed_or_superseded_packages": [
+      "zbus:6.9.0",
+      "zbus_macros:6.9.0",
+      "zbus_utils:6.2.0",
+      "zocket:0.2.2",
+      "zoter:0.3.0",
+      "zruntime:0.2.5"
+    ],
+    "retained_superseded_sections": [
+      {
+        "package": "zbus:6.9.0",
+        "filename": "LICENSE",
+        "byte_offset": 25578212,
+        "byte_length": 1080,
+        "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
+      },
+      {
+        "package": "zbus_macros:6.9.0",
+        "filename": "LICENSE",
+        "byte_offset": 25579334,
+        "byte_length": 1080,
+        "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
+      },
+      {
+        "package": "zbus_utils:6.2.0",
+        "filename": "LICENSE",
+        "byte_offset": 21829847,
+        "byte_length": 1080,
+        "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
+      },
+      {
+        "package": "zocket:0.2.2",
+        "filename": "LICENSE",
+        "byte_offset": 25580451,
+        "byte_length": 1082,
+        "sha256": "b4c00db7dba80e6f08a72c5343bb560a21318f561b742fff9597ba168e3f8171"
+      },
+      {
+        "package": "zoter:0.3.0",
+        "filename": "LICENSE",
+        "byte_offset": 25581569,
+        "byte_length": 1081,
+        "sha256": "a76d10f662356f54b99048d616d400a5b758a342e91fb1a1809abafd70305a3a"
+      },
+      {
+        "package": "zruntime:0.2.5",
+        "filename": "LICENSE",
+        "byte_offset": 25582689,
+        "byte_length": 1401,
+        "sha256": "ec2e030f7cd75edbe3e981d10b458a100a90a6c6056334538ab933f8db71654e"
+      },
+      {
+        "package": "zruntime:0.2.5",
+        "filename": "src/broadcast.rs",
+        "byte_offset": 25584157,
+        "byte_length": 82,
+        "sha256": "268886f13ab9bb72ef5ff645f651cbb4b9e99a1d94b1d649f7c08d6b8a343ddf"
+      }
+    ],
+    "packages_without_selected_notice_files": [],
+    "native_windows_membership_changed": [
+      "getrandom:0.3.4"
+    ],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "automated_refresh_2026_12_29_3": {
+    "refreshed": "2026-12-29",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "c8bbfd656d5888081a2888a929f81de7dc96ee3acfc808d3e1d952806bf1162e",
+    "current_lock_sha256": "fa1e9bcf11b9ac37b8b8c397c5f5a8b962fdae5ce9f23a9c11528192745fb947",
+    "previous_notices_sha256": "6e489c31530d9d0a9c4a4d579cab57dfde85cd8da4924faf7d1cde4778f1e5bb",
+    "previous_notices_bytes": 25730758,
+    "current_notices_bytes": 25730758,
+    "new_or_updated_packages": [],
+    "removed_or_superseded_packages": [],
+    "retained_superseded_sections": [],
+    "packages_without_selected_notice_files": [],
+    "native_windows_membership_changed": [
+      "getrandom:0.3.4"
+    ],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "automated_refresh_2026_12_29_4": {
+    "refreshed": "2026-12-29",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "fa1e9bcf11b9ac37b8b8c397c5f5a8b962fdae5ce9f23a9c11528192745fb947",
+    "current_lock_sha256": "109fa06e69495b2c0b939a6397f786e212c05ea2ee3febf9ee35aa875337fdbc",
+    "previous_notices_sha256": "6e489c31530d9d0a9c4a4d579cab57dfde85cd8da4924faf7d1cde4778f1e5bb",
+    "previous_notices_bytes": 25730758,
+    "current_notices_bytes": 25730758,
+    "new_or_updated_packages": [],
+    "removed_or_superseded_packages": [],
+    "retained_superseded_sections": [],
+    "packages_without_selected_notice_files": [],
+    "native_windows_membership_changed": [],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "automated_refresh_2026_12_30": {
+    "refreshed": "2026-12-30",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "109fa06e69495b2c0b939a6397f786e212c05ea2ee3febf9ee35aa875337fdbc",
+    "current_lock_sha256": "f6d25501dfe926c9dd91964ae6d3b00637a39af514268dc45879925069be03cc",
+    "previous_notices_sha256": "6e489c31530d9d0a9c4a4d579cab57dfde85cd8da4924faf7d1cde4778f1e5bb",
+    "previous_notices_bytes": 25730758,
+    "current_notices_bytes": 25755782,
+    "new_or_updated_packages": [
+      "ureq:3.6.1",
+      "ureq-proto:0.7.3"
+    ],
+    "removed_or_superseded_packages": [
+      "ureq:3.6.0",
+      "ureq-proto:0.7.2"
+    ],
+    "retained_superseded_sections": [
+      {
+        "package": "ureq:3.6.0",
+        "filename": "LICENSE-APACHE",
+        "byte_offset": 22392016,
+        "byte_length": 11357,
+        "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+      },
+      {
+        "package": "ureq:3.6.0",
+        "filename": "LICENSE-MIT",
+        "byte_offset": 22403412,
+        "byte_length": 1072,
+        "sha256": "7e5886959f67f8c75063a9d55cd3cb08c5a8cbea9a944fa1df2d4ae038f53721"
+      },
+      {
+        "package": "ureq-proto:0.7.2",
+        "filename": "LICENSE-APACHE.txt",
+        "byte_offset": 22404536,
+        "byte_length": 11358,
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      },
+      {
+        "package": "ureq-proto:0.7.2",
+        "filename": "LICENSE-MIT.txt",
+        "byte_offset": 22415943,
+        "byte_length": 1055,
+        "sha256": "5b460f37be48ac4cf2181596181cc6cae432fc2caae05944873f380730829a4b"
+      }
+    ],
+    "packages_without_selected_notice_files": [],
+    "native_windows_membership_changed": [],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "automated_refresh_2026_12_30_2": {
+    "refreshed": "2026-12-30",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "f6d25501dfe926c9dd91964ae6d3b00637a39af514268dc45879925069be03cc",
+    "current_lock_sha256": "1c127d6b8c66d3059ca423af87241de7bc80dacac53cb2cd2af32694327326ac",
+    "previous_notices_sha256": "3ae8502d22ae23a4e4c09dbeb1b2cc11fce8b0e085ed442c5940ff00aec62263",
+    "previous_notices_bytes": 25755782,
+    "current_notices_bytes": 25755782,
+    "new_or_updated_packages": [],
+    "removed_or_superseded_packages": [],
+    "retained_superseded_sections": [],
+    "packages_without_selected_notice_files": [],
+    "native_windows_membership_changed": [],
     "compiler_change": null,
     "cbom_library_moves": [],
     "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",

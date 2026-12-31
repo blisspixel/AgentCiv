@@ -69,6 +69,8 @@ fn desktop_drafts_are_local_and_resuming_clears_approval() {
 
 #[derive(Default)]
 struct Room {
+    payload_limit: Option<i64>,
+    shelf: bool,
     history: bool,
     posts: Cell<u32>,
     reads: Cell<u32>,
@@ -97,6 +99,16 @@ impl Wire for Room {
             page = json!({"protocol_version":"0.1-draft","type":"world","profile":"http-commons/0.1-draft","id":"civ:test","title":"Garden",
         "capabilities":["events.read","messages.submit"],"endpoints":{"events":"https://board.example/events","submit":"https://board.example/submit"},
         "history":{"visibility":"addressed","retention_seconds":1200},"limits":{}});
+            if let Some(limit) = self.payload_limit {
+                page["limits"]["max_payload_bytes"] = json!(limit);
+            }
+            if self.shelf {
+                page["capabilities"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!("attachments.v1"));
+                page["attachments"] = json!({"max_file_bytes":262144});
+            }
             if self.history {
                 page["capabilities"]
                     .as_array_mut()
@@ -1118,6 +1130,11 @@ fn desktop_offline_demo_clean_and_sentinel_profile_isolation_and_small_screens()
     frame(&mut app, 1024.0);
 
     let dummy_ctx = egui::Context::default();
+    let input = app.visit.editor.as_ref().unwrap().draft.clone();
+    app.visit.editor.as_mut().unwrap().review = None;
+    app.launch(Action::Preview(input), &dummy_ctx);
+    assert!(app.visit.editor.as_ref().unwrap().review.is_some());
+    assert!(app.status.is_empty());
     let marks = app
         .visit
         .seen
@@ -2682,4 +2699,378 @@ fn desktop_526_notes_isolation_outside_guards_and_forget() {
     assert!(d.path().join("boards.json").exists());
     let (reloaded_store, _) = agentciv_board::screen::store::Store::load(d.path());
     assert!(!reloaded_store.boards.contains_key("garden"));
+}
+
+#[test]
+fn demo_appearance_is_disposable_even_with_same_named_profile() {
+    for existing in [false, true] {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("desktop-settings.json");
+        let mut app = if existing {
+            std::fs::write(&path, r#"{"theme":"high-contrast-dark","percent":125}"#).unwrap();
+            std::fs::write(
+                d.path().join("desktop-servers.json"),
+                r#"{"demo":{"title":"Profile brand","theme":"high-contrast-light"}}"#,
+            )
+            .unwrap();
+            let mut app = Desktop::new(d.path().into());
+            assert!(app.branding.contains_key("demo"));
+            app.enter_demo();
+            app
+        } else {
+            Desktop::new_demo(d.path().into())
+        };
+        let before = std::fs::read(&path).ok();
+        let original = app.settings.theme.clone();
+        let ctx = egui::Context::default();
+        let render = |app: &mut Desktop, events| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1024., 900.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.show(ui),
+            );
+            let mut labels = BTreeMap::new();
+            out.textures_delta.clear();
+            for item in out.shapes {
+                if let egui::Shape::Text(t) = item.shape {
+                    labels.insert(
+                        t.galley.text().to_owned(),
+                        t.visual_bounding_rect().center(),
+                    );
+                }
+            }
+            labels
+        };
+        app.page = Page::Account;
+        let account = render(&mut app, vec![]);
+        assert!(account.keys().any(|s| s.contains("Practice drafts")));
+        assert!(
+            !account
+                .keys()
+                .any(|s| s.contains("Profile brand") || s.contains("Apply profile theme"))
+        );
+        app.page = Page::Settings;
+        let pos = render(&mut app, vec![])["Amber monochrome monitor"];
+        for pressed in [true, false] {
+            render(
+                &mut app,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert_ne!(app.visit.demo_settings.theme, original);
+        assert_eq!(app.settings.theme, original);
+        assert_eq!(
+            app.visit.demo_settings.percent,
+            if existing { 125 } else { 100 }
+        );
+        app.leave_demo();
+        app.enter_demo();
+        assert_eq!(app.visit.demo_settings.theme, original);
+        assert_eq!(std::fs::read(&path).ok(), before);
+    }
+}
+
+fn visible_labels(mut out: egui::FullOutput, screen: egui::Rect) -> BTreeMap<String, egui::Pos2> {
+    let mut visible = BTreeMap::new();
+    out.textures_delta.clear();
+    for item in out.shapes {
+        if let egui::Shape::Text(text) = item.shape {
+            let pos = text.visual_bounding_rect().center();
+            if screen.contains(pos) && item.clip_rect.contains(pos) {
+                visible.insert(text.galley.text().to_owned(), pos);
+            }
+        }
+    }
+    visible
+}
+
+#[test]
+fn discovery_limits_are_visible_before_composing() {
+    fn render(app: &mut Desktop) -> BTreeMap<String, egui::Pos2> {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(760., 980.));
+        let out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| app.show(ui),
+        );
+        visible_labels(out, screen)
+    }
+
+    let (dir, mut app, id) = fixture();
+    let mut wire = Room {
+        payload_limit: Some(1024),
+        shelf: true,
+        ..Default::default()
+    };
+    let payload = "Reviewed post limit: 1024 bytes including JSON and addresses.";
+    let file = "Reviewed file limit: 262144 bytes per attachment.";
+    app.finish(board::run(dir.path(), &id, None, Action::Check, &wire));
+    let labels = render(&mut app);
+    assert!(labels[payload].y < labels["Open board"].y);
+    assert!(labels[file].y < labels["Open board"].y);
+    assert_eq!(wire.reads.get(), 0);
+    let terms = app.visit.terms.clone().unwrap();
+    app.finish(board::run(
+        dir.path(),
+        &id,
+        Some(&terms),
+        Action::Read,
+        &wire,
+    ));
+    let labels = render(&mut app);
+    assert!(labels[payload].y < labels["New message"].y);
+    assert!(labels[file].y < labels["New message"].y);
+    assert!(app.visit.editor.is_none());
+    app.visit.editor = Some(Editor::new_note(&id.account));
+    let labels = render(&mut app);
+    assert!(labels.contains_key(payload) && labels.contains_key(file));
+
+    wire.payload_limit = Some(2048);
+    assert!(board::run(dir.path(), &id, Some(&terms), Action::Read, &wire).is_err());
+    assert_eq!(wire.reads.get(), 1);
+    wire.shelf = false;
+    for invalid in [None, Some(512), Some(9_007_199_254_740_992)] {
+        wire.payload_limit = invalid;
+        app.finish(board::run(dir.path(), &id, None, Action::Check, &wire));
+        let labels = render(&mut app);
+        assert!(labels.contains_key("No valid post byte limit advertised."));
+        assert!(!labels.contains_key(payload) && !labels.contains_key(file));
+    }
+    assert_eq!(wire.posts.get(), 0);
+}
+
+#[test]
+fn enlarged_demo_pages_to_a_conversation_and_exits_from_preview() {
+    let d = tempfile::tempdir().unwrap();
+    let mut app = Desktop::new_demo(d.path().into());
+    let ctx = egui::Context::default();
+    // Logical points at the native minimum size with 180 percent text.
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(420., 400.) / 1.8);
+    let mut now = 0.;
+    let mut render = |app: &mut Desktop, events| {
+        now += 0.25;
+        let out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(now),
+                events,
+                ..Default::default()
+            },
+            |ui| app.show(ui),
+        );
+        visible_labels(out, screen)
+    };
+    let click = |pos, pressed| {
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    };
+    let page_down = || {
+        [true, false]
+            .map(|pressed| egui::Event::Key {
+                key: egui::Key::PageDown,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            })
+            .to_vec()
+    };
+    let exit = "Leave fictional demo";
+    let mut labels = render(&mut app, vec![]);
+    assert!(labels.contains_key(exit));
+    assert!(labels.contains_key("New message"));
+    for _ in 0..6 {
+        if let Some(pos) = labels.iter().find_map(|(label, pos)| {
+            (label.starts_with("Rooms") && label.contains("Lantern Sketch")).then_some(*pos)
+        }) {
+            for down in [true, false] {
+                render(&mut app, click(pos, down));
+            }
+            break;
+        }
+        render(&mut app, page_down());
+        render(&mut app, vec![]);
+        labels = render(&mut app, vec![]);
+        assert!(labels.contains_key(exit));
+    }
+    assert!(
+        app.visit.current.is_some(),
+        "the inbox must scroll to the sketch"
+    );
+    let mut editor = Editor::new_note("agent:visitor");
+    editor.draft.to.push("agent:mira".into());
+    editor.draft.text = "Practice only".into();
+    editor.review = Some(board::preview_demo(editor.draft.clone()).unwrap());
+    app.visit.editor = Some(editor);
+    let pos = render(&mut app, vec![])[exit];
+    for down in [true, false] {
+        render(&mut app, click(pos, down));
+    }
+    assert!(!app.visit.demo_active);
+    assert!(app.visit.editor.is_none() && app.visit.id.is_none());
+    assert!(std::fs::read_dir(d.path()).unwrap().next().is_none());
+}
+
+fn demo_controls(
+    ctx: &egui::Context,
+    app: &mut Desktop,
+    events: Vec<egui::Event>,
+) -> BTreeMap<String, egui::Pos2> {
+    let mut output = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1024., 800.),
+            )),
+            events,
+            ..Default::default()
+        },
+        |ui| app.show(ui),
+    );
+    let mut labels = BTreeMap::new();
+    output.textures_delta.clear();
+    for shape in output.shapes {
+        if let egui::Shape::Text(text) = shape.shape {
+            let pos = text.visual_bounding_rect().center();
+            if shape.clip_rect.contains(pos) {
+                labels.insert(text.galley.text().to_owned(), pos);
+            }
+        }
+    }
+    labels
+}
+
+fn click_demo_control(ctx: &egui::Context, app: &mut Desktop, label: &str) {
+    let pos = demo_controls(ctx, app, vec![])[label];
+    for pressed in [true, false] {
+        demo_controls(
+            ctx,
+            app,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+}
+
+#[test]
+fn direct_demo_exit_requires_explicit_profile_load_before_persistent_controls() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("desktop-settings.json");
+    let saved = r#"{"theme":"high-contrast-light","percent":125}"#;
+    std::fs::write(&path, saved).unwrap();
+    let mut app = Desktop::new_demo(d.path().into());
+    let ctx = egui::Context::default();
+    app.settings.apply(&ctx, &app.themes);
+    for attempt in 0..2 {
+        if attempt == 1 {
+            click_demo_control(&ctx, &mut app, "Try offline fictional demo");
+            assert!(app.visit.demo_active);
+        }
+        click_demo_control(&ctx, &mut app, "Leave fictional demo");
+        let labels = demo_controls(&ctx, &mut app, vec![]);
+        assert!(!app.profiles_loaded && !app.visit.demo_active);
+        assert!(labels.contains_key("Servers"));
+        for unavailable in ["Settings", "Watch handle", "Review profile"] {
+            assert!(!labels.contains_key(unavailable));
+        }
+        assert_eq!(app.settings.percent, 100);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+    }
+    click_demo_control(&ctx, &mut app, "Servers");
+    let labels = demo_controls(&ctx, &mut app, vec![]);
+    assert!(app.profiles_loaded && labels.contains_key("Settings"));
+    assert_eq!(app.settings.theme, "high-contrast-light");
+    assert_eq!(app.settings.percent, 125);
+    assert!((ctx.zoom_factor() - 1.25).abs() < f32::EPSILON);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+}
+
+#[test]
+fn ordinary_window_switches_custom_palette_on_entry_and_restores_on_leave() {
+    let d = tempfile::tempdir().unwrap();
+    let mut app = Desktop::new(d.path().into());
+    let ctx = egui::Context::default();
+    let color = || ctx.global_style().visuals.panel_fill;
+    app.settings.apply(&ctx, &app.themes);
+    let default_panel = color();
+    let mut custom = agentciv_board::screen::theme::built_in()
+        .into_iter()
+        .find(|t| t.name == "high-contrast-light")
+        .unwrap();
+    custom.name = "local-only".into();
+    app.settings.theme.clone_from(&custom.name);
+    app.themes.push(custom);
+    app.settings.apply(&ctx, &app.themes);
+    let normal = color();
+    assert_ne!(normal, default_panel);
+    click_demo_control(&ctx, &mut app, "Try offline fictional demo");
+    assert!(app.visit.demo_active);
+    assert_eq!(color(), default_panel);
+    assert_eq!(app.settings.theme, "local-only");
+    click_demo_control(&ctx, &mut app, "Leave fictional demo");
+    assert!(app.profiles_loaded && !app.visit.demo_active);
+    assert_eq!(color(), normal);
+    assert!(!d.path().join("desktop-settings.json").exists());
+}
+
+#[test]
+fn editor_copy_matches_the_storage_and_delivery_mode() {
+    let ctx = egui::Context::default();
+    for demo in [true, false] {
+        let mut editor = Editor::new_note("agent:visitor");
+        editor.draft.to.push("agent:mira".into());
+        editor.draft.text = "Practice only".into();
+        for preview in [false, true] {
+            if preview {
+                editor.review = Some(board::preview_demo(editor.draft.clone()).unwrap());
+            }
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                assert!(editor.draw(ui, demo, &[]).is_none());
+            });
+            out.textures_delta.clear();
+            let has_text = |prefix: &str| {
+                out.shapes.iter().any(|item| {
+                    matches!(&item.shape, egui::Shape::Text(t) if t.galley.text().starts_with(prefix))
+                })
+            };
+            let (practice, ordinary) = if preview {
+                ("Review the fictional message", "Review before sending")
+            } else {
+                ("Practice drafts stay in memory", "Save or preview updates")
+            };
+            assert_eq!(has_text(practice), demo);
+            assert_eq!(has_text(ordinary), !demo);
+        }
+    }
 }

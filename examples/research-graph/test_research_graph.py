@@ -87,6 +87,73 @@ class ResearchGraphParityTests(unittest.TestCase):
         self.assertEqual(len(result["arxiv_families"]), 2)
         self.assertEqual(result["groups"]["node_kind"]["source"]["count"], 5)
 
+    def test_public_scope_before_counts_or_diagnostics(self) -> None:
+        sources = rg.load_graph(self.graph_path.with_name("research-sources.json"))
+        studies = rg.load_graph(self.graph_path.with_name("research-studies.json"))
+        for kind in sorted(rg.VALID_NODE_KINDS):
+            for field, bad in [("publication_scope", "private"), ("publication_scope", None),
+                               ("editorial_status", "withdrawn"), ("editorial_status", None)]:
+                with self.subTest(kind=kind, field=field, bad=bad):
+                    graph = rg.load_graph(self.graph_path)
+                    node = next(n for n in graph["nodes"] if n["node_kind"] == kind)
+                    node[field] = bad
+                    with self.assertRaisesRegex(rg.GraphVerificationError, "outside public") as err:
+                        rg.verify_graph(graph)
+                    self.assertNotIn(node["id"], str(err.exception))
+                    with self.assertRaisesRegex(rg.GraphVerificationError, "outside public") as err:
+                        rg.collect_landscape(graph, sources, studies)
+                    self.assertNotIn(node["id"], str(err.exception))
+        graph = rg.load_graph(self.graph_path)
+        study = next(n for n in graph["nodes"] if n["node_kind"] == "study")
+        study["publication_scope"] = "repository_only"
+        with self.assertRaisesRegex(rg.GraphVerificationError, "outside public"):
+            rg.verify_graph(graph)
+
+    def test_compare_studies_before_reporting_outcomes(self) -> None:
+        graph = rg.load_graph(self.graph_path)
+        sources_path = self.graph_path.with_name("research-sources.json")
+        studies_path = self.graph_path.with_name("research-studies.json")
+        sources = rg.load_graph(sources_path)
+        studies = rg.load_graph(studies_path)
+        self.assertFalse(rg.collect_landscape(graph, sources)["study_catalog_checked"])
+        command = ["landscape", "--graph", str(self.graph_path), "--json",
+                   "--sources", str(sources_path), "--studies"]
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(rg.main([*command, str(studies_path)]), 0)
+        result = json.loads(output.getvalue())
+        self.assertTrue(result["study_catalog_checked"])
+        self.assertEqual(len(result["studies_json_sha256"]), 64)
+        rows = studies["studies"]
+        for bad in (rows[:-1], rows + rows[:1], [None], [dict(rows[0], id="unknown")],
+                    [dict(rows[0], observed_or_expected_outcome="positive")] + rows[1:],
+                    [dict(rows[0], case_count_note="different sample")] + rows[1:]):
+            with self.assertRaises(rg.GraphVerificationError):
+                rg.collect_landscape(graph, sources, dict(studies, studies=bad))
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(rg.main([*command, str(sources_path)]), 1)
+        self.assertEqual(list(json.loads(output.getvalue())), ["error"])
+        for field in ("authorization_state", "execution_state", "evidence_state"):
+            changed = rg.load_graph(self.graph_path)
+            next(n for n in changed["nodes"] if n["node_kind"] == "study")[field] = "unknown"
+            with self.assertRaises(rg.GraphVerificationError):
+                rg.collect_landscape(changed, sources)
+        for inference in (True, None):
+            bad_entry = dict(rows[0], uses_model_inference=inference, disclosure_required=False)
+            with self.assertRaises(rg.GraphVerificationError):
+                rg.collect_landscape(graph, sources, dict(studies, studies=[bad_entry] + rows[1:]))
+        changed = rg.load_graph(self.graph_path)
+        study = next(n for n in changed["nodes"] if n["id"] == rows[0]["id"])
+        del study["evidence_state"]
+        with self.assertRaises(rg.GraphVerificationError):
+            rg.collect_landscape(changed, sources, studies)
+        states = {"execution_state": "observed_local_pilot", "authorization_state": "unauthorized_proposal"}
+        study.update(states, evidence_state=states["execution_state"])
+        with self.assertRaisesRegex(rg.GraphVerificationError, "unauthorized proposal"):
+            rg.collect_landscape(changed, sources, dict(studies, studies=[dict(rows[0], **states)] + rows[1:]))
+        for count in (True, 999):
+            with self.assertRaisesRegex(rg.GraphVerificationError, "study count"):
+                rg.verify_graph(dict(graph, counts=dict(graph["counts"], studies=count)))
+
     def test_historical_study_and_artifact_counts_remain_reproducible(self) -> None:
         # Only study and artifact dimensions from the published 0553558 graph.
         # There are no source notes in this projection.
@@ -103,6 +170,13 @@ class ResearchGraphParityTests(unittest.TestCase):
         for key in groups["execution_state"]["proposed"]["ids"]:
             self.assertEqual(nodes[key]["execution_state"], "offline_step_built")
             self.assertEqual(nodes[key]["authorization_state"], "offline_no_participants")
+
+    def test_historical_projection_requires_the_unchanged_record(self) -> None:
+        old = rg.load_graph(Path(__file__).with_name("study-counts-0553558.json"))
+        old["nodes"][0]["id"] = "unlisted-fixture"
+        with self.assertRaisesRegex(rg.GraphVerificationError, "outside public") as err:
+            rg.collect_landscape(old, {"schema_version": 1, "sources": []})
+        self.assertNotIn("unlisted-fixture", str(err.exception))
 
     def test_landscape_refuses_mixed_sources_and_unknown_dimensions(self) -> None:
         graph = rg.load_graph(self.graph_path)

@@ -471,7 +471,16 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     assert!(worlds.contains("<p class=\"interfaces\">TLS / Telnet</p>"));
     assert!(worlds.contains("x25519mlkem768"));
     assert!(worlds.contains("v0.7.0 (commit 56339bc)"));
-    assert!(worlds.contains("First minute, requirements and verified source"));
+    for name in ["AgentCiv local commons", "Numinous", "Fragr", "uptimerl"] {
+        let label =
+            format!("<summary>First minute, requirements and verified source for {name}</summary>");
+        assert_eq!(worlds.matches(&label).count(), 1);
+    }
+    assert_eq!(
+        worlds.matches("Listed platforms or build options:").count(),
+        4
+    );
+    assert!(!worlds.contains("Verified platforms:"));
     assert!(worlds.contains("This directory lists local projects only."));
     assert!(!worlds.contains("0 public world hosts"));
     assert!(worlds.contains("Hosted servers") && worlds.contains("docs/SELF_HOSTING.md"));
@@ -740,12 +749,15 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     let instructions = fs::read_to_string(temporary.path().join("llms.txt")).unwrap();
     // Current download directions and the dated directory observation serve different purposes.
     for view in [&guides_page, &instructions, &worlds, &worlds_md] {
-        assert!(view.contains("v0.1.10"));
+        assert!(view.contains("v0.1.12"));
     }
-    assert!(guides_page.contains("releases/tag/v0.1.10"));
+    assert!(guides_page.contains("releases/tag/v0.1.12"));
+    assert!(guides_page.contains("docs/SELF_HOSTING.md"));
+    assert!(!guides_page.contains("releases/tag/v0.1.10"));
+    assert!(!guides_page.contains("releases/tag/v0.1.11"));
     assert!(guides_page.contains("agentciv-board demo welcome"));
-    assert!(instructions.contains("docs/NATIVE_RELEASE_V0_1_10.md"));
-    assert!(worlds_md.contains("v0.1.8 (commit c3646ec)"));
+    assert!(instructions.contains("docs/NATIVE_RELEASE_V0_1_12.md"));
+    assert!(worlds_md.contains("v0.1.12 (commit 88f70c2)"));
     let manifest = fs::read_to_string(temporary.path().join("agent.json")).unwrap();
     for page in [
         index.as_str(),
@@ -1054,6 +1066,9 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     let resources_md = fs::read_to_string(temporary.path().join("resources.md")).unwrap();
     for page in [&resources, &resources_md] {
         assert!(page.contains("standalone Board download"));
+        assert!(page.contains("docs/NATIVE_RELEASE_V0_1_12.md"));
+        assert!(page.contains("docs/SELF_HOSTING.md"));
+        assert!(page.contains("The v0.1.12 release includes the terminal, line and JSON client."));
         assert!(!page.contains("There is no release build yet"));
     }
     let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -2373,6 +2388,24 @@ fn directory_first_experience_and_invitations_shelf_keep_parity_and_fail_closed(
         "Stop the foreground host process (Ctrl-C). Keep the local state folder to preserve room history and restart later. ",
         "Delete it only if you deliberately created a disposable example and no longer need its records."
     );
+    for catalog in [&base, &emitted] {
+        for entry in catalog["entries"].as_array().unwrap() {
+            let facts = &entry["first_experience"];
+            if entry["id"] == "agentciv-local" {
+                assert_eq!(facts["verification_level"], "actual_tested");
+                assert_eq!(facts["source_checked"], "2026-12-31");
+                assert_eq!(facts["source_revision"], "v0.1.12 (commit 88f70c2)");
+                assert_eq!(
+                    facts["verified_platforms"],
+                    serde_json::json!(["Linux x86_64 (native host and Board)"])
+                );
+            } else if facts["verification_level"] == "source_documented" {
+                for platform in facts["verified_platforms"].as_array().unwrap() {
+                    assert!(platform.as_str().unwrap().starts_with("Source lists "));
+                }
+            }
+        }
+    }
     assert_eq!(local_stop(&base), expected_stop);
     assert_eq!(local_stop(&emitted), expected_stop);
     assert!(worlds_html.contains(expected_stop));
@@ -2391,7 +2424,7 @@ fn directory_first_experience_and_invitations_shelf_keep_parity_and_fail_closed(
         "same-machine-only",
         "v0.5.0-alpha.29 (commit 0a752ad)",
         "v0.99.64 (commit 59ba40b)",
-        "v0.1.8 (commit c3646ec)",
+        "v0.1.12 (commit 88f70c2)",
     ] {
         assert!(worlds_html.contains(needle), "worlds.html missing {needle}");
         assert!(worlds_md.contains(needle), "worlds.md missing {needle}");

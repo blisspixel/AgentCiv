@@ -23,7 +23,16 @@ REQUIRED_TOP_KEYS = (
     "verified_aliases",
     "ambiguous_aliases",
 )
-VALID_NODE_KINDS = frozenset({"question", "dossier", "source", "study", "artifact", "lens"})
+PUBLIC_NODE_STATUSES: dict[str, tuple[str, ...]] = {
+    "study": ("reviewed",),
+    "lens": ("reviewed",),
+    "question": ("reviewed", "published"),
+    "dossier": ("published",),
+    "source": ("checked", "cited"),
+    # A public artifact pointer can describe a repository-only draft.
+    "artifact": ("draft", "reviewed", "published"),
+}
+VALID_NODE_KINDS = frozenset(PUBLIC_NODE_STATUSES)
 VALID_ARTIFACT_KINDS = frozenset({"runnable_code", "documentation_or_record"})
 
 
@@ -114,6 +123,16 @@ def _check_dossiers(nodes: dict[str, dict[str, Any]], allowlist_path: Path) -> N
             raise GraphVerificationError("dossier differs from reviewed public fields")
 
 
+def _check_public_node(node: dict[str, Any]) -> None:
+    """Reject withheld metadata before including its ID in diagnostics or denominators."""
+    kind = node.get("node_kind")
+    scope = node.get("publication_scope")
+    scopes = ("repository_only", "external_public", "public_site") if kind == "artifact" else ("public_site",)
+    if (not isinstance(kind, str) or scope not in scopes
+            or node.get("editorial_status") not in PUBLIC_NODE_STATUSES.get(kind, ())):
+        raise GraphVerificationError("node outside public graph scope or review status")
+
+
 def verify_graph(graph: dict[str, Any], allowlist_path: Path = DEFAULT_ALLOWLIST) -> dict[str, Any]:
     """Verify schema shape, no draft-agent leakage, symmetric backlinks, and artifact classification."""
     for key in REQUIRED_TOP_KEYS:
@@ -139,16 +158,13 @@ def verify_graph(graph: dict[str, Any], allowlist_path: Path = DEFAULT_ALLOWLIST
     for node in nodes_list:
         if not isinstance(node, dict):
             raise GraphVerificationError("every node must be an object")
+        _check_public_node(node)
         nid = node.get("id")
         kind = node.get("node_kind")
         if not isinstance(nid, str) or not nid:
             raise GraphVerificationError("node missing string id")
         if nid in nodes_by_id:
             raise GraphVerificationError(f"duplicate node id `{nid}`")
-        if not isinstance(kind, str) or kind not in VALID_NODE_KINDS:
-            raise GraphVerificationError(f"{nid}: invalid node_kind `{kind}`")
-        if node.get("editorial_status") == "draft-agent":
-            raise GraphVerificationError(f"{nid}: draft-agent node must not appear in public graph")
         if kind == "artifact":
             akind = node.get("artifact_kind")
             if not isinstance(akind, str) or akind not in VALID_ARTIFACT_KINDS:
@@ -161,6 +177,11 @@ def verify_graph(graph: dict[str, Any], allowlist_path: Path = DEFAULT_ALLOWLIST
                 seen_source_urls.add(url)
         nodes_by_id[nid] = node
 
+    counts = graph["counts"]
+    study_count = sum(node["node_kind"] == "study" for node in nodes_by_id.values())
+    if (not isinstance(counts, dict) or type(counts.get("studies")) is not int
+            or counts["studies"] != study_count):
+        raise GraphVerificationError("study count does not match graph nodes")
     _check_dossiers(nodes_by_id, allowlist_path)
 
     expected_backlinks: dict[str, set[tuple[str, str, str, str]]] = {nid: set() for nid in nodes_by_id}
@@ -293,12 +314,54 @@ def collect_gaps(graph: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def collect_landscape(graph: dict[str, Any], sources: dict[str, Any]) -> dict[str, Any]:
+def _check_studies(nodes: dict[str, dict[str, Any]], catalog: dict[str, Any]) -> None:
+    entries = catalog.get("studies")
+    if type(catalog.get("schema_version")) is not int or catalog["schema_version"] != 1 or not isinstance(entries, list):
+        raise GraphVerificationError("expected version 1 research-studies.json")
+    remaining = {key for key, node in nodes.items() if node["node_kind"] == "study"}
+    fields = (
+        ("title", "title"),
+        ("execution_state", "execution_state"),
+        ("execution_state", "evidence_state"),
+        ("authorization_state", "authorization_state"),
+        ("observed_or_expected_outcome", "summary"),
+        ("case_count_note", "independence_note"),
+    )
+    for entry in entries:
+        key = entry.get("id") if isinstance(entry, dict) else None
+        if not isinstance(key, str) or key not in remaining:
+            raise GraphVerificationError("duplicate or unmatched study")
+        remaining.remove(key)
+        if type(entry.get("uses_model_inference")) is not bool or type(entry.get("disclosure_required")) is not bool:
+            raise GraphVerificationError(f"{key}: missing inference or disclosure flag")
+        if entry["uses_model_inference"] and not entry["disclosure_required"]:
+            raise GraphVerificationError(f"{key}: inference requires disclosure")
+        for field, projected in fields:
+            value = entry.get(field)
+            if not isinstance(value, str) or not value.strip() or value != nodes[key].get(projected):
+                raise GraphVerificationError(f"{key}: study catalog and graph disagree on {field}")
+    if remaining:
+        raise GraphVerificationError("study catalog omits a graph study")
+
+
+def collect_landscape(
+    graph: dict[str, Any], sources: dict[str, Any], studies: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Describe a verified graph and its source register without pooling studies."""
     entries = sources.get("sources")
     if type(sources.get("schema_version")) is not int or sources["schema_version"] != 1 or not isinstance(entries, list):
         raise GraphVerificationError("expected version 1 research-sources.json")
+    # Only the checked-in historical projection predates the publication fields.
+    historical = ("schema_version" not in graph and "graph_file_sha256" in graph
+                  and graph == load_graph(Path(__file__).with_name("study-counts-0553558.json")))
+    if not historical:
+        for node in graph["nodes"]:
+            if not isinstance(node, dict):
+                raise GraphVerificationError("every node must be an object")
+            _check_public_node(node)
     nodes = {node["id"]: node for node in graph["nodes"]}
+    if studies is not None:
+        _check_studies(nodes, studies)
     source_ids = {key for key, node in nodes.items() if node["node_kind"] == "source"}
     groups: dict[str, dict[str, list[str]]] = {}
     arxiv: dict[str, dict[str, list[str]]] = {}
@@ -313,6 +376,16 @@ def collect_landscape(graph: dict[str, Any], sources: dict[str, Any]) -> dict[st
         kind = node["node_kind"]
         add("node_kind", kind, key)
         if kind == "study":
+            if node.get("execution_state") not in ("proposed", "offline_step_built", "observed_local_pilot"):
+                raise GraphVerificationError(f"{key}: unknown study execution state")
+            if node.get("authorization_state") not in (
+                "offline_no_participants", "unauthorized_proposal", "owner_authorized_completed",
+            ):
+                raise GraphVerificationError(f"{key}: unknown study authorization state")
+            if node["execution_state"] == "observed_local_pilot" and node["authorization_state"] == "unauthorized_proposal":
+                raise GraphVerificationError(f"{key}: unauthorized proposal cannot be an observed pilot")
+            if "evidence_state" in node and node["evidence_state"] != node["execution_state"]:
+                raise GraphVerificationError(f"{key}: inconsistent study evidence state")
             add("execution_state", node.get("execution_state"), key)
             add("authorization_state", node.get("authorization_state"), key)
         if kind == "artifact":
@@ -369,6 +442,8 @@ def collect_landscape(graph: dict[str, Any], sources: dict[str, Any]) -> dict[st
         "graph_updated": graph["updated"],
         "graph_json_sha256": fingerprint(graph),
         "sources_json_sha256": fingerprint(sources),
+        "studies_json_sha256": fingerprint(studies) if studies is not None else None,
+        "study_catalog_checked": studies is not None,
         "scope": "One public graph. Lens memberships overlap. Group members are record IDs.",
         "limits": (
             "An identifier family can span editions. Distinct families can share data. "
@@ -418,6 +493,7 @@ def main(argv: list[str] | None = None) -> int:
     p_gaps = sub.add_parser("gaps", help="Show unindexed source links, open proposals, and derived collapses")
 
     p_landscape = sub.add_parser("landscape", help="Count records by status and source family")
+    p_landscape.add_argument("--studies", type=Path, help="Compare with the matching public research-studies.json")
     p_landscape.add_argument("--sources", type=Path, required=True, help="Matching research-sources.json")
 
     for command in (p_verify, p_lenses, p_node, p_cite, p_gaps, p_landscape):
@@ -431,7 +507,8 @@ def main(argv: list[str] | None = None) -> int:
         graph = load_graph(args.graph)
         summary = verify_graph(graph, args.allowlist)
         if args.command == "landscape":
-            _emit(collect_landscape(graph, load_graph(args.sources)), args.json)
+            studies = load_graph(args.studies) if args.studies is not None else None
+            _emit(collect_landscape(graph, load_graph(args.sources), studies), args.json)
             return 0
     except (OSError, UnicodeError, json.JSONDecodeError, GraphVerificationError) as err:
         _emit({"error": str(err)}, getattr(args, "json", False))

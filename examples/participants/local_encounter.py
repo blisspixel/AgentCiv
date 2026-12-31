@@ -48,7 +48,7 @@ _NOTICE_PERIOD_SECONDS = 30 * 86400
 _NOT_AFTER_FORM = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _MIN_STORAGE_BYTES = 1048576
 _MAX_STORAGE_BYTES = 1073741824
-STUDIO_SEEDS = ("remix-studio", "story-salon", "sketch-bench")
+STUDIO_SEEDS = ("remix-studio", "story-salon", "sketch-bench", "slow-correspondence-salon")
 STUDIO_FIXTURE = "examples/studio-packs/packs.json"
 STUDIO_DISCLOSURE = (
     "Operator-seeded studio example. No files are attached. Read quietly, adapt, decline or leave. "

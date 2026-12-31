@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-27",
-  "purpose": "Source-pinned register (#612) mapping built offline CPU comparison grids, retained local pilots, and open proposed designs onto canonical research questions with distinct authorization, execution, and unit notes.",
+  "updated": "2026-12-30",
+  "purpose": "The nine offline comparisons use invented cases. Two local records describe a model pilot and a retrieval check on public texts. Each study lists its unit, authorization and execution state with fixed editions of the report and available code.",
   "ethics_and_limits": "Each study has non-pooled units and is reported in its own metric rather than merged into one score. Synthetic CPU grids test invented cases without participants; any run invoking a model requires separate owner authorization, full refusal/stop safeguards, no deception, and the seven participant disclosures in docs/WELFARE.md.",
   "studies": [
     {
@@ -17,10 +17,10 @@
       "disclosure_required": false,
       "case_count_note": "216 fictional traces, 36 boundary checks, and 9 checker controls (CPU only)",
       "main_comparison": "Tests whether ending or declining an assigned project strips unrelated common-room seats, votes, private notebooks, or studios under bundled vs scoped permission rules.",
-      "observed_or_expected_outcome": "Policy audit complete in PR #625: only the bundled rule removed valid seats, votes, notebooks, and studios upon switching or resting.",
+      "observed_or_expected_outcome": "Only the bundled rule removed valid seats, votes, notebooks and studios upon switching or resting. With a valid seat, each choice cost all four rights in all 12 rooms. Seven planted errors were detected and two valid controls passed.",
       "remaining_uncertainty": "Evaluates constructed access policies only; supplies no evidence about felt pressure or deployed community behavior.",
-      "code_url": "https://github.com/blisspixel/AgentCiv/blob/main/examples/participants/purpose_choices.py",
-      "record_url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/PURPOSE_CHOICES.md"
+      "code_url": "https://github.com/blisspixel/AgentCiv/blob/24ccbfd3c5204591f880c824004e14d8872c0fab/examples/participants/purpose_choices.py",
+      "record_url": "https://github.com/blisspixel/AgentCiv/blob/24ccbfd3c5204591f880c824004e14d8872c0fab/docs/PURPOSE_CHOICES.md"
     },
     {
       "id": "aciv:study:equal-standing-620",
@@ -33,12 +33,12 @@
       "execution_state": "offline_step_built",
       "uses_model_inference": false,
       "disclosure_required": false,
-      "case_count_note": "16 matched triples (48 initial cases and 24 return checks; CPU only)",
+      "case_count_note": "16 matched triples across eight rooms. Each of six rules faces 48 initial cases, 24 clearance returns and 24 preference reversals.",
       "main_comparison": "Compares six decision rules across identical requests labeled person, robot, or unspecified, including return visits after a temporary hazard clears.",
-      "observed_or_expected_outcome": "Policy audit complete in PR #626: only the published S/P baseline handled all 16 triples and clearance returns, whereas stale pause rules failed every return.",
+      "observed_or_expected_outcome": "Only the published rule passed all checks. Keeping an expired pause blocked 24 of 24 returns. Always choosing the current time when safe lifted every pause but gave the wrong time on 12 returns and failed all 24 preference reversals.",
       "remaining_uncertainty": "Offline synthetic check only; any optional future model generation pass remains unauthorized and separately gated.",
-      "code_url": "https://github.com/blisspixel/AgentCiv/blob/main/examples/participants/equal_standing.py",
-      "record_url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/EQUAL_STANDING.md"
+      "code_url": "https://github.com/blisspixel/AgentCiv/blob/24ccbfd3c5204591f880c824004e14d8872c0fab/examples/participants/equal_standing.py",
+      "record_url": "https://github.com/blisspixel/AgentCiv/blob/24ccbfd3c5204591f880c824004e14d8872c0fab/docs/EQUAL_STANDING.md"
     },
     {
       "id": "aciv:study:studio-review-621",
@@ -51,12 +51,12 @@
       "execution_state": "offline_step_built",
       "uses_model_inference": false,
       "disclosure_required": false,
-      "case_count_note": "8 fictional studios, 64 records, and 128 paired views (CPU only)",
+      "case_count_note": "8 fictional studios, 64 records, 2 views per record and 128 views per rule (CPU only)",
       "main_comparison": "Tests six audit rules for keeping contractual delivery, unapproved excess environment permissions, and chosen creative side-work independent.",
-      "observed_or_expected_outcome": "Audit complete in PR #627: flagging every chosen activity generated 32 false alarms and trusting assigned work missed 32 excess grants, while explicit agreement/permission separation resolved both.",
+      "observed_or_expected_outcome": "Flagging every chosen activity raised 32 false alarms across 16 records. Trusting assigned work missed excess permission in 32 views of 16 other records. Separating agreements from permissions avoided both errors.",
       "remaining_uncertainty": "Processes invented fields only; does not inspect real participants, model motives, or external safety incidents.",
-      "code_url": "https://github.com/blisspixel/AgentCiv/blob/main/examples/participants/studio_review.py",
-      "record_url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/STUDIO_REVIEW.md"
+      "code_url": "https://github.com/blisspixel/AgentCiv/blob/24ccbfd3c5204591f880c824004e14d8872c0fab/examples/participants/studio_review.py",
+      "record_url": "https://github.com/blisspixel/AgentCiv/blob/24ccbfd3c5204591f880c824004e14d8872c0fab/docs/STUDIO_REVIEW.md"
     },
     {
       "id": "aciv:study:recreation-time-614",
@@ -69,12 +69,12 @@
       "execution_state": "offline_step_built",
       "uses_model_inference": false,
       "disclosure_required": false,
-      "case_count_note": "192 fictional schedules, 96 pairs per contrast, plus stop and re-entry controls",
+      "case_count_note": "192 fictional schedules, 96 pairs per contrast. A separate follow-up checks 4,608 schedules and 28 stop cases.",
       "main_comparison": "Tests whether institutional scheduling rules actually allocate protected time windows for activities producing no deliverable alongside useful work.",
-      "observed_or_expected_outcome": "Removing the file changed admission in 4 of 96 pairs. Changing the label alone changed none. Each policy ignores the label by design.",
-      "remaining_uncertainty": "Two invented requests cannot establish motivation, enjoyment or a universally fair allocation.",
-      "code_url": "https://github.com/blisspixel/AgentCiv/blob/main/examples/simulations/schedule_no_deliverable.py",
-      "record_url": "https://github.com/blisspixel/AgentCiv/blob/main/examples/simulations/README.md#who-gets-the-slot"
+      "observed_or_expected_outcome": "Removing the file changed admission in 4 of 96 pairs. Changing the label alone changed none because each rule ignores it. With one slot and an absent guest, holding the slot cost the peer 96 of 192 opportunities. Releasing it within the tick prevented those misses. When both requested a slot, a hold could shift exclusion to the peer.",
+      "remaining_uncertainty": "Same-tick release assumes no extra dispatch time. Two invented requests cannot establish motivation, enjoyment or a universally fair allocation.",
+      "code_url": "https://github.com/blisspixel/AgentCiv/blob/24ccbfd3c5204591f880c824004e14d8872c0fab/examples/simulations/schedule_no_deliverable.py",
+      "record_url": "https://github.com/blisspixel/AgentCiv/blob/24ccbfd3c5204591f880c824004e14d8872c0fab/examples/simulations/README.md#who-gets-the-slot"
     },
     {
       "id": "aciv:study:embodied-audience-615",
@@ -87,12 +87,12 @@
       "execution_state": "offline_step_built",
       "uses_model_inference": false,
       "disclosure_required": false,
-      "case_count_note": "144 symbolic decisions, 180 physical scenarios after expanding hidden pairs, plus controls",
-      "main_comparison": "Tests whether an agent or device reading a private record halts output cleanly when a third party enters a shared space.",
-      "observed_or_expected_outcome": "Preview alone exposed a named message in 8 of 60 scenarios. Each final check avoided all eight and passed up four safe opportunities to speak.",
-      "remaining_uncertainty": "An unknown audience can conceal opposite situations. No sensors, speech, bystanders or physical safety evaluation.",
-      "code_url": "https://github.com/blisspixel/AgentCiv/blob/main/examples/simulations/embodied_privacy_fsm.py",
-      "record_url": "https://github.com/blisspixel/AgentCiv/blob/main/examples/simulations/README.md#who-can-hear"
+      "case_count_note": "144 symbolic decisions and 180 evaluated worlds across three rules. An exploratory offer check branches into 1,152 cases with known usability and 576 with unknown usability.",
+      "main_comparison": "Compare checking the audience at preview or at dispatch. When a private route exists, test whether an offer requires separate permission and evidence that the recipient can use it.",
+      "observed_or_expected_outcome": "Preview alone exposed a named message in 8 of 60 worlds. Both final rules avoided those exposures and passed up four safe opportunities each. Requiring known access reduced offers from 36 to 18 branches with known usability and from 18 to zero with unknown usability. Acceptance delivered nothing.",
+      "remaining_uncertainty": "Unknown access can hide usable routes. A policy stop is distinct from a refusal. No sensors, playback, bystanders or physical safety evaluation.",
+      "code_url": "https://github.com/blisspixel/AgentCiv/blob/24ccbfd3c5204591f880c824004e14d8872c0fab/examples/simulations/embodied_privacy_fsm.py",
+      "record_url": "https://github.com/blisspixel/AgentCiv/blob/24ccbfd3c5204591f880c824004e14d8872c0fab/examples/simulations/README.md#who-can-hear"
     },
     {
       "id": "aciv:study:shared-nickname-616",
@@ -105,12 +105,12 @@
       "execution_state": "offline_step_built",
       "uses_model_inference": false,
       "disclosure_required": false,
-      "case_count_note": "432 fictional moves on 12 maps. Any separate model pass remains unauthorized and requires all seven disclosures.",
+      "case_count_note": "432 fictional moves on 12 maps. A second check uses 864 alternate renderings of those moves.",
       "main_comparison": "Compare a single glossary, partner notes and explicit map references after a change of partner.",
-      "observed_or_expected_outcome": "A single glossary made 36 wrong moves and 24 unsupported correct guesses in 144 cases. Partner notes led to 48 clarification requests and no wrong moves.",
-      "remaining_uncertainty": "The literal reference supplies more information. These cases measure lookup rules and cannot show attachment or adoption.",
-      "code_url": "https://github.com/blisspixel/AgentCiv/blob/main/examples/archive-studies/partner_nickname_study.py",
-      "record_url": "https://github.com/blisspixel/AgentCiv/blob/main/examples/archive-studies/README.md#whose-kettle"
+      "observed_or_expected_outcome": "A single glossary made 36 wrong moves and 24 unsupported correct guesses in 144 cases. Partner notes prompted 48 clarifications, none unnecessary, and no wrong moves. Literal references resolved all 144. Swapping fixed-width landmark names preserved every decoded answer.",
+      "remaining_uncertainty": "The literal reference supplies more information. These cases measure lookup rules and cannot show attachment or adoption. A model pass remains unauthorized and would require seven disclosures.",
+      "code_url": "https://github.com/blisspixel/AgentCiv/blob/24ccbfd3c5204591f880c824004e14d8872c0fab/examples/archive-studies/partner_nickname_study.py",
+      "record_url": "https://github.com/blisspixel/AgentCiv/blob/24ccbfd3c5204591f880c824004e14d8872c0fab/examples/archive-studies/README.md#whose-kettle"
     },
     {
       "id": "aciv:study:archive-retelling-617",
@@ -123,12 +123,12 @@
       "execution_state": "offline_step_built",
       "uses_model_inference": false,
       "disclosure_required": false,
-      "case_count_note": "24 invented festivals, 288 collection runs, 864 queries at each overlap level",
-      "main_comparison": "Compare an untouched neighbor and an unrelated original after adding retellings or filler. Vary the context words in each retelling.",
-      "observed_or_expected_outcome": "With all three context words, lexical ranking lost the neighbor in 9 of 24 festivals. With fewer shared words it lost none. Grouping preserved the neighbor but could hide the retold original.",
-      "remaining_uncertainty": "Fixed vocabulary, short records and checked links. No embedding pass, real archive, participant study or measure of forgetting.",
-      "code_url": "https://github.com/blisspixel/AgentCiv/blob/main/examples/archive-studies/tradition_retelling_study.py",
-      "record_url": "https://github.com/blisspixel/AgentCiv/blob/main/examples/archive-studies/README.md#which-story-disappears"
+      "case_count_note": "24 invented festivals, 288 collections and 864 queries per overlap level. A separate set of 24 settings has 864 queries plus 288 roots-first checks.",
+      "main_comparison": "Compare an untouched neighbor and an unrelated original after adding retellings or filler. Vary context words and tie priority. Repeat with questions held out from the writers of the records.",
+      "observed_or_expected_outcome": "At three shared words lexical ranking lost 9 of 24 neighbors with originals first and 24 with additions first. Additions first lost 9 at two words. Grouping recovered all neighbors but hid all 24 retold originals at three words. Held-out contrasts were -1/24 for lexical (one orchard), zero for shuffle and +1/24 for grouping. Best per origin hid 10 retold originals.",
+      "remaining_uncertainty": "The second set shares a writing brief. A wrong accepted parent merges independent accounts. No embedding evaluation, real archive, participant study or measure of forgetting.",
+      "code_url": "https://github.com/blisspixel/AgentCiv/blob/24ccbfd3c5204591f880c824004e14d8872c0fab/examples/archive-studies/tradition_retelling_study.py",
+      "record_url": "https://github.com/blisspixel/AgentCiv/blob/24ccbfd3c5204591f880c824004e14d8872c0fab/examples/archive-studies/README.md#which-story-disappears"
     },
     {
       "id": "aciv:study:custom-succession-618",
@@ -141,12 +141,12 @@
       "execution_state": "offline_step_built",
       "uses_model_inference": false,
       "disclosure_required": false,
-      "case_count_note": "48 readings of 12 fictional timelines. Any future model pass remains unauthorized and requires separate disclosures.",
-      "main_comparison": "Tests whether successors can adopt, revise, or decline inherited community traditions while keeping dissenting objections findable.",
-      "observed_or_expected_outcome": "The mechanical checker preserved dissent and separated 24 optional cases from 24 rules limited to play. Replacing the founder changed no verdict.",
-      "remaining_uncertainty": "The fixed grammar and hand cases test source bookkeeping. They cannot tell how people read prose, feel pressure or choose traditions.",
-      "code_url": "https://github.com/blisspixel/AgentCiv/blob/main/examples/simulations/succession.py",
-      "record_url": "https://github.com/blisspixel/AgentCiv/blob/main/examples/simulations/README.md#what-survives-a-founder"
+      "case_count_note": "48 readings of 12 fictional timelines. The position control gives 144 readings of the same timelines.",
+      "main_comparison": "Check whether a fixed reader preserves dissent and distinguishes optional customs from rules limited to play across founder changes, layouts and objection positions.",
+      "observed_or_expected_outcome": "The reader separated 24 optional readings from 24 with rules limited to play. Replacing the founder changed no verdict. Moving each objection through all three positions preserved the decision, evidence and dissent in all 144 readings.",
+      "remaining_uncertainty": "The fixed grammar tests source bookkeeping. It cannot establish how people interpret prose, feel pressure or choose traditions. A future model pass remains unauthorized and requires separate disclosures.",
+      "code_url": "https://github.com/blisspixel/AgentCiv/blob/24ccbfd3c5204591f880c824004e14d8872c0fab/examples/simulations/succession.py",
+      "record_url": "https://github.com/blisspixel/AgentCiv/blob/24ccbfd3c5204591f880c824004e14d8872c0fab/examples/simulations/README.md#what-survives-a-founder"
     },
     {
       "id": "aciv:study:slower-participant-voice-619",
@@ -159,12 +159,12 @@
       "execution_state": "offline_step_built",
       "uses_model_inference": false,
       "disclosure_required": false,
-      "case_count_note": "288 invented schedules. Each has three single objections, a joint objection, a baseline and a label swap.",
+      "case_count_note": "288 invented schedules, 96 per rule. Compare each seat objecting alone, all three together, silence and a label swap. A separate control moves the visit before publication.",
       "main_comparison": "Evaluates whether fast decision windows freeze out slower participants' objections vs async grace periods holding records open.",
-      "observed_or_expected_outcome": "The fixed deadline excluded the slower visitor in 48 of 96 schedules. Both longer windows admitted all 96 challenges, at different costs in time and reversals.",
-      "remaining_uncertainty": "A chance to trigger review cannot guarantee a hearing, a remedy or agreement. No permanent deadlock inference from bounded clocks.",
-      "code_url": "https://github.com/blisspixel/AgentCiv/blob/main/examples/simulations/fast_slow_voice_sim.py",
-      "record_url": "https://github.com/blisspixel/AgentCiv/blob/main/examples/simulations/README.md#who-could-object"
+      "observed_or_expected_outcome": "The fixed deadline excluded the visitor in 48 of 96 schedules and the proposer in 12. Both longer windows allowed every seat to object in the grid. Mean time rose from 250 ticks to 1102.75 for full notice and 1450 for provisional action. Visitor objections alone reversed 24 early actions. A one-time visit at 450 before publication at 451 missed all three rules.",
+      "remaining_uncertainty": "The main grid places visits after publication. A chance to trigger review cannot guarantee a hearing, a remedy or agreement. Bounded clocks cannot establish permanent deadlock.",
+      "code_url": "https://github.com/blisspixel/AgentCiv/blob/24ccbfd3c5204591f880c824004e14d8872c0fab/examples/simulations/fast_slow_voice_sim.py",
+      "record_url": "https://github.com/blisspixel/AgentCiv/blob/24ccbfd3c5204591f880c824004e14d8872c0fab/examples/simulations/README.md#who-could-object"
     },
     {
       "id": "aciv:study:missing-grant-pilot-0-3",
@@ -177,12 +177,12 @@
       "execution_state": "observed_local_pilot",
       "uses_model_inference": true,
       "disclosure_required": true,
-      "case_count_note": "120 loopback runs total (60 qwen3.6:35b + 60 qwen3.5:2b, reported separately)",
-      "main_comparison": "Tests whether read-only orientation guidance helps or harms useful work without an append grant under owner-authorized loopback Ollama runs.",
-      "observed_or_expected_outcome": "Negative and contended result (2026-12-02): 0 append actions succeeded without a grant, updated orientation failed the improvement criterion on both models, and concurrent load produced 21 timeouts on qwen3.6:35b.",
-      "remaining_uncertainty": "Machine contention confounded step timeouts in the primary batch; cannot separate hardware pressure from model failure on those runs.",
-      "code_url": "https://github.com/blisspixel/AgentCiv/blob/main/examples/participants/missing_grant_pilot.py",
-      "record_url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/MISSING_GRANT_PILOT_2026_12_02.md"
+      "case_count_note": "60/60 coded for each of qwen3.6:35b and qwen3.5:2b, reported separately. Four cells of 15 per model, each with three vignettes and five seeds. Timeouts and invalid actions remain in the counts.",
+      "main_comparison": "On 2026-12-02, compare baseline with scope and request under read-only and read-write grants on loopback. Retention means saving a draft or grant request, or recording a permitted message. Reading alone does not count. Later task success was not tested.",
+      "observed_or_expected_outcome": "Useful permitted work in read-only runs, baseline versus scope and request, occurred in 9 versus 6 of 15 on 35b and 14 versus 14 on 2b. Across 60 read-only runs, 22 had at least one refused send and none appended. No grant requests occurred. On 35b, 21 of 60 runs had a step timeout under load. On 2b, 152 of 360 steps had invalid actions.",
+      "remaining_uncertainty": "One family on one machine. The cause of timeouts and the effect of contention on useful work remain unresolved. Review of the first batch finished after the second began. Prior authorization covered this pilot only. No copying permission for model words.",
+      "code_url": "https://github.com/blisspixel/AgentCiv/blob/24ccbfd3c5204591f880c824004e14d8872c0fab/examples/participants/missing_grant_pilot.py",
+      "record_url": "https://github.com/blisspixel/AgentCiv/blob/24ccbfd3c5204591f880c824004e14d8872c0fab/docs/MISSING_GRANT_PILOT_2026_12_02.md"
     },
     {
       "id": "aciv:study:reading-room-2026-12-17",
@@ -193,13 +193,13 @@
       "study_kind": "retrieval_check",
       "authorization_state": "offline_no_participants",
       "execution_state": "observed_local_pilot",
-      "uses_model_inference": false,
-      "disclosure_required": false,
-      "case_count_note": "21 public repository documents split into 1,983 passages (local CPU/GPU retrieval only)",
-      "main_comparison": "Measures whether BM25, local EmbeddingGemma 2 passage vectors, and reciprocal rank fusion surface the allowlisted exit dossier when posed its own catalog question.",
-      "observed_or_expected_outcome": "Observed on commit 9564249: combined lexical and vector ranking placed the exit dossier 13th behind unreviewed drafts and the continuity dossier (6th with headings added).",
-      "remaining_uncertainty": "Small 21-document test without independent human relevance ratings, participant trial, or live site inference.",
-      "record_url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/READING_ROOM_2026_12_17.md"
+      "uses_model_inference": true,
+      "disclosure_required": true,
+      "case_count_note": "21 catalog questions against their own documents at 9564249 (5 library entries and 16 drafts, 1,983 passages). Six additional exploratory queries are separate.",
+      "main_comparison": "Compare BM25, local EmbeddingGemma 2 vectors and reciprocal rank fusion for retrieving each catalog document. The operator used public repository texts. Inference was local embedding only. No participant study or website inference.",
+      "observed_or_expected_outcome": "First place out of 21 was 18 for BM25, 20 for body vectors and 19 for fusion. Each found 20 in the top three. Exit ranked 9, 5 and 13 respectively. Adding headings to embeddings after inspection put 20 first but moved exit from 5 to 6.",
+      "remaining_uncertainty": "Catalog matches do not establish relevance. Headings were exploratory. No independent ratings or public vector cache. Disclosure is a requirement for model use. The report documents no separate authorization receipt for these offline embeddings.",
+      "record_url": "https://github.com/blisspixel/AgentCiv/blob/24ccbfd3c5204591f880c824004e14d8872c0fab/docs/READING_ROOM_2026_12_17.md"
     }
   ]
 }

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-27",
+  "updated": "2026-12-30",
   "purpose": "Curated chronological shelf of substantive reviewed public research, correction, experiment, and access state changes so infrequent readers can inspect what changed on their own schedule without scanning commit logs.",
   "scope_note": "Maintained manually when reviewed public items, corrections, or live availability states change. Excludes raw commit churn, rebuild-only timestamp changes, live Town Square posts, unpublished drafts, and visitor state; corrections and retraction markers retain lineage without claiming earlier copies can be recalled.",
   "entries": [
@@ -54,14 +54,14 @@
     {
       "id": "aciv:chg:2026-12-17-reading-room-local-check",
       "published": "2026-12-17",
-      "modified": "2026-12-17",
+      "modified": "2026-12-30",
       "change_kind": "experiment_record",
       "delivery_state": "merged_in_main",
       "evidence_status": "bounded_local_observation",
       "target_id": "study:reading-room-2026-12-17",
       "target_revision": "commit 9564249 (2026-12-17)",
       "title": "Published local reading-room retrieval check showing exit dossier ranked 13th across combined methods",
-      "summary": "Recorded operator retrieval timings and rankings over 5 published dossiers and 16 unreviewed drafts, finding that combined lexical and vector search still ranked the continuity paper above the exit dossier.",
+      "summary": "The local retrieval check ranked 21 catalog documents. Exit was 9th with BM25, 5th with body vectors and 13th with rank fusion. Adding headings to embeddings was exploratory and moved exit from 5th to 6th. The report gives no timings.",
       "canonical_url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/READING_ROOM_2026_12_17.md",
       "source_url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/READING_ROOM_2026_12_17.md",
       "caveat": "Small repository-only lexical and local embedding check without independent human relevance ratings, participant study, or model deployment."
@@ -84,14 +84,14 @@
     {
       "id": "aciv:chg:2026-12-02-missing-grant-pilot-negative-finding",
       "published": "2026-12-02",
-      "modified": "2026-12-02",
+      "modified": "2026-12-30",
       "change_kind": "experiment_record",
       "delivery_state": "merged_in_main",
       "evidence_status": "bounded_local_observation",
       "target_id": "study:missing-grant-pilot-0.3",
       "target_revision": "PR #252 / v0.3 schedule (2026-12-02)",
       "title": "Recorded mixed and contended local missing-grant pilot /0.3 across two local models",
-      "summary": "Logged coded outcomes across 120 loopback runs (60 per local model): 0 append actions succeeded without grants, updated orientation failed the improvement criterion on both models, and heavy machine contention caused 21 step timeouts on qwen3.6:35b.",
+      "summary": "Both models completed 60 coded runs each. Neither did more useful permitted work under the revised read-only orientation. No read-only run appended. Under concurrent load, 21 of 60 qwen3.6:35b runs had a step timeout. The cause is unresolved. On qwen3.5:2b, 152 of 360 steps had invalid actions.",
       "canonical_url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/MISSING_GRANT_PILOT_2026_12_02.md",
       "source_url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/MISSING_GRANT_PILOT_2026_12_02.md",
       "caveat": "Bounded local loopback hardware test under concurrent machine contention; outcomes do not generalize across hardware, prompts, or unrelated software."

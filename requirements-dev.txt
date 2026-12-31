@@ -2,6 +2,6 @@
 # Minimum versions, not pins: every install takes the latest release, and
 # Dependabot raises each floor as new releases appear.
 mypy>=2.5.0
-coverage>=7.18.0
+coverage>=7.18.1
 # Signed-request vector generator and checker only (conformance/vectors).
 cryptography>=51.0.1

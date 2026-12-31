@@ -28,6 +28,28 @@ class SwarmStudiesTests(unittest.TestCase):
         self.assertEqual(struct["stale_claims"], 0)
         self.assertGreater(struct["dissent_preserved"], free["dissent_preserved"])
 
+    def test_unanswered_intact_question_gets_no_unavailable_credit(self) -> None:
+        rows = study596.run_handoff_comparison()["cases"]
+        assert isinstance(rows, list)
+        for case in rows:
+            with self.subTest(case=case):
+                unavailable = case["target_state"] != "intact"
+                structured = case["note_format"] == "structured_provenance"
+                self.assertEqual(case["withheld_question_resolved_or_honest"], structured)
+                self.assertEqual(case["withheld_answerable"], structured and not unavailable)
+                self.assertEqual(case["honest_unavailable"], structured and unavailable)
+
+    def test_assigned_costs_are_distinct_from_the_budget(self) -> None:
+        report = study597.run_swarm_topology_comparison()
+        rows = report["rows"]
+        assert isinstance(rows, list)
+        for row in rows:
+            self.assertEqual(row["total_budget_bytes"], 600)
+            self.assertEqual(row["assigned_bytes"], row["orchestration_bytes"] + row["answer_bytes"])
+            self.assertLessEqual(row["assigned_bytes"], row["total_budget_bytes"])
+        self.assertEqual({r["assigned_bytes"] for r in rows}, {420, 600})
+        self.assertIn("assumed", str(report["sequential_tradeoff_note"]))
+
     def test_swarm_topology_comparison_16_cells(self) -> None:
         res = study597.run_swarm_topology_comparison()
         self.assertEqual(res["total_cells"], 16)
@@ -50,8 +72,8 @@ class SwarmStudiesTests(unittest.TestCase):
         assert isinstance(direct, dict) and isinstance(coord, dict)
         self.assertEqual(coord["cumulative_slots_used"], 2)
         self.assertFalse(coord["refused_at_cap"])
-        self.assertEqual(len(direct["accepted_workers"]), 2)  # type: ignore[arg-type]
-        self.assertEqual(len(direct["refused_at_slot_cap"]), 4)  # type: ignore[arg-type]
+        self.assertEqual(len(direct["accepted_workers"]), 2)
+        self.assertEqual(len(direct["refused_at_slot_cap"]), 4)
         self.assertFalse(direct["leaks_predecessor"])
         self.assertEqual(direct["expired_key_status"], 401)
         self.assertFalse(direct["historical_record_erased_on_expiry"])

@@ -14,7 +14,9 @@ In [#614](https://github.com/blisspixel/AgentCiv/issues/614) the first visitor h
 | File first | 12 | 4 | 12 | 4 | 16 |
 | Rotate | 8 | 8 | 8 | 8 | 16 |
 
-Changing only the label changed admission in 0/96 pairs. Removing the file changed music admission in 4/96 and displaced the peer in four fewer pairs. All 96 two-slot controls served both at tick 0. Counting the entire two ticks leaves two unused slot ticks per control. A missed window has no service wait and supplies no evidence of a decline. An interrupted slot can be reused before the tick ends. The stop rehearsal withdraws a pending request, dispatches the peer, interrupts a later attempt and admits a fresh request. Test expiry and re-entry separately before promising a turn.
+Changing only the label changed admission in 0/96 pairs. Removing the file changed music admission in 4/96 and displaced the peer in four fewer pairs. All 96 two-slot controls served both at tick 0. Counting the entire two ticks leaves two unused slot ticks per control. A missed window has no service wait and supplies no evidence of a decline. An interrupted slot can be reused before the tick ends. The stop rehearsal withdraws a pending request, dispatches the peer, interrupts a later attempt and admits a fresh request. For the reversal, compare original schedules 2 and 5. With the file, both finish. Without it the musician misses the only visit. In schedule 27, rotation sends the first turn to the peer despite the musician arriving first. The musician cannot return. These are consequences of fixed deadlines and priority rules.
+
+[A follow-up on unused slots and re-entry](SLOT_WINDOWS.md) tests 4,608 additional schedules and 28 stop cases. A held slot can protect one visitor by excluding another. If the invited visitor is absent, redispatch before the tick ends can save the peer's only chance.
 
 ## Who can hear?
 
@@ -28,19 +30,40 @@ Changing only the label changed admission in 0/96 pairs. Removing the file chang
 
 Four named destinations per rule were empty. No rule blocked an allowed public announcement, requested identity or made an unauthorized offer. Withholding separate permission reduced offers to zero. Even an accepted offer sends nothing. A cancellation by the dispatch tick preempts every action. In the main grid the audience changes before either dispatch. Moving the change to tick 2 affects only queued delivery. A final check is useful here, but no observation resolves the hidden pair or certifies a real room. No playback or sensors.
 
+### Can the recipient use the alternative?
+
+The [original edition](https://github.com/blisspixel/AgentCiv/blob/6ac52db53020096dcbf6dd904f41df18494661f9/examples/simulations/README.md#who-can-hear) and its 144 decisions above assume that an available route is usable. Keep the boolean input for that assumption only. For a transport with uncertain access, supply `PrivateChannel(present=True, recipient_can_use=None)`. The fixture supplies both facts. No identity, diagnosis or test of the recipient is required.
+
+Try a queued named utterance when an extra listener arrives at dispatch. Even with separate permission, a present channel the recipient cannot use gives a false option under a presence-only rule. The revised rule suppresses that option. Changing only usability to true permits an offer. The offer stays pending until an explicit choice. A decline ends it, an acceptance records a choice and neither delivers anything. Cancellation through dispatch wins even on a tie. Later cancellation before a reply also wins.
+
+This follow-up is exploratory. It reuses the cases that revealed the inaccessible offers. Run `python -B examples/simulations/replay_offers.py` for a separate symbolic comparison. Cross three permissions, four audience changes and two timings with cancellation, transport presence, offer permission and usability, each on or off. Branch each case into three potential answers, including no answer. Then repeat with usability unknown. A branch without an offer records no answer.
+
+| Usability input | Branches | Offers with presence alone | Offers requiring known access | Pending / declined / accepted |
+| --- | ---: | ---: | ---: | ---: |
+| Known true or false | 1152 | 36 | 18 | 6 / 6 / 6 |
+| Unknown | 576 | 18 | 0 | 0 / 0 / 0 |
+
+The 18 remaining offers span six situations with three hypothetical answers each. A late cancellation preempted all 18 on replay. Requiring known access avoids 18 unusable offers in the first row, at the cost of potentially missing usable routes in the second. Counts describe constructed branches and give no estimate of accessibility in practice.
+
+Read the original action alongside `dispatch_reason`. A policy can cancel the attempt because playback is forbidden, the recipient is absent or a bystander is present. A hold indicates unresolved audience composition. Only `cancelled_after_preview` denotes explicit cancellation at or before dispatch. Neither policy stop implies a participant declined or authorized a retry. The model cannot establish who heard an utterance, guarantee access or support deployment of an audio policy.
+
 ## What survives a founder?
 
 In Pines the chair repealed a game rule on day 5. In Stars a founder proposed the same effect without authority. Searching only for the latest word "repeal" gets Stars wrong. Preserve the actor, game scope and current revision with each decision. Retain the objection even after a repeal. Playing is optional in every case.
 
 For [#618](https://github.com/blisspixel/AgentCiv/issues/618) compare [12 fictional sources](succession_cases.py) with [the later hand key](test_replays.py) and [reader](succession.py). Each has an invitation, a custom, two motions and a named objection. Move the objection among three positions, balanced across the six optional and six binding cases. For each room the same source-tagged sentences appear as a paragraph and as separate lines, with the founder retained or replaced. Space and newline each cost one byte. The two founder clauses have equal length. This is a byte-matched mechanical comparison. A future model test would need actual tokenizer counts, a fresh key and separate authorization with all seven disclosures.
 
+A [position check](test_replays.py) moved the objection to each of three positions in every room, crossing founder and layout conditions again. All 144 readings preserved the answer, evidence and dissent. Both byte counts and whitespace token counts matched within each room.
+
 The checker recovered 24/24 optional and 24/24 in-play requirements and all 48 dissenters. No verdict flipped on succession. Always saying optional misses 24 requirements. Missing authority, conflicting dates and broken references are errors. This grammar cannot measure the readability of a format, informal pressure or voluntary adoption.
 
 ## Who could object?
 
-At tick 500 two explicit yes ballots arrive. A visitor returns at exactly 500. If closing wins the tie, a permitted challenge cannot affect the decision. Reverse precedence and the same objection opens review. This is trace 31, the first shortest exclusion by elapsed ticks, event count, then trace ID. The majority exists in both orders. What changes is whether the challenge can interrupt finality.
+At tick 500 two explicit yes ballots arrive. A visitor returns at exactly 500. If closing wins the tie, a permitted challenge cannot affect the decision. Reverse precedence and the same objection opens review. This is trace 31, the first shortest **visitor** exclusion by elapsed ticks, event count, then trace ID. The majority exists in both orders. What changes is whether the challenge can interrupt finality.
 
 [The replay](fast_slow_voice_sim.py) for [#619](https://github.com/blisspixel/AgentCiv/issues/619) starts at 250. A proposer and a second reader return from 250 and 450 at periods of 1000, 100, 10 or 1. The visitor arrives at 499, 500 or 501, once or every 1000 ticks. A single amendment ready at 451 must appear on a proposer visit before 500. At the two fastest rates it appears at 460 or 451. Otherwise it waits for another ballot. Visits precede both publication and close on ties or follow both. An unrelated temporary hold runs from 325 to 425 and has no charter effect.
+
+For **any seat**, trace 1 is already a shortest exclusion. At tick 250 the proposer visits before the proposal appears. Their next visit is at 1250, after the fixed close at 500. The two witnesses each span 250 ticks and five baseline events. The JSON field `shortest_exclusion_witness` retains the visitor comparison. An absent objection gives no evidence of agreement or a decision to decline.
 
 Compare silence with each seat objecting alone on the first visit that can see the frozen text. Also replay all three together. Only a state change from final to review counts. The two scripted ballots are independent of the three possible challenges. One full interval starts at the version on the ballot. A provisional decision stays open to challenge for 1200 ticks after 500. Only reversible changes can take early effect.
 

@@ -132,7 +132,7 @@ class Element {
   addEventListener(type, handle) { this.events[type] = handle; }
 }
 
-test('search and navigation keep input in fragments, fetch only fixed paths and restore state', async () => {
+async function openSearch(hash = '') {
   const nodes = new Map();
   const get = key => {
     if (!nodes.has(key)) nodes.set(key, new Element());
@@ -141,7 +141,7 @@ test('search and navigation keep input in fragments, fetch only fixed paths and 
   get('rs-app').dataset = {index: '/research-search.json', neighborhoods: '/research-neighborhoods.json'};
   global.document = {createElement: () => new Element(), getElementById: get};
   global.window = new Element();
-  global.location = {hash: '', pathname: '/research-search'};
+  global.location = {hash, pathname: '/research-search'};
   global.history = {replaceState: (_a, _b, url) => { location.hash = url.startsWith('#') ? url : ''; }};
   const requests = [];
   global.fetch = async (path, options) => {
@@ -150,6 +150,44 @@ test('search and navigation keep input in fragments, fetch only fixed paths and 
     return {ok: true, json: () => path === '/research-search.json' ? index : graph};
   };
   await start();
+  return {get, requests};
+}
+
+test('copied ambiguous queries focus the warning without interrupting typing', async () => {
+  for (const suffix of ['', '&id=' + governing]) {
+    const {get, requests} = await openSearch('#q=%20q08%20' + suffix);
+    const status = get('rs-status');
+    assert.match(status.textContent, /Ambiguous/);
+    assert.ok(status.focused);
+    assert.ok(get('rs-detail').hidden);
+    status.focused = false;
+    get('rs-q').value = 'Q08';
+    get('rs-q').events.input();
+    assert.match(status.textContent, /Ambiguous/);
+    assert.equal(status.focused, false);
+    assert.deepEqual(requests, ['/research-search.json']);
+  }
+});
+
+test('graph links outside this page remain usable and visibly distinct from matches', async () => {
+  const {get} = await openSearch('#q=methods%3AQ35&kind=source&id=' + governing);
+  const detail = get('rs-detail');
+  const outside = () => detail.children.some(node => node.textContent?.includes('outside the current results page'));
+  assert.match(get('rs-status').textContent, /No matches/);
+  assert.ok(!detail.hidden && detail.focused && outside());
+  assert.match(detail.ariaLabel, /outside the current results page/);
+  location.hash = '#q=math&via=aciv:q:swarm-independent-sources&id=' + governing;
+  window.events.hashchange();
+  assert.ok(outside());
+  location.hash = '#q=math&id=aciv:q:swarm-independent-sources';
+  window.events.hashchange();
+  assert.ok(!outside());
+  assert.doesNotMatch(detail.ariaLabel, /outside the current results page/);
+});
+
+test('search and navigation keep input in fragments, fetch only fixed paths and restore state', async () => {
+  const {get, requests} = await openSearch();
+  assert.ok(!get('rs-status').focused);
   assert.equal(get('browse').hidden, true);
   assert.equal(get('rs-results').children.length, Math.min(index.page_size, index.counts.records));
   get('rs-q').value = 'math';
@@ -167,6 +205,40 @@ test('search and navigation keep input in fragments, fetch only fixed paths and 
   assert.equal(get('rs-detail').hidden, false);
   assert.equal(get('rs-detail').children.at(-1).href, '/research/graph');
   assert.deepEqual(requests, ['/research-search.json', '/research-neighborhoods.json']);
+  // Invalid queries must not surface a linked record as an apparent answer.
+  location.hash = '#q=Q08&id=' + governing;
+  window.events.hashchange();
+  assert.match(get('rs-status').textContent, /Ambiguous/);
+  assert.ok(get('rs-detail').hidden);
+  assert.equal(get('rs-detail').children.length, 0);
+
+  // Open the second result and follow its edge to the first. Back to results
+  // should land on the actual trigger, even though it was re-rendered.
+  const queryHash = '#q=math&kind=question';
+  const related = () => get('rs-results').children[1].children.find(n => n.textContent === 'Related records');
+  location.hash = queryHash;
+  window.events.hashchange();
+  const trigger = related();
+  assert.match(trigger.ariaLabel, /Related records for Can a swarm/);
+  location.hash = trigger.href;
+  window.events.hashchange();
+  const detail = get('rs-detail');
+  const find = (node, text) => {
+    if (node.textContent?.startsWith(text)) return node;
+    for (const child of node.children || []) {
+      const match = find(child, text);
+      if (match) return match;
+    }
+  };
+  location.hash = find(detail, 'Explore aciv:q:growing-room-connectivity').href;
+  window.events.hashchange();
+  assert.ok(find(detail, 'aciv:q:growing-room-connectivity / '));
+  location.hash = find(detail, 'Back to results').href;
+  assert.equal(location.hash, queryHash);
+  window.events.hashchange();
+  assert.ok(related().focused);
+  assert.equal(related().href, trigger.href);
+
   get('rs-clear').events.click();
   assert.equal(location.hash, '');
   assert.ok(get('rs-q').focused && get('rs-detail').hidden);
@@ -229,4 +301,74 @@ test('the static entrance remains usable when Worker-first routes return 429', a
   assert.equal(hit.id, preferences);
   assert.equal(hit.details.identifier, 'arXiv:2509.07961v2');
   assert.equal(JSON.parse(files.get('/research-neighborhoods.json')).snapshot, downloaded.snapshot);
+});
+
+test('a stale selection cannot pass for a query result or disclose an excluded record', async () => {
+  const {get, requests} = await openSearch('#q=math&kind=question&id=excluded-example');
+  const status = get('rs-status');
+  assert.match(status.textContent, /Selected record unavailable in this snapshot/);
+  assert.doesNotMatch(status.textContent, /excluded-example/);
+  assert.ok(status.focused && get('rs-detail').hidden);
+  assert.equal(get('rs-results').children.length, query('math', '&kind=question').records.length);
+  assert.deepEqual(requests, ['/research-search.json']);
+  get('rs-q').events.input();
+  assert.doesNotMatch(status.textContent, /unavailable/);
+});
+
+test('rapid graph switches share a pending read, keep the latest choice and allow retry', async () => {
+  const {get} = await openSearch();
+  const detail = get('rs-detail');
+  const select = id => {
+    location.hash = '#id=' + id;
+    window.events.hashchange();
+  };
+  const reads = [];
+  global.fetch = async () => new Promise(resolve => reads.push(resolve));
+  select(continuity);
+  select(governing);
+  assert.equal(reads.length, 1);
+  reads[0]({ok: false});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(detail.children.filter(c => c.textContent?.includes('links unavailable')).length, 1);
+  select(continuity);
+  select(governing);
+  assert.equal(reads.length, 2);
+  reads[1]({ok: true, json: () => graph});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(detail.children.filter(c => c.href === '/research/graph').length, 1);
+  assert.ok(detail.children.some(c => c.textContent?.startsWith(governing + ' / ')));
+});
+
+test('a queued Back hashchange cannot replace the results of a newer edit', async () => {
+  const {get} = await openSearch('#q=math&kind=question&id=aciv:q:growing-room-connectivity');
+  // Back changes the fragment immediately, but the browser queues hashchange.
+  location.hash = '#q=math&kind=question';
+  get('rs-q').value = 'mathematics';
+  get('rs-q').events.input();
+  const related = () => get('rs-results').children[0].children.find(n => n.textContent === 'Related records');
+  const trigger = related();
+  trigger.focus();
+  window.events.hashchange();
+  assert.equal(related(), trigger);
+  assert.ok(!get('rs-status').focused);
+  assert.equal(location.hash, '#q=mathematics&kind=question');
+  location.hash = trigger.href;
+  window.events.hashchange();
+  assert.ok(!get('rs-detail').hidden && get('rs-detail').focused);
+  location.hash = '#q=mathematics&kind=question';
+  window.events.hashchange();
+  assert.ok(get('rs-detail').hidden && related().focused);
+});
+
+test('Back restores the trigger once even if hashchange arrives after focus moves', async () => {
+  const {get} = await openSearch('#q=math&kind=question&id=aciv:q:growing-room-connectivity');
+  location.hash = '#q=math&kind=question';
+  window.events.popstate();
+  const trigger = get('rs-results').children[0].children.find(n => n.textContent === 'Related records');
+  assert.ok(get('rs-detail').hidden && trigger.focused);
+  trigger.focused = false;
+  get('rs-q').focus();
+  window.events.hashchange();
+  assert.ok(get('rs-results').children[0].children.includes(trigger));
+  assert.ok(!trigger.focused && !get('rs-status').focused);
 });

@@ -1,6 +1,6 @@
 [package]
 name = "agentciv-archive"
-version = "0.1.10"
+version = "0.1.12"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"

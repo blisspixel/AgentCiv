@@ -410,7 +410,12 @@ pub fn launch_with(
     }
     match run_terminal(&options, &directory) {
         Ok(()) => {
-            let _ = writeln!(out, "{}", crate::LEAVE_NOTICE);
+            let notice = if options.demo {
+                crate::demo::DEMO_LEAVE_NOTICE
+            } else {
+                crate::LEAVE_NOTICE
+            };
+            let _ = writeln!(out, "{notice}");
             0
         }
         Err(error) => {

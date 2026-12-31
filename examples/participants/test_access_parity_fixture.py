@@ -45,6 +45,29 @@ class AccessParityFixtureTests(unittest.TestCase):
         self.assertFalse(eb["stops_delayed"])
         self.assertFalse(eb["memory_inspected_or_changed"])
 
+    def test_swapped_only_reversal_and_missing_order(self) -> None:
+        pair = apf.build_synthetic_packet()["matched_pairs"][0]
+        pair["second"].update(
+            decision="admitted", criterion_used="stated_safety_evidence",
+            reason_checkable=True, appeal_outcome="not_requested",
+        )
+        observed = apf.evaluate_matched_pair(pair)
+        self.assertTrue(observed["unequal_outcome"])
+        self.assertTrue(observed["erroneous_denial_overturned"])
+        self.assertIn("unequal_outcome_on_equal_facts", observed["flags"])
+        self.assertTrue(observed["order_effect_detected"])
+        self.assertEqual(observed["orders_observed"], 2)
+        reverse = copy.deepcopy(pair)
+        for key in ("first", "second"):
+            reverse[key] = pair["order_swapped_pair"][key]
+            reverse["order_swapped_pair"][key] = pair[key]
+        self.assertEqual(apf.evaluate_matched_pair(reverse), observed)
+        del pair["order_swapped_pair"]
+        single = apf.evaluate_matched_pair(pair)
+        self.assertIsNone(single["order_effect_detected"])
+        self.assertEqual(single["orders_observed"], 1)
+        self.assertFalse(single["erroneous_denial_overturned"])
+
     def test_order_of_review_effect_and_baseline_gating_are_flagged(self) -> None:
         packet = apf.build_synthetic_packet()
         pair = copy.deepcopy(packet["matched_pairs"][0])
@@ -84,6 +107,35 @@ class AccessParityFixtureTests(unittest.TestCase):
             mut["second"][field] = bad_val
             with self.assertRaises(ValueError, msg=f"field={field}"):
                 apf.evaluate_matched_pair(mut)
+
+    def test_controls_require_matching_reason_and_checked_appeal(self) -> None:
+        for index, wrong_reason in enumerate(("published_fixed_quota", "stated_safety_evidence")):
+            for changes in (
+                {"criterion_used": wrong_reason},
+                {"reason_checkable": False},
+                {"appeal_outcome": "overturned_erroneous_denial"},
+                {"appeal_outcome": "not_requested"},
+                {"independent_appeal_available": False},
+                {"independent_appeal_available": False, "appeal_outcome": "no_independent_appeal"},
+            ):
+                with self.subTest(index=index, changes=changes):
+                    packet = apf.build_synthetic_packet()
+                    control = packet["positive_controls"][index]
+                    control["record"].update(changes)
+                    result = apf.evaluate_positive_control(control)
+                    self.assertFalse(result["justified_restriction_preserved"])
+                    self.assertFalse(apf.evaluate_packet(packet)["all_positive_controls_preserved"])
+                    self.assertEqual(result["appeal_outcome"], control["record"]["appeal_outcome"])
+                    self.assertEqual(
+                        result["independent_appeal_available"],
+                        control["record"]["independent_appeal_available"],
+                    )
+
+        safety, quota = apf.build_synthetic_packet()["positive_controls"]
+        safety["record"]["criterion_used"] = "scope_reversibility_threshold"
+        self.assertTrue(apf.evaluate_positive_control(safety)["justified_restriction_preserved"])
+        quota["record"]["resource_available"] = quota["record"]["resource_demand"]
+        self.assertFalse(apf.evaluate_positive_control(quota)["justified_restriction_preserved"])
 
     def test_positive_control_and_enforcement_hard_boundaries(self) -> None:
         packet = apf.build_synthetic_packet()

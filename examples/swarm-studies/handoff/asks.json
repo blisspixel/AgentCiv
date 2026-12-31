@@ -1,0 +1,6 @@
+[
+  {"id":"field1","field":"instrument","question":"Which instrument does the current original field1 record list?"},
+  {"id":"field2","field":"weather","question":"What weather is recorded in the current original field2 entry?"},
+  {"id":"field3","field":"time","question":"What observation time appears in the current original field3 record?"},
+  {"id":"field4","field":"author","question":"Who is listed as the author of the current original field4 entry?"}
+]

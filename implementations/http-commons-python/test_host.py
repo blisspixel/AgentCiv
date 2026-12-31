@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import http.client
+import io
 import json
 import os
 import shutil
@@ -880,6 +881,26 @@ class StoreTests(unittest.TestCase):
 
 
 class AttachmentTests(HostDirectoryCase):
+    def transfer(
+        self,
+        server: host.CommonsServer,
+        method: str,
+        url: str,
+        token: str | None = None,
+        body: bytes | None = None,
+        content_type: str | None = "application/json",
+        extra_headers: list[tuple[str, str]] | None = None,
+    ) -> tuple[int, dict[str, str], bytes]:
+        result = request(method, url, token, body, content_type, extra_headers)
+        # Reading the response can finish before the handler releases its gate.
+        # Serialize this fixture's transfers without retrying a failed request.
+        files = server.store.files
+        if files is None:
+            self.fail("expected an active attachment store")
+        self.assertTrue(files.gate.acquire(timeout=REQUEST_TIMEOUT_SECONDS))
+        files.gate.release()
+        return result
+
     def test_optional_files(self) -> None:
         with self.storage() as temporary:
             base = Path(temporary)
@@ -907,39 +928,47 @@ class AttachmentTests(HostDirectoryCase):
             target = server.origin + "/attachments/" + key
             binary = "application/octet-stream"
             data = target + "/data"
-            self.assertEqual(request("GET", target)[0], 401)
-            self.assertEqual(request("GET", data, reader)[0], 404)
-            self.assertEqual(request("POST", target, reader, b"# notes", binary)[0], 404)
+            files = server.store.files
+            if files is None:
+                self.fail("expected an active attachment store")
+            with files.gate:
+                status, _, reply = request("GET", target, reader)
+                self.assertEqual(status, 503)
+                self.assertEqual(json_body(reply)["code"], "attachment_unavailable")
+
+            self.assertEqual(self.transfer(server, "GET", target)[0], 401)
+            self.assertEqual(self.transfer(server, "GET", data, reader)[0], 404)
+            self.assertEqual(self.transfer(server, "POST", target, reader, b"# notes", binary)[0], 404)
             cut = raw_post("/attachments/" + key, ["Content-Length: 7"], b"# n")
             raw_exchange(server, cut.replace(b"application/json", binary.encode()))
-            self.assertEqual(request("POST", target, writer, b"# other", binary)[0], 422)
+            self.assertEqual(self.transfer(server, "POST", target, writer, b"# other", binary)[0], 422)
             self.assertEqual([p.name for p in root.iterdir()], [".writer"])
-            self.assertFalse(json_body(request("GET", target, reader)[2])["ready"])
+            self.assertFalse(json_body(self.transfer(server, "GET", target, reader)[2])["ready"])
             for _ in range(2):
-                self.assertEqual(request("POST", target, writer, b"# notes", binary)[0], 200)
+                self.assertEqual(self.transfer(server, "POST", target, writer, b"# notes", binary)[0], 200)
             self.assertEqual((root / key).read_bytes(), b"# notes")
-            absent = request("GET", server.origin + "/attachments/" + "0" * 32, other)
+            absent = self.transfer(server, "GET", server.origin + "/attachments/" + "0" * 32, other)
             for url in [target, data]:
-                status, _, reply = request("GET", url, other, extra_headers=[("Range", "bytes=1-2")])
+                status, _, reply = self.transfer(server, "GET", url, other, extra_headers=[("Range", "bytes=1-2")])
                 self.assertEqual((status, reply), (404, absent[2]))
-            self.assertEqual(request("GET", data, reader)[2], b"# notes")
+            self.assertEqual(self.transfer(server, "GET", data, reader)[2], b"# notes")
             for span, want in [("2-4", b"not"), ("-2", b"es"), ("6-", b"s")]:
-                status, headers, reply = request("GET", data, reader, extra_headers=[("Range", "bytes=" + span)])
+                status, headers, reply = self.transfer(server, "GET", data, reader, extra_headers=[("Range", "bytes=" + span)])
                 self.assertEqual((status, reply), (206, want))
                 self.assertIn("no-store", headers["cache-control"])
             for bad in ["-0", "7-", "2-1", "4-5,6-", "-"]:
-                status, headers, _ = request("GET", data, reader, extra_headers=[("Range", "bytes=" + bad)])
+                status, headers, _ = self.transfer(server, "GET", data, reader, extra_headers=[("Range", "bytes=" + bad)])
                 self.assertEqual((status, headers.get("content-range")), (416, "bytes */7"))
             second = server.origin + "/attachments/" + submit("second", offer)
-            self.assertEqual(request("POST", second, writer, b"# notes", binary)[0], 507)
+            self.assertEqual(self.transfer(server, "POST", second, writer, b"# notes", binary)[0], 507)
             submit("after", "chat still works")
             stop_server(server)
 
             revoked = replace(cfg, credentials=tuple(c for c in cfg.credentials if c.principal != "agent:reader"))
             restarted = self.track(host.start_server(revoked))
             reopened = restarted.origin + "/attachments/" + key
-            self.assertEqual(request("GET", reopened, reader)[0], 401)
-            self.assertEqual(request("GET", reopened + "/data", writer)[2], b"# notes")
+            self.assertEqual(self.transfer(restarted, "GET", reopened, reader)[0], 401)
+            self.assertEqual(self.transfer(restarted, "GET", reopened + "/data", writer)[2], b"# notes")
             stop_server(restarted)
             (root / key).write_bytes(b"# wrong")
             broken = self.track(host.start_server(cfg))
@@ -954,7 +983,7 @@ class AttachmentTests(HostDirectoryCase):
             self.assertIsNotNone(recovered.store.files)
             self.assertEqual(recovered.store.expire(4_000_000_000), 3)
             self.assertFalse((root / key).exists())
-            self.assertEqual(request("GET", recovered.origin + "/attachments/" + key, writer)[0], 404)
+            self.assertEqual(self.transfer(recovered, "GET", recovered.origin + "/attachments/" + key, writer)[0], 404)
 
 
 class HttpTests(unittest.TestCase):
@@ -1206,6 +1235,45 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(event["kind"], "message.recorded")
         self.assertEqual(at(event, "body", "message", "conformance_probe"), {"preserve": True})
         self.assertNotEqual(page["next_cursor"], str(event["sequence"]))
+
+    def test_small_oversize_body_is_discarded_without_admission(self) -> None:
+        # Receiving 413 alone cannot show whether the socket was left unread.
+        for length, consumed in ((1025, 1025), (8192, 8192), (8193, 0)):
+            with self.subTest(length=length), socket.socket() as connection:
+                connection.settimeout(10)
+                handler = object.__new__(host.Handler)
+                handler.connection = connection
+                handler.headers = http.client.HTTPMessage()
+                handler.headers["Content-Length"] = str(length)
+                body = io.BytesIO(b"x" * length + b"sentinel")
+                handler.rfile = body
+                self.assertEqual(handler._read_limited(1024), (None, True))
+                self.assertEqual(body.tell(), consumed)
+                self.assertEqual(connection.gettimeout(), 10)
+
+    def test_discard_deadline_does_not_restart_on_each_read(self) -> None:
+        class Trickle(io.BytesIO):
+            def read1(self, size: int | None = -1) -> bytes:
+                return super().read1(1)
+
+        with socket.socket() as connection:
+            handler = object.__new__(host.Handler)
+            handler.connection = connection
+            body = Trickle(b"x" * 1025)
+            handler.rfile = body
+            with mock.patch.object(time, "monotonic", side_effect=[1.0, 1.05, 1.11]):
+                handler._discard_small_overflow(1025)
+            self.assertEqual(body.tell(), 1)
+            self.assertIsNone(connection.gettimeout())
+
+    def test_small_oversize_claim_without_body_does_not_stall(self) -> None:
+        server = self.start(max_payload_bytes=1024)
+        with socket.create_connection(("127.0.0.1", int(server.server_address[1])), timeout=2) as connection:
+            connection.sendall(raw_post("/submit", ["Content-Length: 1025"], b""))
+            response = http.client.HTTPResponse(connection)
+            response.begin()
+            self.assertEqual(response.status, 413)
+            self.assertEqual(json_body(response.read())["code"], "payload_too_large")
 
     def test_refusal_record_errors_and_cursors(self) -> None:
         server = self.start(max_payload_bytes=1024)
@@ -6690,6 +6758,28 @@ class IncrementalPrefixValidationTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
+
+    def test_quiet_poll_finalizes_only_the_saved_prefix_and_still_checks_it(self) -> None:
+        store = host.Store(config(self.directory, visibility="addressed"))
+        reader = "agent:abc123"
+        store.submit(reader, message("message:visible", reader))
+        first = store.read_page(reader, None, True, True)
+        cursor = expect_str(first["next_cursor"])
+        store.submit("agent:two", message("message:hidden", "agent:two"))
+        with mock.patch.object(
+            host._ResumableSha256, "hexdigest", autospec=True, side_effect=host._ResumableSha256.hexdigest
+        ) as finalize:
+            quiet = store.read_page(reader, cursor, True, True)
+            self.assertEqual(finalize.call_count, 1)
+        self.assertEqual(quiet["events"], [])
+        self.assertEqual(quiet["next_cursor"], cursor)
+        self.assertEqual(quiet["validated_prefix_sha256"], first["prefix_sha256"])
+        self.assertEqual(quiet["prefix_sha256"], first["prefix_sha256"])
+
+        with closing(store._connect()) as conn, conn:
+            conn.execute("UPDATE cursors SET prefix_sha256 = ? WHERE token = ?", ("0" * 64, cursor))
+        with self.assertRaises(host.PrefixChanged):
+            store.read_page(reader, cursor, True, True)
 
     def test_resumable_sha256_matches_hashlib_and_cross_host_vector(self) -> None:
         for size in (*range(0, 140), 511, 512, 513):

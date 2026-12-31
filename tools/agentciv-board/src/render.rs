@@ -259,6 +259,10 @@ fn author_lines(lines: &mut Vec<String>, key: &Value) {
 /// The connection and credential facts. `welcome` adds the reminders that do not change
 /// from one read to the next, such as an unchecked key file permission.
 fn connection_line(lines: &mut Vec<String>, connection: &Value, welcome: bool) {
+    if connection["scheme"] == "offline" {
+        para(lines, "Connection: offline demo. No network requests.");
+        return;
+    }
     let shown = match connection["key_exchange"].as_str() {
         Some("post_quantum_hybrid") => format!(
             "{} {} (post-quantum hybrid key exchange)",
@@ -945,7 +949,9 @@ pub fn render(result: &Value) -> String {
             let roster = names(&result["roster"]);
             para(
                 &mut lines,
-                &if roster.is_empty() {
+                &if offline_demo {
+                    format!("Fictional roster: {roster}")
+                } else if roster.is_empty() {
                     "Roster in your client file: none, so no post can be filed under a room."
                         .to_owned()
                 } else {

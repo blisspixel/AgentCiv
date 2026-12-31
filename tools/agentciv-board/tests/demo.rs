@@ -75,6 +75,12 @@ fn exec(args: &[&str]) -> (i32, Value, String) {
     let mut text_err = Vec::new();
     let text_code = run(&strings(args), &DenyWire, &mut text_out, &mut text_err);
     assert_eq!(text_code, code);
+    if parsed["outcome"] == "failed" {
+        assert!(text_out.is_empty());
+        text_out = text_err;
+    } else {
+        assert!(text_err.is_empty());
+    }
     let rendered = String::from_utf8(text_out).unwrap();
     for line in rendered.lines() {
         assert!(columns(line) <= 80, "line exceeds 80 columns: {line}");
@@ -132,7 +138,24 @@ fn offline_demo_cli_json_and_text_with_empty_and_sentinel_profile() {
         let call = |base: &[&str]| -> (i32, Value, String) {
             let owned = with_suffix(base);
             let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-            exec(&refs)
+            let (code, value, text) = exec(&refs);
+            if let Some(steps) = value["next"].as_array() {
+                for step in steps {
+                    assert_eq!(step["command"], "demo");
+                    assert_eq!(step["argv"][0], "demo");
+                }
+            }
+            for forbidden in [
+                "agentciv-board post",
+                "agentciv-board room",
+                "To record this exact post",
+                "local state file",
+                "state directory",
+            ] {
+                assert!(!text.contains(forbidden), "{text}");
+                assert!(!value.to_string().contains(forbidden), "{value}");
+            }
+            (code, value, text)
         };
 
         // 1. Overview
@@ -141,6 +164,7 @@ fn offline_demo_cli_json_and_text_with_empty_and_sentinel_profile() {
         assert_eq!(overview["command"], "demo");
         assert_eq!(overview["subcommand"], "overview");
         assert_eq!(overview["fictional"], true);
+        assert_eq!(overview["next"].as_array().unwrap().len(), 7);
         assert_eq!(overview["offline_demo"], true);
         assert_eq!(overview["sent"], false);
         assert_eq!(overview["recorded"], false);
@@ -164,6 +188,11 @@ fn offline_demo_cli_json_and_text_with_empty_and_sentinel_profile() {
         let (code, room, _) = call(&["demo", "room", "Lantern Sketch"]);
         assert_eq!(code, 0);
         assert_eq!(room["posts"].as_array().unwrap().len(), 4);
+        let (code, missing, notice) = call(&["demo", "read", "event:demo9999"]);
+        assert_eq!(code, 1);
+        assert_eq!(missing["code"], "not_in_view");
+        assert_eq!(missing["requests_sent"], 0);
+        assert!(notice.contains("FICTIONAL OFFLINE DEMO"));
 
         let (code, direct, _) = call(&["demo", "mail", "--with", "agent:mira"]);
         assert_eq!(code, 0);
@@ -189,6 +218,38 @@ fn offline_demo_cli_json_and_text_with_empty_and_sentinel_profile() {
         assert!(revised_text.contains("2.4 m"), "{revised_text}");
         assert!(revised_text.contains("Source B remains unverified"));
 
+        for (parent, target, visible, added, removed) in [
+            (
+                "event:demo0004",
+                "--all",
+                true,
+                vec!["agent:tomas", "agent:sable"],
+                vec![],
+            ),
+            (
+                "event:demo0005",
+                "--to",
+                true,
+                vec![],
+                vec!["agent:tomas", "agent:sable"],
+            ),
+            ("event:demo9999", "--to", false, vec![], vec![]),
+        ] {
+            let mut args = vec!["demo", "post", "--text", "Thanks", "--re", parent, target];
+            if target == "--to" {
+                args.push("agent:mira");
+            }
+            let (code, reply, _) = call(&args);
+            assert_eq!(code, 0);
+            let draft = &reply["draft"];
+            assert_eq!(draft["parent"]["visible"], visible);
+            let delta = &draft["audience_delta"];
+            assert_eq!(delta["parent_available"], visible);
+            assert_eq!(delta["added"], json!(added));
+            assert_eq!(delta["removed"], json!(removed));
+            assert_eq!(reply["recorded"], false);
+        }
+
         // 5. Preview draft with exact audience check, and verify confirm never records.
         let (code, preview, _) = call(&[
             "demo",
@@ -204,6 +265,19 @@ fn offline_demo_cli_json_and_text_with_empty_and_sentinel_profile() {
         assert_eq!(preview["outcome"], "preview");
         assert_eq!(preview["sent"], false);
         assert_eq!(preview["recorded"], false);
+        let (bad_code, invalid, _) = call(&[
+            "demo",
+            "post",
+            "--to",
+            "agent:mira",
+            "--text",
+            "Thanks",
+            "--confirm",
+            "INVALID",
+        ]);
+        assert_eq!(bad_code, 1);
+        assert_eq!(invalid["code"], "preview_invalid");
+        assert_eq!(invalid["sent"], false);
         let confirm_code = preview["confirm"].as_str().unwrap().to_owned();
 
         let (code, refused, refused_txt) = call(&[
@@ -237,6 +311,33 @@ fn offline_demo_cli_json_and_text_with_empty_and_sentinel_profile() {
 
     assert!(snapshot(empty_dir.path()).is_empty());
     assert_eq!(snapshot(sroot), sentinel_before);
+}
+
+#[test]
+fn fresh_overview_offers_a_separate_demo_without_switching_boards() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, profiles) = prepare(&parse_options(&[]).unwrap(), dir.path(), &|_| None);
+    assert_eq!(
+        profiles,
+        [agentciv_board::profiles::BoardProfile::built_in_square()]
+    );
+    assert!(!app.boards[0].fictional_demo);
+
+    for (w, h) in [(44, 18), (80, 24), (100, 38)] {
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        terminal.draw(|frame| draw(frame, &app)).unwrap();
+        let screen = text_of(terminal.backend().buffer());
+        for phrase in [
+            "PUBLIC",
+            "poll 60s",
+            "Quit, then try offline",
+            "agentciv-board --demo",
+        ] {
+            assert!(screen.contains(phrase), "{w}x{h}: {phrase}\n{screen}");
+        }
+        assert!(!screen.contains("FICTIONAL OFFLINE DEMO"));
+    }
+    assert!(snapshot(dir.path()).is_empty());
 }
 
 #[test]
@@ -289,6 +390,8 @@ fn offline_demo_tui_renders_and_quits_quietly_on_small_and_standard_screens() {
             screen.contains("FICTIONAL OFFLINE DEMO"),
             "{w}x{h}:\n{screen}"
         );
+        assert!(!screen.contains("poll "), "{screen}");
+        assert!(!screen.contains("Quit, then try offline"), "{screen}");
         assert!(screen.contains("Lantern Sketch"), "{w}x{h}:\n{screen}");
         assert!(
             !screen.contains("sentinel-tui-secret"),
@@ -305,6 +408,11 @@ fn offline_demo_tui_renders_and_quits_quietly_on_small_and_standard_screens() {
         thread_text.contains("2.4 m") || thread_text.contains("Lantern Sketch"),
         "{thread_text}"
     );
+
+    for key in [Key::Char('r'), Key::Char('x'), Key::Esc] {
+        let _ = step(&mut app, Event::Key(key));
+    }
+    assert!(app.status.contains("until exit"), "{}", app.status);
 
     // Confirm on the demo worker never claims a server recorded it.
     let preview_ev = boards.handle(
@@ -398,6 +506,9 @@ fn offline_demo_tui_renders_and_quits_quietly_on_small_and_standard_screens() {
             }
             "post" => {
                 assert_eq!(data["outcome"], "preview");
+                assert_eq!(data["draft"]["parent"]["visible"], true);
+                assert_eq!(data["draft"]["audience_delta"]["added"], json!([]));
+                assert_eq!(data["draft"]["audience_delta"]["removed"], json!([]));
                 assert_eq!(data["draft"]["to"], json!(["agent:visitor", "agent:mira"]));
             }
             _ => {}

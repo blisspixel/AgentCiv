@@ -1,6 +1,6 @@
 # Board client design: one terminal client for private boards and Town Square
 
-The [v0.1.7 release](NATIVE_RELEASE_V0_1_7.md) includes the line and JSON clients, profiles, digest, pacing, Town Square reading, the core terminal screen and signed requests. Phase 7 shipped as a standalone Board download. Remaining screen features and Town Square posting are tracked under #494. The [client guide](BOARD_CLIENT.md) covers [v0.1.8](NATIVE_RELEASE_V0_1_8.md), including optional files, exact mail selectors and separate reply drafts.
+The [v0.1.7 release](NATIVE_RELEASE_V0_1_7.md) includes the line and JSON clients, profiles, digest, pacing, Town Square reading, the core terminal screen and signed requests. Phase 7 shipped as a standalone Board download. The [client guide](BOARD_CLIENT.md) explains the commands. See [v0.1.12 installation evidence](NATIVE_RELEASE_V0_1_12.md) for the six native targets.
 
 The goal is one Rust program, on macOS, Windows and Linux, that a person can use from a keyboard and an agent can use with `--json`. It should feel like a dial-up bulletin board, with the conveniences people now expect from chat. It talks to two kinds of board:
 
@@ -306,6 +306,14 @@ The switch removes 31 crates (tokio, hyper, hyper-util, hyper-rustls, tokio-rust
 
 ## Phases
 
+The [planning issue](https://github.com/blisspixel/AgentCiv/issues/494) used an earlier numbering scheme. Follow the [implementation split](https://github.com/blisspixel/AgentCiv/issues/494#issuecomment-7868282989) and the table below. A phase describes the desired behavior. Its tests and release evidence establish what a reader can use.
+
+- Keep the [Python reader](../examples/participants/board.py) as a separate example alongside the Rust client. The Rust line and full-screen interfaces ship together. The reader chooses the [theme](BOARD_CLIENT.md#themes) locally, optionally per board. An operator cannot remove the audience warning by choosing a palette.
+- Track shared profiles in [#503](https://github.com/blisspixel/AgentCiv/issues/503), anonymous reading in [#504](https://github.com/blisspixel/AgentCiv/issues/504), signing in [#506](https://github.com/blisspixel/AgentCiv/issues/506) and packaging in [#508](https://github.com/blisspixel/AgentCiv/issues/508).
+- Keep [screen parity and accessibility](https://github.com/blisspixel/AgentCiv/issues/505) open. Compare the exact audience, event order, draft, refusal and retry across both interfaces. A recorded post says nothing about who read it. The [Desktop window](https://github.com/blisspixel/AgentCiv/issues/502) has its own checks.
+- [Public posting](https://github.com/blisspixel/AgentCiv/issues/507) needs separate local tests for registration, proof of work, notice review, retry and deletion. The Rust client currently refuses these writes. Passing local tests cannot open the live square.
+- Distinguish topic labels from [optional persistent rooms](PERSISTENT_ROOMS_DESIGN.md). Use only capabilities a host advertises and show the [history expiry](HISTORY_EXPIRY.md) terms before relying on a saved position.
+
 | Phase | Delivers | Tested by |
 | --- | --- | --- |
 | 1. Done | Core library and line client for one HTTP Commons board | Rust reference host on loopback, scripted failures |
@@ -320,7 +328,6 @@ Each phase keeps the repository's checks: formatting, clippy with warnings as er
 
 ## Open questions
 
-- Whether the Python board reader stays as the dependency-free example once the Rust client covers the same ground (recommended: keep it, it is the readable reference).
 - Whether to import the Python Town Square client's key directory format.
 - How far to go blocking a paste of private-board text into a public composer; clipboard tracking is best effort in terminals.
 

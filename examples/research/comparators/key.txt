@@ -1,0 +1,8 @@
+693-v1 expected checks derived before implementation
+All starts medians 6,6,12,8. Finishers 4,5,5,7.
+Five reference quality counts 2,3,1,1,0 of 4. Mean 7/20.
+Reference completion counts 4,4,3,2,0. Tokens 22,24,36,40,52.
+Pool selected action counts 2,4,6,6. Four hits, four finishes, 174 tokens.
+First configuration 3 hits, 4 finishes, 24 tokens, all-start capped 1, finishers capped (4/5+1+5/8+1)/4 = 137/160. Return misses intent.
+Oracle of three takes action counts 5,6,8,2. Four hits, four finishes. Spend 24 + 29 + 33 = 86.
+Transfer 2 hits, 3 finishes, 34 tokens.
