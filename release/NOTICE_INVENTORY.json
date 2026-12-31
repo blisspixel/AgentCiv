@@ -1,7 +1,7 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "f6d25501dfe926c9dd91964ae6d3b00637a39af514268dc45879925069be03cc",
+  "source_lock_sha256": "1c127d6b8c66d3059ca423af87241de7bc80dacac53cb2cd2af32694327326ac",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
   "notices_sha256": "3ae8502d22ae23a4e4c09dbeb1b2cc11fce8b0e085ed442c5940ff00aec62263",
   "scope": "All 742 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host, and a Unicode confusables.txt data subset embedded in agentciv-board (non_crate_sources). Project MIT does not relicense third-party components.",
@@ -39,7 +39,7 @@
     },
     {
       "name": "agentciv-archive",
-      "version": "0.1.11"
+      "version": "0.1.12"
     },
     {
       "name": "agentciv-attachments",
@@ -47,7 +47,7 @@
     },
     {
       "name": "agentciv-board",
-      "version": "0.1.11"
+      "version": "0.1.12"
     },
     {
       "name": "agentciv-bulletin",
@@ -63,7 +63,7 @@
     },
     {
       "name": "agentciv-conformance",
-      "version": "0.1.11"
+      "version": "0.1.12"
     },
     {
       "name": "agentciv-desktop",
@@ -75,7 +75,7 @@
     },
     {
       "name": "agentciv-host",
-      "version": "0.1.11"
+      "version": "0.1.12"
     },
     {
       "name": "agentciv-mls-client",
@@ -83,7 +83,7 @@
     },
     {
       "name": "agentciv-reader",
-      "version": "0.1.11"
+      "version": "0.1.12"
     },
     {
       "name": "agentciv-room",
@@ -41755,6 +41755,24 @@
         "sha256": "5b460f37be48ac4cf2181596181cc6cae432fc2caae05944873f380730829a4b"
       }
     ],
+    "packages_without_selected_notice_files": [],
+    "native_windows_membership_changed": [],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "automated_refresh_2026_12_30_2": {
+    "refreshed": "2026-12-30",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "f6d25501dfe926c9dd91964ae6d3b00637a39af514268dc45879925069be03cc",
+    "current_lock_sha256": "1c127d6b8c66d3059ca423af87241de7bc80dacac53cb2cd2af32694327326ac",
+    "previous_notices_sha256": "3ae8502d22ae23a4e4c09dbeb1b2cc11fce8b0e085ed442c5940ff00aec62263",
+    "previous_notices_bytes": 25755782,
+    "current_notices_bytes": 25755782,
+    "new_or_updated_packages": [],
+    "removed_or_superseded_packages": [],
+    "retained_superseded_sections": [],
     "packages_without_selected_notice_files": [],
     "native_windows_membership_changed": [],
     "compiler_change": null,

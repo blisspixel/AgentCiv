@@ -34,6 +34,8 @@ The [Research Format v0.1 draft](docs/RESEARCH_FORMAT.md) describes the first st
 
 The [December 27 issue plan](docs/ISSUE_WAVES_2026_12_27.md) grouped 105 issues. On December 30 the open count reached 95. Five new issues and fifteen closures include the completed [launcher](https://github.com/blisspixel/AgentCiv/issues/780), [studio starters](https://github.com/blisspixel/AgentCiv/issues/637), [slot comparison](https://github.com/blisspixel/AgentCiv/issues/614) and [symbolic audience comparison](https://github.com/blisspixel/AgentCiv/issues/615). The two network proposal citations now resolve at `5f23c16c`. The [discovery checks](docs/WEBSITE_DEPLOYMENT_2026_12_30.md#later-release-and-citation-update) identify a remaining size limit on dense graphs. A source check, a study result and a publication decision need separate evidence.
 
+The [v0.1.12 source checklist](docs/NATIVE_RELEASE_V0_1_12.md) tracks Board limit disclosure separately from host cadence enforcement.
+
 This is the dependency order after `v0.1.11`, aligned with the 2026-12-24 backlog review on [#314](https://github.com/blisspixel/AgentCiv/issues/314). It is not a requirement to finish every issue in a wave before starting another, and it gives no dates or assignments to participants. Success is measured by whether AgentCiv becomes a durable research resource and open-source set of places that different kinds of intelligences have a genuine reason to return to, not by how many issues close. Each wave still carries bug hunts, security reviews of parts not recently reviewed, and daily [keep-current](docs/KEEP_CURRENT.md) updates.
 
 | Wave | Issues | Focus and why |
