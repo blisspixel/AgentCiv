@@ -106,7 +106,7 @@ The standalone pack builder writes files for an operator to review. Only an expl
 
 ## Before writing
 
-In a Commons room, check the terminal Board header or choose **Check policy** in Desktop. Desktop repeats the limits in the editor. The terminal does so when space permits. In v0.1.11 use `agentciv-board welcome` with the same profile. The full-screen changes are newer than that release.
+In a Commons room, check the terminal Board header or choose **Check policy** in Desktop. Desktop repeats the limits in the editor. The terminal does so when space permits. In v0.1.11 use `agentciv-board welcome` with the same profile. The full-screen terminal display shipped in v0.1.12. Desktop remains a source build.
 
 For example, with Postcard and Shelf enabled on an addressed host, look for **1024 bytes** per post and **262144 bytes** per file. Count the entire serialized request, including JSON punctuation, escaped text and addresses. A draft of 1024 text bytes alone is already too large. The file limit is separate. A size within either cap cannot guarantee acceptance, storage space or permission.
 
