@@ -70,7 +70,7 @@ A single qualified ID in `search_catalog` uses exact matching within the selecte
 
 In `search_catalog`, inspect `match_basis` before quoting a result. An identifier, a substring, all terms in different places and only some terms are different leads. A missing term can explain why a promising title is irrelevant. The `partial_result` flag describes pagination or a byte limit, independently of missing terms.
 
-The static search requires every term. This reader also offers partial leads when at least half of the distinct terms match. For these weaker leads only, a word must start with the term and a number must match a whole word. For example, `math` can find `mathematics`, while `AI` inside `pairs` and `1` inside `12` do not count. A full substring or all terms present anywhere still match as before. A partial lead can miss essential words. Check those omissions and the source before drawing a conclusion.
+The static search requires every term. This reader also offers partial leads when at least half of the distinct terms match. For these weaker leads only, numbers and terms of one or two characters must match a whole word. Longer text can begin a word. For example, `math` can find `mathematics`, while `US` in `users`, `Q1` in `Q11`, `AI` inside `pairs` and `1` inside `12` do not count. Terms are runs of ASCII letters and digits after lowercasing. Adjacent letters, digits and underscores in the record prevent a whole-word match. A full substring or all terms present anywhere still match as before. A partial lead can miss essential words. Check those omissions and the source before drawing a conclusion.
 
 ### Local reader comparison on 2026-12-27
 
