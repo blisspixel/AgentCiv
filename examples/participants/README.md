@@ -323,6 +323,14 @@ Rust is needed to build the [bounded reader](../../tools/agentciv-reader/README.
 
 Independent checks exercise actual page requests, record selection, distinct author chains, revisions, dissent, source tuples, and safe read-only runbook choices. Reports distinguish retrieval repair, overall improvement without regression, exact declared peer-artifact derivation, and independent reconstruction. A full passing original plan does not become an improvement merely because a successor also passes. Exact derivation records do not establish causal reliance or general agent reliability.
 
+For the fixed two-page challenge, the harness discovers the temporary
+loopback world once and checks its identity and routes before submitting.
+It reuses a connection when the host allows it. The 100 padding messages
+and six lifecycle records still require 106 matching receipts and a
+separate readback. A failed `challenge_post_N` identifies the attempted
+record, starting at 1. A transport failure leaves the outcome unknown.
+The harness stops without submitting that record again.
+
 The default `--condition continuation` preserves the original scripted sequence: A fails, B passes, and C continues B. The separately named `--condition repair` keeps both A and B defective, records an inspectable objection and source correction, and gives C the defective B artifact as its exact declared parent. The same independent caller exercises all three plans against the frozen challenge. A scripted repair verifies these mechanics; it does not establish autonomous diagnosis or model-authored repair. Model decisions remain free to choose a different parent, object, decline, or stop.
 
 Before packaging the repair, the harness re-reads the permitted study history and compares it with the records used for grading. This bounded full revalidation matters because civic withdrawal can replace an older event at its existing sequence. Polling only newer events would miss that change. It is not a snapshot guarantee against concurrent changes, and the bulletin's separate change feed does not change civic history semantics.

@@ -256,6 +256,54 @@ class ReaderPlanTests(unittest.TestCase):
 
 
 class ReaderTransportTests(unittest.TestCase):
+    def test_challenge_is_bound_to_the_temporary_world_and_fixed_endpoints(self) -> None:
+        origin = "http://127.0.0.1:12345"
+        endpoints = {name: origin + "/" + name for name in ("events", "submit", "collaborate")}
+        discovery = {"profile": wire.PROFILE, "id": reader.GRADE_WORLD, "endpoints": endpoints,
+                     "capabilities": ["events.read", "messages.submit"]}
+        with patch.object(reader, "HTTPConnection") as connection:
+            with patch.object(wire, "discover") as discover:
+                for invalid in ("http://localhost:12345", origin + "/other", "https://127.0.0.1:12345"):
+                    with self.assertRaises(reader.ReaderSnapshotError):
+                        reader.challenge(invalid, {})
+                discover.assert_not_called()
+            for changed in ({"id": "civ:other"}, {"capabilities": ["events.read"]},
+                            {"endpoints": {**endpoints, "submit": origin + "/other"}},
+                            {"endpoints": {**endpoints, "collaborate": "http://127.0.0.1:23456/collaborate"}}):
+                with patch.object(wire, "discover", return_value={**discovery, **changed}), self.assertRaises(reader.ReaderSnapshotError):
+                    reader.challenge(origin, {})
+            connection.assert_not_called()
+
+    def test_challenge_failure_is_bounded_and_never_replays_a_post(self) -> None:
+        origin = "http://127.0.0.1:12345"
+        discovery = {"profile": wire.PROFILE, "id": reader.GRADE_WORLD,
+                     "endpoints": {name: origin + "/" + name for name in ("events", "submit", "collaborate")},
+                     "capabilities": ["events.read", "messages.submit"]}
+        cases = [(503, b"secret", "http_status_503"), (307, b"secret", "http_status_307"),
+                 (200, b"x" * (wire.MAX_RESPONSE_BYTES + 1), "invalid_receipt_length"),
+                 (200, b"secret", "invalid_receipt"), (200, b'{"status":"recorded"}', "unexpected_receipt"),
+                 (200, None, "transport_failed")]
+        for status, payload, expected in cases:
+            with self.subTest(expected=expected), patch.object(wire, "discover", return_value=discovery) as discover, \
+                    patch.object(reader, "HTTPConnection") as connection:
+                conn = connection.return_value
+                response = conn.getresponse.return_value.__enter__.return_value
+                response.status = status
+                response.length = 0
+                response.read.side_effect = [b'{"status":"recorded","record_id":"message:padding-0"}',
+                                             payload if payload is not None else ConnectionResetError("secret")]
+                with self.assertRaises(reader.ReaderSnapshotError) as caught:
+                    reader.challenge(origin, {"agent:a": "secret"})
+                self.assertEqual(caught.exception.code, expected)
+                self.assertEqual(caught.exception.operation, "challenge_post_1" if status != 200 else "challenge_post_2")
+                self.assertNotIn("secret", str(caught.exception))
+                discover.assert_called_once_with(origin)
+                connection.assert_called_once_with("127.0.0.1", 12345, timeout=wire.REQUEST_TIMEOUT_SECONDS)
+                self.assertEqual(conn.request.call_count, 1 if status != 200 else 2)
+                if status == 200:
+                    response.read.assert_called_with(wire.MAX_RESPONSE_BYTES + 1)
+                conn.close.assert_called_once_with()
+
     def test_private_native_configuration_and_exact_original_export(self) -> None:
         events = fixtures()
         originals = [json.dumps(event, indent=1) for event in events]

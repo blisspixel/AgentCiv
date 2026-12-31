@@ -8,14 +8,17 @@ records are disclosed fixtures, separate from participant decisions.
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import copy
 import hashlib
+from http.client import HTTPConnection, HTTPException
 import json
 import secrets
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import collaboration as client
 import decision_loop as loop
@@ -414,27 +417,60 @@ def configure(path: Path, world: str, principals: list[str], tokens: dict[str, s
 
 
 def challenge(origin: str, tokens: dict[str, str]) -> list[tuple[JsonObject, JsonObject]]:
-    """100 padding messages and six disclosed lifecycle/collision fixture acts."""
+    """Publish 106 fixture records to the single temporary host started by run."""
+    port = urlsplit(origin).port
+    if not port or origin != f"http://127.0.0.1:{port}":
+        raise ReaderSnapshotError("challenge_discovery", "invalid_origin")
+    try:
+        discovery = wire.discover(origin)
+        submit, events = wire.world_endpoints(origin, discovery)
+        collaborate = client.object_value(discovery["endpoints"]).get("collaborate")
+        if (discovery.get("id") != GRADE_WORLD or submit != origin + "/submit"
+            or events != origin + "/events" or collaborate != origin + "/collaborate"):
+            raise ReaderSnapshotError("challenge_discovery", "unexpected_discovery")
+    except (wire.ParticipantError, client.DecisionError, OSError, HTTPException):
+        raise ReaderSnapshotError("challenge_discovery", "discovery_failed") from None
+
     accepted: list[tuple[JsonObject, JsonObject]] = []
-    for number in range(100):
-        submitted = wire.record_message(origin, tokens["agent:a"], "agent:a", [OBSERVER],
-            text=f"Scripted pagination fixture {number}", message_id=f"message:padding-{number}")
-        accepted.append((submitted["record"], submitted["receipt"]))
     seeds = oracle.validate_events(oracle.load_json(ROOT / "examples/inheritance/history.json"))
-    url = client.object_value(wire.discover(origin)["endpoints"])["collaborate"]
-    if not isinstance(url, str) or not wire._same_origin(origin, url):
-        raise ValueError("invalid endpoint")
-    for event in seeds:
-        key = {"artifact.recorded": "artifact_revision", "objection.recorded": "objection", "decline.recorded": "decline"}[str(event["kind"])]
-        record = copy.deepcopy(client.object_value(client.object_value(event["body"])[key]))
-        record["world"], record["to"] = GRADE_WORLD, [OBSERVER]
-        if key == "artifact_revision":
-            record.pop("revision", None)
-        status, raw = wire.exchange("POST", url, token=tokens[str(record["from"])], body=json.dumps(record).encode("utf-8"))
-        if status != 200:
-            raise ValueError("challenge fixture rejected")
-        receipt = client.decode(raw)
-        accepted.append((record, receipt))
+    # Reuse one connection when supported. HTTPConnection honors Connection: close
+    # on the next record. An uncertain submission is never retried.
+    with closing(HTTPConnection("127.0.0.1", port, timeout=wire.REQUEST_TIMEOUT_SECONDS)) as conn:
+        def publish(path: str, record: JsonObject, body: bytes) -> None:
+            operation = f"challenge_post_{len(accepted) + 1}"
+            headers = {"Authorization": "Bearer " + tokens[str(record["from"])],
+                       "Content-Type": "application/json", "Accept": "application/json"}
+            try:
+                conn.request("POST", path, body=body, headers=headers)
+                with conn.getresponse() as response:
+                    if response.status != 200:
+                        raise ReaderSnapshotError(operation, f"http_status_{response.status}")
+                    raw = response.read(wire.MAX_RESPONSE_BYTES + 1)
+                    if len(raw) > wire.MAX_RESPONSE_BYTES or response.length:
+                        raise ReaderSnapshotError(operation, "invalid_receipt_length")
+                    receipt = client.decode(raw)
+            except (OSError, HTTPException):
+                raise ReaderSnapshotError(operation, "transport_failed") from None
+            except (client.DecisionError, RecursionError):
+                raise ReaderSnapshotError(operation, "invalid_receipt") from None
+            if receipt.get("status") != "recorded" or receipt.get("record_id") != record["id"]:
+                raise ReaderSnapshotError(operation, "unexpected_receipt")
+            accepted.append((record, receipt))
+
+        for number in range(100):
+            record = wire.scripted_draft(world=GRADE_WORLD, principal="agent:a", recipients=[OBSERVER],
+                text=f"Scripted pagination fixture {number}", message_id=f"message:padding-{number}")
+            if record.get("world") != GRADE_WORLD or record.get("from") != "agent:a":
+                raise ReaderSnapshotError(f"challenge_post_{number + 1}", "invalid_draft")
+            body = json.dumps(record, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+            publish("/submit", record, body)
+        for event in seeds:
+            key = {"artifact.recorded": "artifact_revision", "objection.recorded": "objection", "decline.recorded": "decline"}[str(event["kind"])]
+            record = copy.deepcopy(client.object_value(client.object_value(event["body"])[key]))
+            record["world"], record["to"] = GRADE_WORLD, [OBSERVER]
+            if key == "artifact_revision":
+                record.pop("revision", None)
+            publish("/collaborate", record, json.dumps(record).encode("utf-8"))
     return accepted
 
 
