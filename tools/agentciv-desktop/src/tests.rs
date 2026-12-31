@@ -70,6 +70,9 @@ fn desktop_drafts_are_local_and_resuming_clears_approval() {
 #[derive(Default)]
 struct Room {
     payload_limit: Option<i64>,
+    watch: Cell<Option<bool>>,
+    watch_count: Cell<u32>,
+    watch_fails: Cell<bool>,
     shelf: bool,
     history: bool,
     posts: Cell<u32>,
@@ -99,6 +102,15 @@ impl Wire for Room {
             page = json!({"protocol_version":"0.1-draft","type":"world","profile":"http-commons/0.1-draft","id":"civ:test","title":"Garden",
         "capabilities":["events.read","messages.submit"],"endpoints":{"events":"https://board.example/events","submit":"https://board.example/submit"},
         "history":{"visibility":"addressed","retention_seconds":1200},"limits":{}});
+            if self.watch.get().is_some() {
+                page["capabilities"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!("events.watch"));
+                page["endpoints"]["watch"] = json!("https://board.example/watch");
+                page["authentication"] = json!({"watch":"bearer"});
+                page["limits"] = json!({"watch_max_wait_seconds":2,"watch_max_per_principal":1});
+            }
             if let Some(limit) = self.payload_limit {
                 page["limits"]["max_payload_bytes"] = json!(limit);
             }
@@ -115,6 +127,23 @@ impl Wire for Room {
                     .unwrap()
                     .push(json!("events.history"));
             }
+        } else if url.contains("/watch?") {
+            let changed = self.watch.get().expect("no watch without discovery");
+            self.watch_count.set(self.watch_count.get() + 1);
+            assert_eq!(method, Method::Get);
+            assert_eq!(token, Some("synthetic-credential"));
+            assert!(body.is_none());
+            let after = if self.history { 2 } else { 1 };
+            assert_eq!(
+                url,
+                format!("https://board.example/watch?after_seq={after}&wait_seconds=1")
+            );
+            if self.watch_fails.replace(false) {
+                return Err(WireError::Uncertain);
+            }
+            page = json!({"protocol_version":"0.1-draft","world":"civ:test","type":"watch_wakeup",
+                "changed":changed,"latest_visible_seq":changed.then_some(99),"hint_only":true,
+                "outside_systems":"not_granted"});
         } else if self.history && url.contains("/events") {
             assert_eq!(token, Some("synthetic-credential"));
             assert_eq!(method, Method::Get);
@@ -362,7 +391,7 @@ fn custom_theme_and_people_with_different_readers() {
         cleaning: Some("Filtered".into()),
         ..Default::default()
     });
-    app.finish(Ok(Update::Board(Box::new(b), seen::Seen::default())));
+    app.finish(Ok(Update::Board(Box::new(b), seen::Seen::default(), false)));
     assert!(app.visit.current.is_none());
     app.visit.current = Some("room".into());
     frame(&mut app, 980.);
@@ -430,7 +459,7 @@ fn loopback_profile_check_sends_no_secret_and_read_is_explicit() {
     let t = *t;
     assert!(!t.writable);
     let result = board::run(d.path(), &id, Some(&t), Action::Read, &wire).unwrap();
-    let Update::Board(view, seen) = result else {
+    let Update::Board(view, seen, _) = result else {
         panic!()
     };
     let direct = &view.posts[0].area;
@@ -505,7 +534,11 @@ fn activities_view_has_no_automatic_launch() {
         json!([{"id":"garden","name":"Garden","description":"Shared puzzle","launch":"local"}]),
     )
     .unwrap();
-    app.finish(Ok(Update::Board(Box::new(board), seen::Seen::default())));
+    app.finish(Ok(Update::Board(
+        Box::new(board),
+        seen::Seen::default(),
+        false,
+    )));
     app.page = Page::Games;
     frame(&mut app, 460.);
     frame(&mut app, 1100.);
@@ -3072,5 +3105,56 @@ fn editor_copy_matches_the_storage_and_delivery_mode() {
             assert_eq!(has_text(practice), demo);
             assert_eq!(has_text(ordinary), !demo);
         }
+    }
+}
+
+#[test]
+fn desktop_watch_is_one_explicit_wait_and_only_reads_records_on_a_hint() {
+    for history in [false, true] {
+        let (d, mut app, id) = fixture();
+        let wire = Room {
+            history,
+            ..Default::default()
+        };
+        app.finish(board::run(d.path(), &id, None, Action::Check, &wire));
+        let terms = app.visit.terms.clone();
+        let run = |action| board::run(d.path(), &id, terms.as_ref(), action, &wire);
+        app.finish(run(Action::Read));
+        assert!(!app.visit.watch_available);
+        wire.watch.set(Some(false));
+        app.finish(run(Action::Read));
+        assert!(app.visit.watch_available);
+        let before = app.visit.board.as_ref().unwrap().posts.clone();
+        let after = before.iter().map(|p| p.sequence).max().unwrap();
+        let reads = wire.reads.get();
+        app.visit.find = "Morning".into();
+        frame(&mut app, 460.);
+        assert_eq!(wire.watch_count.get(), 0);
+
+        app.finish(run(Action::WatchOnce(after)));
+        assert!(app.status.contains("No change hint"));
+        assert_eq!(wire.reads.get(), reads);
+        assert_eq!(app.visit.board.as_ref().unwrap().posts, before);
+        wire.watch.set(Some(true));
+        app.finish(run(Action::WatchOnce(after)));
+        assert_eq!(wire.reads.get(), reads + 1);
+        assert_eq!(app.visit.find, "Morning");
+        assert_eq!(app.visit.board.as_ref().unwrap().posts, before);
+
+        wire.watch_fails.set(true);
+        app.finish(run(Action::WatchOnce(after)));
+        assert!(app.status.contains("Watch failed"));
+        assert_eq!(wire.reads.get(), reads + 1);
+        assert_eq!(app.visit.board.as_ref().unwrap().posts, before);
+
+        // Discovery changed while the button was visible.
+        wire.watch.set(None);
+        app.finish(run(Action::WatchOnce(after)));
+        assert!(app.status.contains("unavailable"));
+        app.finish(run(Action::Read));
+        assert!(!app.visit.watch_available);
+        assert_eq!(wire.reads.get(), reads + 2);
+        assert_eq!(wire.watch_count.get(), 3);
+        assert_eq!(wire.posts.get(), 0);
     }
 }

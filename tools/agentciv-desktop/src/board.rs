@@ -193,6 +193,7 @@ pub enum Action {
     WatchHandle { handle: String, add: bool },
     Check,
     Read,
+    WatchOnce(i64),
     History(Request),
     Room(RoomAction),
     Preview(DraftInput),
@@ -214,7 +215,8 @@ pub enum Update {
         notice: String,
     },
     Policy(Box<Terms>),
-    Board(Box<BoardView>, Seen),
+    Board(Box<BoardView>, Seen, bool),
+    WatchStopped(&'static str),
     RoomUpdated(String, Box<BoardView>, Seen),
     Marked(String),
     Review(Preview),
@@ -499,7 +501,7 @@ pub fn run(
     if matches!(identity.profile.target, Target::Demo) {
         return match action {
             Action::Check => open_demo().map(|(_, terms, _, _)| Update::Policy(Box::new(terms))),
-            Action::Read => open_demo().map(|(_, _, view, seen)| Update::Board(view, seen)),
+            Action::Read => open_demo().map(|(_, _, view, seen)| Update::Board(view, seen, false)),
             Action::Preview(input) => preview_demo(input).map(Update::Review),
             Action::Confirm(previous, typed) if !typed.is_empty() && previous.code == typed => {
                 let _ = preview_demo(previous.input)?;
@@ -744,7 +746,30 @@ fn perform(
         }
         return Ok(Update::File(crate::files::run(s, request)));
     }
-    if matches!(action, Action::Read | Action::History(_)) {
+    // Only a deliberate action waits. Recheck support after discovery. A hint
+    // never supplies a cursor, a delivery result, a mark or any displayed text.
+    if let Action::WatchOnce(after) = action {
+        if s.state.ephemeral || !s.backend.watch_available() {
+            return Ok(Update::WatchStopped("Watch unavailable. Refresh manually."));
+        }
+        match s.backend.watch_once(after) {
+            Ok(true) => {}
+            Ok(false) => {
+                return Ok(Update::WatchStopped(
+                    "No change hint. Refresh manually to check.",
+                ));
+            }
+            Err(_) => {
+                return Ok(Update::WatchStopped(
+                    "Watch failed. Respect any server wait before refreshing.",
+                ));
+            }
+        }
+    }
+    if matches!(
+        action,
+        Action::Read | Action::WatchOnce(_) | Action::History(_)
+    ) {
         let history_req = match action {
             Action::History(q) => {
                 if !info.history {
@@ -756,7 +781,11 @@ fn perform(
             _ => None,
         };
         let (view, seen) = load_board_view(s, id, info, history_req)?;
-        return Ok(Update::Board(view, seen));
+        return Ok(Update::Board(
+            view,
+            seen,
+            !s.state.ephemeral && s.backend.watch_available(),
+        ));
     }
     if let Action::Room(room_op) = action {
         if s.state.ephemeral || !info.capabilities.persistent_rooms {

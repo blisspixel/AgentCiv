@@ -386,6 +386,7 @@ struct Visit {
     id: Option<Identity>,
     terms: Option<Terms>,
     board: Option<Box<BoardView>>,
+    watch_available: bool,
     seen: seen::Seen,
     current: Option<String>,
     filter: usize,
@@ -709,7 +710,9 @@ impl Desktop {
                     self.status = "Marked the displayed notes on this device. Nothing sent.".into();
                 }
             }
-            Ok(Update::Board(b, seen)) => {
+            Ok(Update::WatchStopped(message)) => self.status = message.into(),
+            Ok(Update::Board(b, seen, watch_available)) => {
+                self.visit.watch_available = watch_available;
                 self.visit.seen = seen;
                 if self.visit.current.as_ref().is_some_and(|key| {
                     !b.posts.iter().any(|p| &p.area == key)
@@ -1508,6 +1511,15 @@ impl Desktop {
                     }
                 },
             );
+            return;
+        }
+        if self.visit.watch_available
+            && !self.visit.demo_active
+            && let Some(board) = &self.visit.board
+            && ui.button("Wait 1 s for changes and show newest").clicked()
+        {
+            let after = board.posts.iter().map(|p| p.sequence).max().unwrap_or(0);
+            self.launch(Action::WatchOnce(after), ui.ctx());
             return;
         }
         if let Some(pos) = self.visit.board.as_ref().and_then(|b| b.history.as_ref()) {
