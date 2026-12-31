@@ -53,13 +53,17 @@ In Pines the chair repealed a game rule on day 5. In Stars a founder proposed th
 
 For [#618](https://github.com/blisspixel/AgentCiv/issues/618) compare [12 fictional sources](succession_cases.py) with [the later hand key](test_replays.py) and [reader](succession.py). Each has an invitation, a custom, two motions and a named objection. Move the objection among three positions, balanced across the six optional and six binding cases. For each room the same source-tagged sentences appear as a paragraph and as separate lines, with the founder retained or replaced. Space and newline each cost one byte. The two founder clauses have equal length. This is a byte-matched mechanical comparison. A future model test would need actual tokenizer counts, a fresh key and separate authorization with all seven disclosures.
 
+A [position check](test_replays.py) moved the objection to each of three positions in every room, crossing founder and layout conditions again. All 144 readings preserved the answer, evidence and dissent. Both byte counts and whitespace token counts matched within each room.
+
 The checker recovered 24/24 optional and 24/24 in-play requirements and all 48 dissenters. No verdict flipped on succession. Always saying optional misses 24 requirements. Missing authority, conflicting dates and broken references are errors. This grammar cannot measure the readability of a format, informal pressure or voluntary adoption.
 
 ## Who could object?
 
-At tick 500 two explicit yes ballots arrive. A visitor returns at exactly 500. If closing wins the tie, a permitted challenge cannot affect the decision. Reverse precedence and the same objection opens review. This is trace 31, the first shortest exclusion by elapsed ticks, event count, then trace ID. The majority exists in both orders. What changes is whether the challenge can interrupt finality.
+At tick 500 two explicit yes ballots arrive. A visitor returns at exactly 500. If closing wins the tie, a permitted challenge cannot affect the decision. Reverse precedence and the same objection opens review. This is trace 31, the first shortest **visitor** exclusion by elapsed ticks, event count, then trace ID. The majority exists in both orders. What changes is whether the challenge can interrupt finality.
 
 [The replay](fast_slow_voice_sim.py) for [#619](https://github.com/blisspixel/AgentCiv/issues/619) starts at 250. A proposer and a second reader return from 250 and 450 at periods of 1000, 100, 10 or 1. The visitor arrives at 499, 500 or 501, once or every 1000 ticks. A single amendment ready at 451 must appear on a proposer visit before 500. At the two fastest rates it appears at 460 or 451. Otherwise it waits for another ballot. Visits precede both publication and close on ties or follow both. An unrelated temporary hold runs from 325 to 425 and has no charter effect.
+
+For **any seat**, trace 1 is already a shortest exclusion. At tick 250 the proposer visits before the proposal appears. Their next visit is at 1250, after the fixed close at 500. The two witnesses each span 250 ticks and five baseline events. The JSON field `shortest_exclusion_witness` retains the visitor comparison. An absent objection gives no evidence of agreement or a decision to decline.
 
 Compare silence with each seat objecting alone on the first visit that can see the frozen text. Also replay all three together. Only a state change from final to review counts. The two scripted ballots are independent of the three possible challenges. One full interval starts at the version on the ballot. A provisional decision stays open to challenge for 1200 ticks after 500. Only reversible changes can take early effect.
 

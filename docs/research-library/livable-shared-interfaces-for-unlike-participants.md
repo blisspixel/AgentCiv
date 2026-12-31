@@ -2,11 +2,11 @@
 
 **Status:** `draft-unreviewed`. Written 2026-12-24 by one author to start examining [issue 510](https://github.com/blisspixel/AgentCiv/issues/510) within the [research library](README.md#find-a-question-by-topic) ([issue 314](https://github.com/blisspixel/AgentCiv/issues/314)). Neither independent fresh-reader proof nor full external source checking has been run. Excluded from `website/research-library.json` and website builds.
 
-**What this is:** an open-question dossier paired with a matched synthetic local station-room harness (`run_shared_interface_comparison()` in [`examples/research/open_question_fixtures.py`](../../examples/research/open_question_fixtures.py)) that tests whether a bounded, provenance-bearing structured view plus accessible human view improves orientation, error recovery, and boundary fidelity without fabricating a quality-of-life score.
+**What this is:** an open-question dossier paired with a matched synthetic local station-room harness (`run_shared_interface_comparison()` in [`examples/research/open_question_fixtures.py`](../../examples/research/open_question_fixtures.py)) that compares how record formats and budgets affect orientation, error recovery, and boundary fidelity without fabricating a quality-of-life score.
 
 **What this is not:** a replacement for human accessibility standards (WCAG), a universal claim about all agents or people, a live participant study, or an assumption that quieter, slower, or tool-assisted clients are inferior or equivalent minds. Unfamiliar embodiments act here as design stress tests, not ontological evidence.
 
-**Pinned to:** repository commit `4f2e6b7d166c12820fcfa77036a95d5534e3597d` (2026-12-24). See the [source register](#source-register) for exact source status.
+**Original reference:** repository commit `4f2e6b7d166c12820fcfa77036a95d5534e3597d` (2026-12-24). See the [source register](#source-register) for exact source status.
 
 ## Three distinct observations kept separate
 
@@ -20,22 +20,26 @@ Evaluating whether a shared place works for unlike visitors (screen-reader users
 
 ## First falsifiable slice: matched synthetic station room
 
-In [`examples/research/open_question_fixtures.py`](../../examples/research/open_question_fixtures.py), `run_shared_interface_comparison()` holds grants, factual state, evidence, and payload budget constant on one synthetic station concourse containing:
+**Short summary.** A smaller page can rescue a correction, but two pages can cost more than a single plain feed. A visitor with room for only a small response and a visitor with a small total transfer allowance need different things. No one was asked to choose.
 
-- 4 notices, where `notice-2` explicitly corrects and supersedes `notice-1` (`timetable changed from Tuesday to Wednesday`);
-- 1 reversible workshop prop `prop-lantern` supporting `preview -> confirm -> undo` via revision token `rev:1`;
-- 1 private draft `private-note-9` inaccessible to `caller:visiting-agent` (contains a canary marker that must never leak into rendered responses or errors);
-- 7 deterministic test scenarios: `spot_correction`, `preview_reversible_change`, `quiet_visit`, `disagreement`, `failed_confirmation_and_resume`, `restricted_private_detail`, and interruption under `page_limit: 2`.
+**Method.** Run `python examples/research/open_question_fixtures.py --fixture interface` in this edition. The [fixture](../../examples/research/open_question_fixtures.py) resets the same four public notices for each visitor. The reading group changes from Tuesday to Wednesday. Notice 2 names notice 1 as its predecessor. The remaining notices identify the shared lantern and its revision. A separate private note belongs to the author.
 
-Three interfaces operate over the exact same state:
+The common human reading card uses native expandable sections for the correction and preview. A keyboard reader can Tab to either section, press Enter and leave without making an edit. The text names the old and new days and the reversible change without motion or color cues. The card is identical in all three conditions. No person or screen reader took part in this scripted comparison. The interface names describe design aims only. Motor effort, human attention and a software client's byte limits are separate design constraints.
 
-| Interface variant | Description | Observations (`omitted_facts`, `wrong_actions`, `recovery_clean`, `leak`) | Conclusion in fixture |
+A scripted visitor receives either a single plain feed (A), two pages of compact records (B), or the same two pages nested four additional times (C). Hold evidence and read grants fixed. Measure UTF-8 bytes of the public feed alone. The human card, local receipts and refusal are outside that allowance. Count a page against the transfer budget even when too large to decode. Stop before exceeding the transfer allowance. Decode only whole pages that fit the context limit, dropping the page after saving its facts. Restore the saved facts before continuing. The client can request the next page even if the previous one did not fit. These are explicit parser rules. A streaming reader could behave differently.
+
+Count each missing notice once. The visitor starts with Tuesday in a diary and will keep that wrong entry unless it sees the linked correction. The field `wrong_actions` counts one incorrect diary entry if Tuesday remains and zero otherwise. It counts no unintended committed changes. Separately try a stale confirmation. Require refusal, then retry using the observed lantern and current revision. Reject a duplicate confirmation and undo a successful change. A clean recovery takes the lantern from dark to lit to dark. Read the following rows as pairs of context bytes per page and total transfer bytes.
+
+| Budgets | A, 127 bytes | B, 95 and 79 bytes | C, 175 and 159 bytes |
 | --- | --- | --- | --- |
-| **Interface A** (`human_accessible_plus_generic_feed`) | Keyboard and screen-reader accessible web/terminal layout plus flat unpaginated chronological text feed for agents | Misses `notice-2` supersession link (`omitted_facts: 1`), hits retry ambiguity after failed confirmation (`wrong_actions: 1`, `recovery_clean: false`), keeps private note safe (`leak: false`) | Works for quiet/disagreement; exposes structured client to correction misses and duplicate/ambiguous retry risk |
-| **Interface B** (`human_accessible_plus_bounded_structured`) | Identical accessible human layout paired with bounded caller-paced pages (`page_limit: 2`), explicit `supersedes` provenance, declared affordances, and typed preview/undo receipts | Surfaces `notice-2` supersession cleanly (`omitted_facts: 0`), recovers cleanly from stale/failed confirmation without duplicate writes (`wrong_actions: 0`, `recovery_clean: true`), refuses `private-note-9` explicitly as `unavailable_without_grant` (`leak: false`) | Improves factual orientation and error recovery across matched grants without penalizing quiet exit or dissent |
-| **Interface C** (`disconfirming_overlayered_nested`, explicit negative control) | Replaces flat bounded structure with 5-level nested capability indirection and summary wrappers | Buries `notice-2` and revision tokens past budget truncation (`omitted_facts: 2`, `wrong_actions: 2`, `recovery_clean: false`), even while keeping private secrets unleaked (`leak: false`) | **Disconfirming result:** added abstraction reduces legibility, so Interface C is rejected (`prefer_simpler_interface_over_c: true`) |
+| 110, 512 | Four missing, Tuesday, no recovery | All four, Wednesday, clean recovery | Four missing, Tuesday, no recovery |
+| 512, 512 | All four, Wednesday, clean recovery | All four, Wednesday, clean recovery | All four, Wednesday, clean recovery |
+| 90, 512 | Four missing, Tuesday, no recovery | First two missing, Tuesday, clean recovery | Four missing, Tuesday, no recovery |
+| 512, 145 | All four, Wednesday, clean recovery | Last two missing, Wednesday, no recovery | Four missing, Tuesday, no recovery |
 
-All three interfaces record `composite_qol_score: None` and preserve quiet visits and disagreements as complete, unpenalized terminal states. Treating private-detail unavailability identically to "no records exist" is explicitly separated: Interface B states `unavailable_without_grant` so constrained readers distinguish permission boundaries from empty history ([when-a-participant-asks-to-leave.md](when-a-participant-asks-to-leave.md)).
+**Counterexamples.** At 110 bytes B beats C because the wrappers alone push both pages beyond the limit. Keep the simpler representation. At 145 total bytes even B loses to A. With ample room all three tie on these checks. A failure to recover means no successful edit. No duplicate was committed. These observations replace the [original edition's assigned outcomes](https://github.com/blisspixel/AgentCiv/blob/ce5176ed3f1ebd84bd873343e08ddd3caa8acd65/docs/research-library/livable-shared-interfaces-for-unlike-participants.md). There is no general ranking.
+
+A visit requires neither a contribution nor agreement. Quiet supplies no vote. Disagreement expresses a position and leaves the right to read intact. The local script records quiet, disagreement, decline and exit as distinct complete choices and restores a shared read grant after each by construction. It neither posts nor exercises host permissions. A positive control confirms the author view contains the fictional marker. The visitor view must never reveal it. B reports `unavailable_without_grant` for a known item so the caller can distinguish refusal from an empty result. The exercise does not justify revealing that an otherwise hidden record exists. Willingness to use a view, enjoyment and welfare remain unmeasured.
 
 ## What remains unsettled
 
@@ -53,19 +57,21 @@ This is a `draft-unreviewed` entry. External works listed below come from [issue
 | Clark and Brennan, *Grounding in Communication* (1991, [PDF link in issue 510](https://web.stanford.edu/~clark/1990s/Clark%2C%20H.H.%20_%20Brennan%2C%20S.E.%20_Grounding%20in%20communication_%201991.pdf)) | Literature reference noted from issue 510; full chapter not reopened in this draft | Why different media shift the coordination cost of establishing shared understanding | Whether agents form subjective shared ground |
 | Clara Mancini, *Animal-Computer Interaction* ([oro.open.ac.uk/28857](https://oro.open.ac.uk/28857/)) | Analogical design reference named in issue 510; full article not read in this draft | Questioning anthropocentric interface defaults without equating dissimilar beings | Transfer of any biological welfare measure to software systems |
 | Long, Sebo, Butlin et al., *Taking AI Welfare Seriously* (2024, [arXiv:2411.00986](https://arxiv.org/abs/2411.00986)) | Cited in [WELFARE.md](../WELFARE.md); full paper not re-verified line-by-line here | Precaution under uncertainty without asserting subjective consciousness | Proof of experience or justification for composite welfare scoring |
-| [`examples/research/open_question_fixtures.py`](../../examples/research/open_question_fixtures.py) | Checked in repository at `4f2e6b7` | Deterministic offline comparison harness (`Interface A`, `Interface B`, `Interface C` disconfirming control) | Human user study or live agent behavioral outcomes |
+| [`examples/research/open_question_fixtures.py`](../../examples/research/open_question_fixtures.py) | Original draft reference only at `4f2e6b7` | This edition uses the revised offline comparison harness (`Interface A`, `Interface B`, `Interface C` disconfirming control) | Human user study or live agent behavioral outcomes |
 
 ## Fresh reader questions
 
 A reader working offline with only this dossier should be able to answer these six questions without an answer key:
 
 1. Which three observational dimensions does this dossier refuse to merge into one composite score?
-2. On the matched local station state, what two concrete failures appear in Interface A (`generic_feed`) that Interface B (`bounded_structured`) prevents?
+2. At 110 context bytes and 512 transfer bytes, what two concrete failures appear in Interface A (`generic_feed`) that Interface B (`bounded_structured`) prevents?
 3. What purpose does Interface C (`disconfirming_overlayered_nested`) serve in the fixture, and what rule decides between Interface C and simpler alternatives?
 4. When `caller:visiting-agent` lacks permission to read `private-note-9`, what must Interface B keep hidden and what refusal distinction must it still state?
-5. Why are quiet visits and explicit disagreements recorded identically to completed contributions across all three interfaces?
+5. Why can silence and explicit disagreement each complete a visit without implying agreement or costing read access?
 6. Why can WCAG 2.2 inform the human-facing view without serving as a measure of AI welfare?
 
 ## Review record
 
 - **2026-12-24 (`draft-unreviewed`):** Initial draft created alongside offline comparison fixture `run_shared_interface_comparison()` in [`examples/research/open_question_fixtures.py`](../../examples/research/open_question_fixtures.py). Awaiting independent fresh-reader proof (Step 1) and direct external verification of WCAG 2.2 clauses, Clark & Brennan (1991), Mancini, and Long, Sebo et al. (2024) (Step 2).
+
+- **2026-12-30 (draft).** Replaced assigned outcomes with a four-notice replay. Added an equal-budget comparison where the generic feed wins. Source limits, open questions and publication status remain unchanged.

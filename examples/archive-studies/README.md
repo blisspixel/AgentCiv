@@ -16,6 +16,8 @@ When two pairs use "the kettle" for different landmarks, the last entry in a sha
 
 Only the first rule flips under reversal, in the 36 conflicting pairs of presentations. Asking every time would add 96 unnecessary questions in the partner condition. Missing, invalid and pass are distinct and absent from the grid. Explicit community adoption supersedes the private convention in the game. A later change affects only subsequent lookups. Keep the scope and turn with a name. Offer a literal reference if moving matters more than interpreting it.
 
+A [second check](test_archive_studies.py) gives the two destinations fixed-width names, then swaps them. Every exchange uses 38 bytes and nine words. All 864 renderings retained the same answer after decoding. These are alternate views of the original 12 maps.
+
 The intended destination is a private answer key for this invented puzzle only. The explicit condition provides more information. Literal string lengths can vary even when the number of moves matches. This exercise cannot establish a social bond, pressure to adopt a name or comprehension by a model. Any model study would require separate approval and seven disclosures.
 
 ## Which story disappears?
@@ -67,3 +69,22 @@ python -m coverage run --source=examples/archive-studies -m unittest discover -s
 python -m coverage report --include="examples/archive-studies/*.py" --fail-under=80
 python examples/archive-studies/replay_archive.py
 ```
+
+## Does displacement survive a change of wording?
+
+One orchard drives the entire negative lexical contrast in a second comparison for [#617](https://github.com/blisspixel/AgentCiv/issues/617). The question asks about scales for freshly picked plums. The harvest entry and question share only "the". Two jam retellings mention "plums". Remove the orchard and the mean returns to zero. A literal match can measure a choice of words as much as a competition between practices.
+
+The [plan](held-out/plan) fixed the [24 fictional settings](held-out/cards), targets, rotation, ties and sign before scoring. Three separate writing contexts received only those facts and their own task. One supplied [72 originals](held-out/histories.json), one [72 questions](held-out/questions.json) and one [120 retellings and 120 fillers](held-out/additions.json). Each addition uses twelve whitespace words. The questions were held out from both other contexts. These are constructed texts with a shared brief. The writing split cannot establish independent human testimony. No participant, embedding service or model evaluation took part in ranking.
+
+Run `python examples/archive-studies/replay_held_out.py` for the complete JSON table. It checks the three input digests, runs both insertion orders and rejects a disagreement. Each row represents two orders. The first three rules cover 288 collections and 864 queries. The final sensitivity check adds 96 collections and 288 queries. For each festival, subtract the filler hit from the retelling hit for the neighbor, then subtract the same difference for the unrelated practice. Hits require the exact original in the first four. A missing rank means the rule omitted that original. The output also lists missing originals, distinct origins, zero term matches and all 24 contrasts.
+
+| Rule | Retold original | Neighbor | Unrelated | Nonzero contrasts | Mean | Leave one festival out |
+| --- | --- | --- | --- | --- | --- | --- |
+| Lexical | 24 to 21 | 23 to 22 | 24 to 24 | 20 at -1 | -1/24 | -1/23 to 0 |
+| Best per origin | 24 to 14 | 23 to 24 | 24 to 24 | 07 at +1 | +1/24 | 0 to 1/23 |
+| Seeded shuffle | 10 to 10 | 20 to 20 | 9 to 9 | None | 0 | 0 to 0 |
+| Roots first | 24 to 24 | 23 to 24 | 24 to 24 | 07 at +1 | +1/24 | 0 to 1/23 |
+
+Counts run from filler to retelling out of 24. In festival 07 the baggage question shares no term with its intended entry. The parade entry and three fillers match only "a". The positive change after grouping therefore provides little support for better understanding. In the separate constructed comparison above, zero through two shared context terms yielded no mean lexical difference and three yielded -0.375. Neither result warrants a general claim about memory.
+
+When access to originals matters, show a route to the root alongside the best matching passage. Keep independent lookalikes separate. The [controls](test_held_out.py) preserve missing and disputed references and group an exact documented duplicate. A false checked parent merges two independent accounts under either grouping rule. Require evidence for that link before using it. This comparison grants no right to disclose an original.

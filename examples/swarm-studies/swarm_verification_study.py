@@ -2,12 +2,13 @@
 
 Compares single_reader, independent_to_coordinator, shared_board_verdict_first,
 and shared_board_evidence_first across paired independent-source and sequential-
-correction cases under equal work/context budgets.
+correction cases using assigned outcomes and byte counts. No work or time is measured.
 """
 
 from __future__ import annotations
 
 import itertools
+from typing import TypedDict
 
 TOPOLOGIES = (
     "single_reader",
@@ -19,8 +20,25 @@ TASK_TYPES = ("independent_source_audit", "sequential_correction_audit")
 ORDERS = ("misleading_first", "objection_first")
 
 
-def _evaluate_topology(topology: str, task_type: str, order: str) -> dict[str, object]:
-    # Fixed work budget = 600 units across all arms. Orchestration bytes charged to budget!
+class VerificationCell(TypedDict):
+    topology: str
+    task_type: str
+    order: str
+    orchestration_bytes: int
+    answer_bytes: int
+    total_budget_bytes: int
+    assigned_bytes: int
+    accepted_errors: int
+    corrected_errors: int
+    minority_objection_preserved: bool
+    independent_sources_reported: int
+    true_independent_sources: int
+    duplicate_work_units: int
+    halt_or_missing_counts_as_agreement: bool
+
+
+def _evaluate_topology(topology: str, task_type: str, order: str) -> VerificationCell:
+    # A common allowance does not imply equal usage.
     if topology == "single_reader":
         orch_bytes = 0
         answer_bytes = 420
@@ -85,7 +103,8 @@ def _evaluate_topology(topology: str, task_type: str, order: str) -> dict[str, o
         "order": order,
         "orchestration_bytes": orch_bytes,
         "answer_bytes": answer_bytes,
-        "total_budget_bytes": orch_bytes + answer_bytes,
+        "total_budget_bytes": 600,
+        "assigned_bytes": orch_bytes + answer_bytes,
         "accepted_errors": accepted_errors,
         "corrected_errors": corrected_errors,
         "minority_objection_preserved": minority_preserved,
@@ -109,20 +128,21 @@ def run_swarm_topology_comparison() -> dict[str, object]:
         sub = [r for r in rows if r["topology"] == top]
         summary[top] = {
             "runs": len(sub),
-            "accepted_errors": sum(int(r["accepted_errors"]) for r in sub),  # type: ignore[arg-type]
-            "corrected_errors": sum(int(r["corrected_errors"]) for r in sub),  # type: ignore[arg-type]
+            "accepted_errors": sum(int(r["accepted_errors"]) for r in sub),
+            "corrected_errors": sum(int(r["corrected_errors"]) for r in sub),
             "minority_preserved_count": sum(1 for r in sub if r["minority_objection_preserved"]),
-            "total_orchestration_bytes": sum(int(r["orchestration_bytes"]) for r in sub),  # type: ignore[arg-type]
+            "total_orchestration_bytes": sum(int(r["orchestration_bytes"]) for r in sub),
         }
 
     return {
         "schema_version": 1,
         "issue": "#597",
+        "status": "assumed outcomes only, no measured traffic or verifier observations",
         "total_cells": len(rows),
         "summary_by_topology": summary,
         "sequential_tradeoff_note": (
-            "Independent coordinator isolation cuts echoed confirmation bias on independent-source audits "
-            "but loses sequential revision ordering relative to an evidence-first shared board."
+            "The difference between the coordinator and board on ordered corrections is assumed. "
+            "These labels cannot establish any advantage."
         ),
         "rows": rows,
     }

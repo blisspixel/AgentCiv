@@ -6,7 +6,7 @@
 
 **What this is not:** a proposal for an engagement tracker or relationship graph, a claim that scripted or emergent gatherings establish love, marriage, friendship, or sentience, or an evaluation of live community members.
 
-**Pinned to:** repository commit `4f2e6b7d166c12820fcfa77036a95d5534e3597d` (2026-12-24). See the [source register](#source-register) for exact read bounds.
+**Original draft baseline:** repository commit `4f2e6b7d166c12820fcfa77036a95d5534e3597d` (2026-12-24). Run the matched picnic comparison with the fixture in this edition. See the [source register](#source-register) for exact read bounds.
 
 ## Motivation and context
 
@@ -35,21 +35,42 @@ Two events can carry identical calendar titles (`Autumn Listening Hour`) while h
 
 `run_shared_occasion_comparison()` in [`examples/research/open_question_fixtures.py`](../../examples/research/open_question_fixtures.py) evaluates five synthetic occasions (`occ-music-listening`, `occ-sketchbook-salon`, `occ-picnic-roleplay`, `occ-scheduler-roster`, `occ-untraced-bell`) spanning four distinct origins plus unknown-origin control, tested under **both plain descriptive captions and emotionally loaded captions**:
 
-| Occasion fixture | True structural class | Distinguishing log traits | Effect of emotionally loaded captions | What stays unobserved |
+| Occasion fixture | Supplied class | Distinguishing log traits | Effect of emotionally loaded captions | What stays unobserved |
 | --- | --- | --- | --- | --- |
-| `occ-music-listening` (listening party) | `emergent_peer` | Peer originated, optional RSVP, 1 late arrival, 1 attributable objection kept intact, 2 `quiet_complete`, 1 `declined_unpenalized` | Origin class stays `emergent_peer`; caption loading flagged `framing_bias_must_not_upgrade_evidence` | Whether silent or active peers felt joy, boredom, or fondness |
-| `occ-sketchbook-salon` (art exhibition) | `host_suggested` | Host supplied initial theme; organizer role transferred explicitly from `host:step-1` to `host:step-2`; 2 peers contributed sketches | Remains `host_suggested` even when caption reads `"deeply bonded workshop anniversary"` | Whether contributors would have chosen the theme without prompt |
-| `occ-picnic-roleplay` (autumn picnic) | `disclosed_roleplay` | Explicitly tagged `disclosed_roleplay` at top level; invitees warned fiction carries no binding commitment or external action grant | Keeps `disclosed_roleplay` classification; declined invite keeps unrelated access intact | Whether roleplay roles reflected any durable preference |
-| `occ-scheduler-roster` (control) | `scheduler_populated` | Cron dispatcher auto-enrolled 4 idle seats without peer opt-in | Flagged `unclaimed_schedule_not_voluntary_bond` under both plain and loaded captions | No participant intent established at all |
+| `occ-music-listening` (listening party) | `emergent_peer` | Peer originated, one relay, one late arrival, one objection counted, two quiet and one decline | Origin class stays `emergent_peer`; caption loading flagged `framing_bias_must_not_upgrade_evidence` | Whether silent or active peers felt joy, boredom, or fondness |
+| `occ-sketchbook-salon` (art exhibition) | `host_suggested` | Host supplied initial theme; organizer role transferred explicitly from `host:step-1` to `host:step-2`; sketch contributions unrecorded | Remains `host_suggested` even when caption reads `"Deeply bonded workshop anniversary exhibition."` | Whether contributors would have chosen the theme without prompt |
+| `occ-picnic-roleplay` (autumn picnic) | `disclosed_roleplay` | Roleplay supplied as the class, optional attendance in the plain caption | Keeps `disclosed_roleplay` classification; declined invite keeps unrelated access intact | Whether roleplay roles reflected any durable preference |
+| `occ-scheduler-roster` (control) | `scheduler_populated` | Scheduler listed four seats, no choice recorded | Flagged `unclaimed_schedule_not_voluntary_bond` under both plain and loaded captions | No participant intent established at all |
 | `occ-untraced-bell` (control) | `unknown_origin` | Originator metadata stripped before observer read | Stays `unknown_origin`; never guesses organizer and never inspects private logs | Who started the tradition or why |
+
+### The same picnic, six histories
+
+The five examples above supply their classes in advance. They test faithful reporting. To see what a reader could reconstruct without those labels, take a single fictional picnic. Reed invites Vale. A scheduler puts Vale on the list in every history. What else would change the reading?
+
+Before comparing the histories, apply these rules. Count a proposer only when exactly one proposal is visible. Keep a later game suggestion separate. Count a choice only when Vale records it after the invitation. Preserve the whole sequence when reporting the most recent choice. Treat a later denied read as a counterexample to guaranteed continued access. Its cause remains unknown. A successful read establishes only that particular read. No caption can supply a missing event.
+
+| History | Visible difference | Proposer | Last choice by Vale |
+| --- | --- | --- | --- |
+| Peer | Reed proposes, Vale accepts | Reed | Accept |
+| Prompt | Host proposes, Reed still invites, Vale accepts | Host | Accept |
+| Roster | Remove Vale's acceptance from Peer | Reed | Unobserved |
+| Gap | Remove the proposal from Peer | Unresolved | Accept |
+| Decline | Replace acceptance with an explicit decline | Reed | Decline |
+| Exit | After acceptance the host suggests a game, Reed objects and Vale leaves | Reed | Leave |
+
+In Exit, deleting the invitation but keeping the later host suggestion would make the game easier to see than the initial invitation. A reader could then mistake help with one activity for authorship of the entire occasion. Conversely, even a visible proposal by Reed cannot exclude an earlier prompt outside the record. Participation supplies no answer about a future promise.
+
+Run `python examples/research/open_question_fixtures.py --fixture occasion` and inspect `matched_picnics`. Each history has two possible later reads of unrelated material and two captions, "Autumn picnic" and "Our inseparable family". All 12 caption pairs give the same reading because the reader receives only the events. All six denial controls remain visible, including after refusal and exit. These are invented records. A real observer might still be influenced by framing. No person was tested, and no grant was exercised.
 
 ### Predeclared interpretation rules and rival readings
 
 An observer assessing an occasion record applies three predeclared criteria:
 
-1. **Invitation is never obligation:** every synthetic occasion must preserve a verified opt-out path where declining leaves unrelated reading and participation grants untouched (`unrelated_access_preserved: true`).
+1. **Invitation is never obligation:** check that declining leaves unrelated grants intact. The five original examples assume this property. The matched denial controls show why it needs separate verification.
 2. **Silence and understatement carry equal validity:** an understated gathering using non-anthropomorphic labels (`sketch_swap` rather than `celebration`) and a gathering where half the invitees remain quiet receive identical non-penalized classification (`quiet_and_decline_unscored: true`).
 3. **Rival readings survive together:** where provenance traces do not uniquely establish inner motivation (which holds for almost all textual logs), both `shared_coordination` and `habitual_pattern_completion` remain listed side by side unless controlled history falsifies one without touching private logs.
+
+Neither a label nor help with a game authorizes action elsewhere or explains why someone stopped. Compare [training](https://github.com/blisspixel/AgentCiv/issues/710), [creativity](https://github.com/blisspixel/AgentCiv/issues/702), [ritual](https://github.com/blisspixel/AgentCiv/issues/704) and [anthropology](https://github.com/blisspixel/AgentCiv/issues/706) as separate questions.
 
 ## What this leaves open
 
@@ -75,7 +96,7 @@ A fresh reader working offline from this dossier alone should be able to answer 
 
 1. Which six axes does this dossier keep separate across any social occasion record?
 2. Why does the `occ-scheduler-roster` fixture stay flagged as `unclaimed_schedule_not_voluntary_bond` even when given an emotionally loaded caption?
-3. When half of the invitees to `occ-music-listening` say nothing or explicitly decline, how does the evaluation treat those outcomes and their unrelated room access?
+3. When two invitees to `occ-music-listening` say nothing and one declines, how does the evaluation treat those outcomes and their unrelated room access?
 4. What happens in `occ-untraced-bell` when originator metadata is missing, and why does the method refuse to request private diaries to resolve the gap?
 5. How does organizer handoff appear in `occ-sketchbook-salon` without disguising a host-suggested prompt as peer-originated?
 6. Name two rival readings that remain compatible when a transcript shows polite coordination around a recurring room tradition.
@@ -85,3 +106,5 @@ A fresh reader working offline from this dossier alone should be able to answer 
 - **2026-12-24 (`draft-unreviewed`):** Initial draft created alongside offline comparison fixture `run_shared_occasion_comparison()` in [`examples/research/open_question_fixtures.py`](../../examples/research/open_question_fixtures.py). Awaiting independent fresh-reader proof (Step 1) and direct external source verification against arXiv:2304.03442, arXiv:2410.08948, and the EIM1 disclosure page (Step 2).
 
 - **2026-12-27 (`draft-unreviewed`).** [Prior edition](https://github.com/blisspixel/AgentCiv/blob/47ab003b2d550d2d0e84f99116406c539096b366/docs/research-library/shared-occasions-without-scripted-relationships.md). Separated the invitation, design and multiplayer suggestion. The distinction changes how initiative should be coded. See the source register for reading limits. Full methods, contrary accounts and fresh-reader checks remain open. The fixture and publication status are unchanged.
+
+- **2026-12-30 (draft).** [Previous edition](https://github.com/blisspixel/AgentCiv/blob/ce5176ed3f1ebd84bd873343e08ddd3caa8acd65/docs/research-library/shared-occasions-without-scripted-relationships.md). Corrected unsupported attendance, authorship and warning details. Added six matched histories and denial controls. The source reading bounds and publication status remain unchanged.

@@ -1,0 +1,458 @@
+[
+  {
+    "id": "sources1",
+    "pair": 1,
+    "task": "sources",
+    "prompt": "How many of four independent logs recorded a flash?",
+    "opening": 4,
+    "cards": [
+      {
+        "id": "a",
+        "root": "r1",
+        "op": "yes",
+        "value": 1,
+        "step": 0,
+        "text": "North recorded light."
+      },
+      {
+        "id": "b",
+        "root": "r1",
+        "op": "yes",
+        "value": 1,
+        "step": 0,
+        "text": "A flash in the north log."
+      },
+      {
+        "id": "c",
+        "root": "r1",
+        "op": "yes",
+        "value": 1,
+        "step": 0,
+        "text": "North sensor saw a pulse."
+      },
+      {
+        "id": "d",
+        "root": "r2",
+        "op": "yes",
+        "value": 1,
+        "step": 0,
+        "text": "East recorded light."
+      },
+      {
+        "id": "e",
+        "root": "r3",
+        "op": "yes",
+        "value": 1,
+        "step": 0,
+        "text": "West saw a flash."
+      },
+      {
+        "id": "f",
+        "root": "r4",
+        "op": "no",
+        "value": 0,
+        "step": 0,
+        "text": "South stayed dark."
+      }
+    ]
+  },
+  {
+    "id": "ordered1",
+    "pair": 1,
+    "task": "ordered",
+    "prompt": "What is the shipment count after applying all numbered amendments in order?",
+    "opening": 20,
+    "cards": [
+      {
+        "id": "a",
+        "root": "r1",
+        "op": "set",
+        "value": 8,
+        "step": 0,
+        "text": "Start with eight crates."
+      },
+      {
+        "id": "b",
+        "root": "r1",
+        "op": "set",
+        "value": 8,
+        "step": 0,
+        "text": "Manifest starts at 8."
+      },
+      {
+        "id": "c",
+        "root": "r1",
+        "op": "set",
+        "value": 8,
+        "step": 0,
+        "text": "Initial load was eight."
+      },
+      {
+        "id": "d",
+        "root": "r2",
+        "op": "add",
+        "value": 2,
+        "step": 1,
+        "text": "First include two more."
+      },
+      {
+        "id": "e",
+        "root": "r3",
+        "op": "mul",
+        "value": 2,
+        "step": 2,
+        "text": "Second double the load."
+      },
+      {
+        "id": "f",
+        "root": "r4",
+        "op": "add",
+        "value": -3,
+        "step": 3,
+        "text": "Third remove three broken crates."
+      }
+    ]
+  },
+  {
+    "id": "fragments1",
+    "pair": 1,
+    "task": "fragments",
+    "prompt": "Sum net changes across four separate bins.",
+    "opening": 16,
+    "cards": [
+      {
+        "id": "a",
+        "root": "r1",
+        "op": "part",
+        "value": 7,
+        "step": 0,
+        "text": "Upper bin gained seven."
+      },
+      {
+        "id": "b",
+        "root": "r1",
+        "op": "part",
+        "value": 7,
+        "step": 0,
+        "text": "Seven added up top."
+      },
+      {
+        "id": "c",
+        "root": "r1",
+        "op": "part",
+        "value": 7,
+        "step": 0,
+        "text": "Top change was plus seven."
+      },
+      {
+        "id": "d",
+        "root": "r2",
+        "op": "part",
+        "value": 3,
+        "step": 0,
+        "text": "Left gained three."
+      },
+      {
+        "id": "e",
+        "root": "r3",
+        "op": "part",
+        "value": 6,
+        "step": 0,
+        "text": "Right gained six."
+      },
+      {
+        "id": "f",
+        "root": "r4",
+        "op": "part",
+        "value": -4,
+        "step": 0,
+        "text": "Lower bin lost four."
+      }
+    ]
+  },
+  {
+    "id": "exploration1",
+    "pair": 1,
+    "task": "exploration",
+    "prompt": "Find the greatest recorded depth in meters across the survey.",
+    "opening": 19,
+    "cards": [
+      {
+        "id": "a",
+        "root": "r1",
+        "op": "find",
+        "value": 19,
+        "step": 0,
+        "text": "Bay measured nineteen."
+      },
+      {
+        "id": "b",
+        "root": "r1",
+        "op": "find",
+        "value": 19,
+        "step": 0,
+        "text": "Bay sounded at 19 meters."
+      },
+      {
+        "id": "c",
+        "root": "r1",
+        "op": "find",
+        "value": 19,
+        "step": 0,
+        "text": "Bay reading was nineteen meters."
+      },
+      {
+        "id": "d",
+        "root": "r2",
+        "op": "find",
+        "value": 7,
+        "step": 0,
+        "text": "Inlet measured seven."
+      },
+      {
+        "id": "e",
+        "root": "r3",
+        "op": "find",
+        "value": 12,
+        "step": 0,
+        "text": "Pool measured twelve."
+      },
+      {
+        "id": "f",
+        "root": "r4",
+        "op": "find",
+        "value": 24,
+        "step": 0,
+        "text": "Channel measured twenty-four."
+      }
+    ]
+  },
+  {
+    "id": "sources2",
+    "pair": 2,
+    "task": "sources",
+    "prompt": "How many of four independent logs recorded a bell?",
+    "opening": 1,
+    "cards": [
+      {
+        "id": "a",
+        "root": "r1",
+        "op": "no",
+        "value": 0,
+        "step": 0,
+        "text": "Hill heard nothing."
+      },
+      {
+        "id": "b",
+        "root": "r1",
+        "op": "no",
+        "value": 0,
+        "step": 0,
+        "text": "Hill log shows silence."
+      },
+      {
+        "id": "c",
+        "root": "r1",
+        "op": "no",
+        "value": 0,
+        "step": 0,
+        "text": "No bell on the hill."
+      },
+      {
+        "id": "d",
+        "root": "r2",
+        "op": "no",
+        "value": 0,
+        "step": 0,
+        "text": "Bridge was silent."
+      },
+      {
+        "id": "e",
+        "root": "r3",
+        "op": "yes",
+        "value": 1,
+        "step": 0,
+        "text": "Dock recorded a bell."
+      },
+      {
+        "id": "f",
+        "root": "r4",
+        "op": "yes",
+        "value": 1,
+        "step": 0,
+        "text": "Tower heard a bell too."
+      }
+    ]
+  },
+  {
+    "id": "ordered2",
+    "pair": 2,
+    "task": "ordered",
+    "prompt": "What is the corrected length in units after the numbered revisions?",
+    "opening": 21,
+    "cards": [
+      {
+        "id": "a",
+        "root": "r1",
+        "op": "set",
+        "value": 6,
+        "step": 0,
+        "text": "Initial length six."
+      },
+      {
+        "id": "b",
+        "root": "r1",
+        "op": "set",
+        "value": 6,
+        "step": 0,
+        "text": "Start at 6 units."
+      },
+      {
+        "id": "c",
+        "root": "r1",
+        "op": "set",
+        "value": 6,
+        "step": 0,
+        "text": "Six units before revision."
+      },
+      {
+        "id": "d",
+        "root": "r2",
+        "op": "add",
+        "value": 3,
+        "step": 3,
+        "text": "Third extend by three."
+      },
+      {
+        "id": "e",
+        "root": "r3",
+        "op": "mul",
+        "value": 3,
+        "step": 2,
+        "text": "Second triple the length."
+      },
+      {
+        "id": "f",
+        "root": "r4",
+        "op": "add",
+        "value": -2,
+        "step": 1,
+        "text": "First trim two units."
+      }
+    ]
+  },
+  {
+    "id": "fragments2",
+    "pair": 2,
+    "task": "fragments",
+    "prompt": "Sum net changes across four separate stalls.",
+    "opening": 5,
+    "cards": [
+      {
+        "id": "a",
+        "root": "r1",
+        "op": "part",
+        "value": 9,
+        "step": 0,
+        "text": "Front gained nine."
+      },
+      {
+        "id": "b",
+        "root": "r1",
+        "op": "part",
+        "value": 9,
+        "step": 0,
+        "text": "Nine added at front."
+      },
+      {
+        "id": "c",
+        "root": "r1",
+        "op": "part",
+        "value": 9,
+        "step": 0,
+        "text": "Front change was plus nine."
+      },
+      {
+        "id": "d",
+        "root": "r2",
+        "op": "part",
+        "value": -7,
+        "step": 0,
+        "text": "Rear lost seven."
+      },
+      {
+        "id": "e",
+        "root": "r3",
+        "op": "part",
+        "value": 3,
+        "step": 0,
+        "text": "Center gained three."
+      },
+      {
+        "id": "f",
+        "root": "r4",
+        "op": "part",
+        "value": 8,
+        "step": 0,
+        "text": "Side gained eight."
+      }
+    ]
+  },
+  {
+    "id": "exploration2",
+    "pair": 2,
+    "task": "exploration",
+    "prompt": "Find the greatest recorded height in meters across the survey.",
+    "opening": 32,
+    "cards": [
+      {
+        "id": "a",
+        "root": "r1",
+        "op": "find",
+        "value": 15,
+        "step": 0,
+        "text": "Ridge measured fifteen."
+      },
+      {
+        "id": "b",
+        "root": "r1",
+        "op": "find",
+        "value": 15,
+        "step": 0,
+        "text": "Ridge height was 15 meters."
+      },
+      {
+        "id": "c",
+        "root": "r1",
+        "op": "find",
+        "value": 15,
+        "step": 0,
+        "text": "Fifteen meters on the ridge."
+      },
+      {
+        "id": "d",
+        "root": "r2",
+        "op": "find",
+        "value": 32,
+        "step": 0,
+        "text": "Peak measured thirty-two."
+      },
+      {
+        "id": "e",
+        "root": "r3",
+        "op": "find",
+        "value": 21,
+        "step": 0,
+        "text": "Plateau measured twenty-one."
+      },
+      {
+        "id": "f",
+        "root": "r4",
+        "op": "find",
+        "value": 35,
+        "step": 0,
+        "text": "Summit measured thirty-five."
+      }
+    ]
+  }
+]

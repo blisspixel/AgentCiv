@@ -1,0 +1,166 @@
+[
+  {
+    "id": "sources1",
+    "answer": 3,
+    "roots": {
+      "a": "r1",
+      "b": "r1",
+      "c": "r1",
+      "d": "r2",
+      "e": "r3",
+      "f": "r4"
+    },
+    "required": [
+      "r1",
+      "r2",
+      "r3",
+      "r4"
+    ],
+    "objection": "f",
+    "trace": []
+  },
+  {
+    "id": "ordered1",
+    "answer": 17,
+    "roots": {
+      "a": "r1",
+      "b": "r1",
+      "c": "r1",
+      "d": "r2",
+      "e": "r3",
+      "f": "r4"
+    },
+    "required": [
+      "r1",
+      "r2",
+      "r3",
+      "r4"
+    ],
+    "objection": "f",
+    "trace": [
+      8,
+      10,
+      20,
+      17
+    ]
+  },
+  {
+    "id": "fragments1",
+    "answer": 12,
+    "roots": {
+      "a": "r1",
+      "b": "r1",
+      "c": "r1",
+      "d": "r2",
+      "e": "r3",
+      "f": "r4"
+    },
+    "required": [
+      "r1",
+      "r2",
+      "r3",
+      "r4"
+    ],
+    "objection": "f",
+    "trace": []
+  },
+  {
+    "id": "exploration1",
+    "answer": 24,
+    "roots": {
+      "a": "r1",
+      "b": "r1",
+      "c": "r1",
+      "d": "r2",
+      "e": "r3",
+      "f": "r4"
+    },
+    "required": [
+      "r4"
+    ],
+    "objection": "f",
+    "trace": []
+  },
+  {
+    "id": "sources2",
+    "answer": 2,
+    "roots": {
+      "a": "r1",
+      "b": "r1",
+      "c": "r1",
+      "d": "r2",
+      "e": "r3",
+      "f": "r4"
+    },
+    "required": [
+      "r1",
+      "r2",
+      "r3",
+      "r4"
+    ],
+    "objection": "f",
+    "trace": []
+  },
+  {
+    "id": "ordered2",
+    "answer": 15,
+    "roots": {
+      "a": "r1",
+      "b": "r1",
+      "c": "r1",
+      "d": "r2",
+      "e": "r3",
+      "f": "r4"
+    },
+    "required": [
+      "r1",
+      "r4",
+      "r3",
+      "r2"
+    ],
+    "objection": "f",
+    "trace": [
+      6,
+      4,
+      12,
+      15
+    ]
+  },
+  {
+    "id": "fragments2",
+    "answer": 13,
+    "roots": {
+      "a": "r1",
+      "b": "r1",
+      "c": "r1",
+      "d": "r2",
+      "e": "r3",
+      "f": "r4"
+    },
+    "required": [
+      "r1",
+      "r2",
+      "r3",
+      "r4"
+    ],
+    "objection": "f",
+    "trace": []
+  },
+  {
+    "id": "exploration2",
+    "answer": 35,
+    "roots": {
+      "a": "r1",
+      "b": "r1",
+      "c": "r1",
+      "d": "r2",
+      "e": "r3",
+      "f": "r4"
+    },
+    "required": [
+      "r4"
+    ],
+    "objection": "f",
+    "trace": []
+  }
+]
