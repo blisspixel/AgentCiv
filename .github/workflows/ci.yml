@@ -13,6 +13,8 @@ concurrency:
 permissions:
   contents: read
 
+# Rust caches are keyed by job, runner OS and architecture, the installed
+# rustc version, and the Cargo manifests and lock file.
 jobs:
   bulletin-edge:
     name: Agent website and local Cloudflare bulletin
@@ -24,6 +26,7 @@ jobs:
       - name: Install the current stable Rust toolchain
         shell: bash
         run: bash .github/scripts/install-rust-toolchain.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 'latest'
@@ -92,6 +95,7 @@ jobs:
       - name: Install the current stable Rust toolchain
         shell: bash
         run: bash .github/scripts/install-rust-toolchain.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.15'
@@ -196,8 +200,26 @@ jobs:
       - name: Install the current stable Rust toolchain
         shell: bash
         run: bash .github/scripts/install-rust-toolchain.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-targets: "false"
+          cache-bin: "false"
+      # A SHA-pinned install-action knows only the releases in its own manifest,
+      # so resolve the latest crates.io release at run time. A newer release
+      # falls back to `cargo install --locked`.
+      - name: Find the latest cargo-deny release on crates.io
+        id: cargo-deny
+        shell: bash
+        run: |
+          version="$(cargo search --color never --limit 10 cargo-deny | sed -n 's/^cargo-deny = "\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)".*/\1/p')"
+          if [ -z "$version" ]; then echo "latest cargo-deny release not found" >&2; exit 1; fi
+          echo "tool=cargo-deny@$version" >> "$GITHUB_OUTPUT"
       - name: Install the latest cargo-deny
-        run: cargo install cargo-deny --locked
+        uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
+        with:
+          tool: ${{ steps.cargo-deny.outputs.tool }}
+          checksum: true
+          fallback: cargo-install
       # Reads the RustSec advisory database at run time, so a newly published
       # advisory can fail an unchanged commit. Exceptions live in deny.toml.
       - name: Check the locked graph against RustSec advisories
@@ -209,16 +231,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the current stable Rust toolchain
-        shell: bash
-        run: bash .github/scripts/install-rust-toolchain.sh
+      - parallel:
+          - name: Install the current stable Rust toolchain
+            shell: bash
+            run: bash .github/scripts/install-rust-toolchain.sh
+          - name: Install native audio development headers for Desktop
+            run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: "false"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
-      - name: Install native audio development headers for Desktop
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      # A SHA-pinned install-action knows only the releases in its own manifest,
+      # so resolve the latest crates.io release at run time. A newer release
+      # falls back to `cargo install --locked`.
+      - name: Find the latest cargo-llvm-cov release on crates.io
+        id: cargo-llvm-cov
+        shell: bash
+        run: |
+          version="$(cargo search --color never --limit 10 cargo-llvm-cov | sed -n 's/^cargo-llvm-cov = "\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)".*/\1/p')"
+          if [ -z "$version" ]; then echo "latest cargo-llvm-cov release not found" >&2; exit 1; fi
+          echo "tool=cargo-llvm-cov@$version" >> "$GITHUB_OUTPUT"
       - name: Install the latest Rust coverage tool
-        run: cargo install cargo-llvm-cov --locked
+        uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
+        with:
+          tool: ${{ steps.cargo-llvm-cov.outputs.tool }}
+          checksum: true
+          fallback: cargo-install
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Lint and type check Rust
@@ -488,6 +528,7 @@ jobs:
       - name: Install the current stable Rust toolchain
         shell: bash
         run: bash .github/scripts/install-rust-toolchain.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Prepare native tools for the Python integration tests
         id: native
         run: cargo build --locked -p agentciv-host -p agentciv-reader -p agentciv-archive
@@ -528,13 +569,28 @@ jobs:
           persist-credentials: false
       - name: Give the checkout to the unprivileged user
         run: 'chown -R builder:builder "$GITHUB_WORKSPACE"'
-      - name: Build native tools with the current stable rustup toolchain
+      - name: Install the current stable rustup toolchain
         run: |
           runuser -u builder -- env HOME=/home/builder bash -euo pipefail -c '
             cd "$GITHUB_WORKSPACE"
             bash .github/scripts/install-rust-toolchain.sh
             rustup default stable
-            cargo --version
+            cargo --version'
+      # Cargo runs as the builder user, so cache that user's registry.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        env:
+          CARGO_HOME: /home/builder/.cargo
+        with:
+          cmd-format: "runuser -u builder -- env HOME=/home/builder {0}"
+          cache-bin: "false"
+      - name: Build native tools with the current stable rustup toolchain
+        run: |
+          # Restore runs as root; hand the restored files to the builder user.
+          for path in /home/builder/.cargo "$GITHUB_WORKSPACE/target"; do
+            if [ -e "$path" ]; then chown -R builder:builder "$path"; fi
+          done
+          runuser -u builder -- env HOME=/home/builder bash -euo pipefail -c '
+            cd "$GITHUB_WORKSPACE"
             cargo build --locked -p agentciv-host -p agentciv-reader -p agentciv-archive'
       - name: Type-check and test Python in a virtual environment
         env:
@@ -576,6 +632,7 @@ jobs:
       - name: Install the current stable Rust toolchain
         shell: bash
         run: bash .github/scripts/install-rust-toolchain.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
@@ -659,14 +716,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the current stable Rust toolchain
-        shell: bash
-        run: bash .github/scripts/install-rust-toolchain.sh
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: stable
-          check-latest: true
-          cache: false
+      - parallel:
+          - name: Install the current stable Rust toolchain
+            shell: bash
+            run: bash .github/scripts/install-rust-toolchain.sh
+          # These standard-library modules have no go.sum, so key the Go build
+          # cache on their go.mod files.
+          - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+            with:
+              go-version: stable
+              check-latest: true
+              cache: true
+              cache-dependency-path: |
+                examples/http-commons/go-smoke/go.mod
+                examples/mls-relay/go-smoke/go.mod
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
