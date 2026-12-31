@@ -946,6 +946,59 @@ class McpResearchReaderTests(unittest.TestCase):
         assert isinstance(parsed, dict)
         return parsed
 
+    def test_search_preserves_standalone_edition_numbers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_snapshot(root, include_questions=True, include_sources=True)
+            path = root / "research-sources.json"
+            doc = json.loads(path.read_text())
+            doc["sources"][0]["identifier"] = "arXiv:2601.00001v10"
+            doc["sources"][0]["primary_url"] = "https://arxiv.org/abs/2601.00001v10"
+            path.write_text(json.dumps(doc))
+            snapshot = reader.CatalogSnapshot.load(root)
+
+            def search(query: str, kind: str) -> list[dict[str, Any]]:
+                result = snapshot.search_catalog(
+                    query, kind=kind, lens=None, limit=10, cursor=None,
+                    as_of=date(2026, 12, 27), stale_after_days=90,
+                )
+                hits = result["matches"]
+                assert isinstance(hits, list)
+                return hits
+
+            for query in ("arXiv:2601.00001v1", "2601.00001v1", "arXiv:2601.00001v2",
+                          "arXiv:2602.00001v10", "arXiv:2601.00002v1", "2026-12-24-r3"):
+                with self.subTest(query=query):
+                    self.assertEqual(search(query, "all"), [])
+            for query, kind, basis in (
+                (" ARXIV:2601.00001V10 ", "source", "identifier"),
+                ("2601.00001v10", "source", "substring"),
+                ("2026-12-24-r1", "question", "substring"),
+                ("2026-12-24-r2", "question", "substring"),
+            ):
+                with self.subTest(query=query):
+                    hits = search(query, kind)
+                    self.assertEqual(len(hits), 1)
+                    self.assertEqual(hits[0]["match_basis"], {"kind": basis})
+            self.assertEqual(search("2601.00001v10", "question"), [])
+            self.assertTrue(search("correction", "question"))
+
+    def test_search_ambiguous_alias_waits_for_a_qualified_query(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_snapshot(root, include_questions=True)
+            snapshot = reader.CatalogSnapshot.load(root)
+            for query in ("Q08", " q08 "):
+                result = snapshot.search_catalog(
+                    query, kind="question", lens=None, limit=1, cursor=None,
+                    as_of=date(2026, 12, 27), stale_after_days=90,
+                )
+                self.assertEqual(result.get("status"), "clarification_required")
+                self.assertEqual(result["matches"], [])
+                self.assertEqual(result["total_matches"], 0)
+                self.assertIsNone(result["next_cursor"])
+                self.assertIn("lookup_record", str(result["note"]))
+
     def test_source_edition_requires_an_exact_identifier_and_matching_link(self) -> None:
         edition = "arXiv:2601.00001v1"
         for suffix in ("v1", "", "v2", "v10"):

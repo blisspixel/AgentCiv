@@ -77,6 +77,9 @@ MCP_RESOURCE_NOT_FOUND = -32002
 _WORD_RE = re.compile(r"[a-z0-9]+")
 # Same qualified series as website/research-search.js. Mixed prose stays lexical.
 _QUALIFIED_SEARCH_RE = re.compile(r"(?:aciv|dossier|methods|working-paper|card|issue|study):\S*")
+# A single numbered edition is a reference, even when it occurs in a
+# dossier rather than as the identifier of a reviewed source.
+_EDITION_QUERY_RE = re.compile(r"(?:arxiv:)?[0-9]{4}\.[0-9]{4,5}v[0-9]+|[0-9]{4}-[0-9]{2}-[0-9]{2}-r[0-9]+")
 _RAW_SAFE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,127}$")
 _UNSAFE_SCHEME_RE = re.compile(r"^(?:file|https?|ftp|data|javascript):", re.IGNORECASE)
 _SEARCHABLE_KINDS = frozenset(
@@ -2240,7 +2243,9 @@ class CatalogSnapshot:
         resolved_lens = self._resolve_lens_filter(lens) if lens and lens.strip() else None
         tokens = list(dict.fromkeys(_WORD_RE.findall(q_clean.lower())))
         q_lower = q_clean.lower()
-        qualified = _QUALIFIED_SEARCH_RE.fullmatch(q_lower) is not None
+        ambiguous = q_lower in self.ambiguous_aliases
+        qualified = ambiguous or _QUALIFIED_SEARCH_RE.fullmatch(q_lower) is not None
+        edition = re.compile(r"\b" + re.escape(q_lower) + r"\b") if _EDITION_QUERY_RE.fullmatch(q_lower) else None
         target = self._qualified_search_item(q_lower) if qualified else None
         scored: list[tuple[int, CatalogItem]] = []
         for item in self.searchable:
@@ -2252,6 +2257,9 @@ class CatalogSnapshot:
             if qualified:
                 if item is target:
                     scored.append((20, item))
+                continue
+            # Do not turn a missing version into a partial lead, or v10 into v1.
+            if edition is not None and (q_lower not in item.search_blob or not edition.search(item.search_blob)):
                 continue
             title_lower = item.title.lower()
             desc_lower = item.description.lower()
@@ -2307,6 +2315,9 @@ class CatalogSnapshot:
                 f"Indexed snapshot contains catalog data dated {self.oldest_updated} "
                 f"({oldest_age} days old; threshold {stale_after_days} days as of {as_of.isoformat()})."
             )
+        if ambiguous:
+            payload["status"] = "clarification_required"
+            payload["note"] = "Use lookup_record to inspect the candidate series before searching by qualified ID."
         missing_for_filter: str | None = None
         if kind == "question" and self.questions_doc is None:
             missing_for_filter = "research-questions.json"
