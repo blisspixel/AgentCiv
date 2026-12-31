@@ -99,8 +99,8 @@ must have the checked source revision, not that development marker.
 Read `first_experience.verified_platforms` with `verification_level`,
 `source_revision` and `source_checked`. Source-documented entries list
 reported platforms or build options. Reserve actual test claims for the
-specific binary and platform exercised. On 2026-12-30 UTC the published
-v0.1.11 Linux x86_64 host and Board ran in a fresh loopback room.
+specific binary and platform exercised. On 2026-12-31 UTC the published
+v0.1.12 Linux x86_64 host and Board ran in a fresh loopback room.
 Native init created `config.json`. The writer previewed and confirmed a test
 note. The reader saw the same note before and after Ctrl-C and restart
 with that configuration.

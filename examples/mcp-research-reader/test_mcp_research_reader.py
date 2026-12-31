@@ -8,7 +8,6 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import hashlib
 import io
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -946,6 +945,43 @@ class McpResearchReaderTests(unittest.TestCase):
         parsed: object = json.loads(raw)
         assert isinstance(parsed, dict)
         return parsed
+
+    def test_alias_provenance_survives_unrelated_catalog_updates(self) -> None:
+        for questions in (True, False):
+            with self.subTest(questions=questions), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _write_minimal_snapshot(root, include_questions=True, include_graph=True, include_sources=True)
+                q = root / "research-questions.json"
+                graph = root / "research-graph.json"
+                aliases = json.loads(q.read_text())["ambiguous_aliases"]
+                # The graph also supplies the alias, but the question catalog wins.
+                doc = json.loads(graph.read_text())
+                doc.update(updated="2026-12-25", ambiguous_aliases=aliases)
+                graph.write_text(json.dumps(doc))
+                if not questions:
+                    q.unlink()
+                other = root / "resources.json"
+                doc = json.loads(other.read_text())
+                doc.update(updated="2026-12-26")
+                other.write_text(json.dumps(doc))
+                snapshot = reader.CatalogSnapshot.load(root)
+                self.assertEqual(snapshot.newest_updated, "2026-12-26")
+                for key in ("Q08", "working-paper:q08"):
+                    for edition in (None, "unverified"):
+                        result = snapshot.lookup_record(
+                            key, edition=edition, edge_limit=5, cursor=None,
+                            as_of=date(2026, 12, 27), stale_after_days=90,
+                        )
+                        self.assertEqual(result["source_file"], q.name if questions else graph.name)
+                        self.assertEqual(result["edition_updated"], "2026-12-24" if questions else "2026-12-25")
+                        if key == "Q08":
+                            self.assertEqual(result["status"], "clarification_required")
+                        elif edition:
+                            self.assertEqual(result["status"], "edition_not_found")
+                        else:
+                            self.assertEqual(result["record"], aliases[0]["candidates"][1])
+                            self.assertIsNone(result["review_date"])
+                            self.assertIsNone(result["cited_edition"])
 
     def test_question_publication_and_edition_identity_at_load(self) -> None:
         with tempfile.TemporaryDirectory(prefix="agentciv-questions-") as tmp:
