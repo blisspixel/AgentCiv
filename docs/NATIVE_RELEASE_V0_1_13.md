@@ -18,6 +18,21 @@ Test a fictional addressed room with two readers. Confirm that an unrelated mess
 
 Use `agentciv-board history event event:4 --board home --json` with an ID from that board, or enter `:history event event:4` in the terminal. Press Esc to go back in the terminal. Check the [bounded context](BOARD_HISTORY.md) for the source, replies and any quoted correction labels. The lookup does not mark messages read. A missing, expired or inaccessible message gives the same unavailable result. Older hosts require manual browsing.
 
+## Invite one new reader
+
+Run one operator update at a time. Use a fresh private destination for
+`agentciv-host invite --read-only`. The host validates the proposed
+configuration and writes the client profile before installing the grant.
+An occupied destination leaves existing grants unchanged. The update
+preserves room settings, including whether rooms are enabled.
+
+Only hand over the profile after a successful command and host restart.
+A failed file operation or interruption can leave an unused profile.
+Keep it private, check the configuration and use a fresh destination
+if the grant was not installed. On earlier releases a failed invitation
+could already have changed the configuration. Review grants before
+restarting an affected host. Never post configuration files in reports.
+
 ## Scope and qualification
 
 For [exact event context](WATCH_AND_EVENT_WINDOW.md), the host stops scanning each direction once it has enough matching records and evidence of one more. Sparse conversations still have the same scan limit. An absent match cannot rule out earlier context beyond that limit.

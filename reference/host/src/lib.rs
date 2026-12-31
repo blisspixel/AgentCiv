@@ -269,7 +269,11 @@ fn planned_ending_from(
 pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
     let text = fs::read_to_string(path)
         .map_err(|_| HostError::Config("configuration file could not be read".to_owned()))?;
-    let file: ConfigFile = serde_json::from_str(&text)
+    parse_config(&text)
+}
+
+fn parse_config(text: &str) -> Result<HostConfig, HostError> {
+    let file: ConfigFile = serde_json::from_str(text)
         .map_err(|_| HostError::Config("configuration file is not valid JSON".to_owned()))?;
     let planned_ending = planned_ending_from(file.planned_ending.as_ref())?;
     let listen = file

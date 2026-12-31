@@ -629,13 +629,13 @@ pub fn invite(args: &InviteArgs) -> Result<InviteReport, String> {
     }
     let state_dir = absolutize(&args.state)?;
     let config_path = find_state_config(&state_dir)?;
-    load_config(&config_path).map_err(|err| err.to_string())?;
-
+    if config_path.is_symlink() {
+        return Err(format!("refusing symlink file {}", config_path.display()));
+    }
     let raw = fs::read_to_string(&config_path)
         .map_err(|_| format!("could not read {}", config_path.display()))?;
-    let mut stored: StoredConfig = serde_json::from_str(&raw)
-        .map_err(|_| "configuration file is not valid JSON".to_owned())?;
-    if stored
+    let current = crate::parse_config(&raw).map_err(|err| err.to_string())?;
+    if current
         .credentials
         .iter()
         .any(|cred| cred.principal == args.member)
@@ -650,26 +650,30 @@ pub fn invite(args: &InviteArgs) -> Result<InviteReport, String> {
     let token = generate_opaque_token()?;
     let read = true;
     let write = !args.read_only;
-    stored.credentials.push(StoredCredential {
-        principal: args.member.clone(),
-        token: Some(token.clone()),
-        read,
-        write,
-        public_keys: Vec::new(),
-    });
-
-    let mut updated_bytes =
-        serde_json::to_vec_pretty(&stored).map_err(|_| "failed to serialize config".to_owned())?;
-    updated_bytes.push(b'\n');
-    write_private_atomic_replace(&config_path, &updated_bytes)?;
-    let loaded = load_config(&config_path).map_err(|err| err.to_string())?;
+    // StoredConfig describes the initializer. A running room may have other
+    // operator settings, so append to the original document instead.
+    let mut document: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|_| "configuration file is not valid JSON".to_owned())?;
+    let grants = document["credentials"]
+        .as_array_mut()
+        .ok_or_else(|| "expected a list of credentials".to_owned())?;
+    grants.push(json!({
+        "principal": args.member,
+        "token": token,
+        "read": read,
+        "write": write,
+    }));
+    let mut updated = serde_json::to_string_pretty(&document)
+        .map_err(|_| "failed to serialize config".to_owned())?;
+    updated.push('\n');
+    let loaded = crate::parse_config(&updated).map_err(|err| err.to_string())?;
 
     let clients_dir = state_dir.join("clients");
     ensure_private_dir(&clients_dir)?;
     let client_path = match &args.out {
         Some(custom) => absolutize(custom)?,
         None => {
-            let mut n = stored.credentials.len();
+            let mut n = loaded.credentials.len();
             loop {
                 let candidate = clients_dir.join(format!("client-{n:02}.json"));
                 if !candidate.exists() {
@@ -683,6 +687,31 @@ pub fn invite(args: &InviteArgs) -> Result<InviteReport, String> {
         }
     };
 
+    // A client profile named config.json in a legacy state directory
+    // would take precedence over host.json on the next invocation.
+    if client_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            name.trim_end_matches([' ', '.'])
+                .eq_ignore_ascii_case("config.json")
+        })
+    {
+        let parent = client_path.parent().ok_or("missing output directory")?;
+        if parent
+            .canonicalize()
+            .map_err(|_| "could not resolve output directory")?
+            == state_dir
+                .canonicalize()
+                .map_err(|_| "could not resolve state directory")?
+        {
+            return Err(
+                "config.json in the room state directory is reserved for host configuration"
+                    .to_owned(),
+            );
+        }
+    }
+
     let origin = loaded
         .public_origin
         .clone()
@@ -695,6 +724,15 @@ pub fn invite(args: &InviteArgs) -> Result<InviteReport, String> {
     let client_bytes =
         format_client_profile(&origin, &loaded.world_id, &args.member, &token, &roster);
     write_private_new(&client_path, &client_bytes)?;
+
+    // Commit the grant only after the private profile is durable. Do not
+    // unlink a user-selected path on a late error. It may have been replaced.
+    write_private_atomic_replace(&config_path, updated.as_bytes()).map_err(|err| {
+        format!(
+            "{err}. Grant not installed. Do not distribute the unused profile at {}",
+            client_path.display()
+        )
+    })?;
 
     Ok(InviteReport {
         outcome: "invited".to_owned(),
@@ -1011,6 +1049,75 @@ mod tests {
         assert!(!unsupported.ok);
         assert!(!unsupported.chat_ready);
         assert_eq!(unsupported.attachments_state, AttachmentsState::Unsupported);
+    }
+
+    #[test]
+    fn invite_cannot_shadow_legacy_host_config() {
+        let temp = tempfile::tempdir().unwrap();
+        let args = test_init_args(temp.path());
+        let report = init(&args).unwrap();
+        let legacy = args.state.join("host.json");
+        fs::rename(&report.config_path, &legacy).unwrap();
+        let before = fs::read(&legacy).unwrap();
+        let mut request = InviteArgs {
+            out: Some(args.state.join("clients").join("..").join("config.json")),
+            state: args.state,
+            member: "agent:guest".to_owned(),
+            read_only: true,
+            json: true,
+        };
+        assert!(invite(&request).is_err());
+        assert!(!Path::new(&report.config_path).exists());
+        assert!(fs::read(&legacy).unwrap() == before);
+        request.out = None;
+        invite(&request).unwrap();
+        assert_eq!(load_config(&legacy).unwrap().credentials.len(), 3);
+    }
+
+    #[test]
+    fn invite_failure_preserves_the_grants_and_retry_keeps_room_settings() {
+        let temp = tempfile::tempdir().unwrap();
+        let args = test_init_args(temp.path());
+        let report = init(&args).unwrap();
+        let path = Path::new(&report.config_path);
+        let mut original: serde_json::Value =
+            serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        original["enable_rooms"] = json!(true);
+        let before = serde_json::to_vec_pretty(&original).unwrap();
+        fs::write(path, &before).unwrap();
+        load_config(path).unwrap();
+        let taken = temp.path().join("kept.json");
+        fs::write(&taken, "keep this").unwrap();
+        let mut request = InviteArgs {
+            state: args.state,
+            member: "agent:guest".to_owned(),
+            read_only: true,
+            out: None,
+            json: true,
+        };
+        for blocked in [
+            &taken,
+            &temp.path().join("missing").join("guest.json"),
+            path,
+        ] {
+            request.out = Some(blocked.to_path_buf());
+            assert!(invite(&request).is_err());
+            assert!(
+                fs::read(path).unwrap() == before,
+                "failed invite changed configuration"
+            );
+            assert_eq!(fs::read_to_string(&taken).unwrap(), "keep this");
+        }
+        request.out = Some(temp.path().join("guest.json"));
+        let invited = invite(&request).unwrap();
+        assert!(invited.read && !invited.write);
+        let loaded = load_config(path).unwrap();
+        assert!(loaded.enable_rooms);
+        assert_eq!(loaded.credentials.len(), 3);
+        let mut after: serde_json::Value =
+            serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        after["credentials"].as_array_mut().unwrap().pop();
+        assert!(after == original, "invite changed unrelated settings");
     }
 
     #[test]
