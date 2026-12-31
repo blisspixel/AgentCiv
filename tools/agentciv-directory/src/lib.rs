@@ -527,18 +527,18 @@ pub fn parse(bytes: &[u8]) -> Result<Directory, String> {
             ));
         }
         if let Some(fe) = &entry.first_experience {
-            validate_first_experience(&entry.id, &entry.source_url, updated_day, fe)?;
+            validate_first_experience(entry, updated_day, fe)?;
         }
     }
     Ok(directory)
 }
 
 fn validate_first_experience(
-    id: &str,
-    entry_source_url: &str,
+    entry: &Listing,
     updated_day: i64,
     fe: &FirstExperience,
 ) -> Result<(), String> {
+    let id = &entry.id;
     let checked_day = days_since_epoch(&fe.source_checked).ok_or_else(|| {
         format!("{id}: first_experience.source_checked must be a real YYYY-MM-DD calendar date")
     })?;
@@ -578,16 +578,33 @@ fn validate_first_experience(
             ));
         }
         https_url(&preview.source_url)?;
-        let entry_host = Url::parse(entry_source_url)
-            .map_err(|_| format!("{id}: invalid source_url"))?
-            .host_str()
-            .map(str::to_ascii_lowercase);
+        let source =
+            Url::parse(&entry.source_url).map_err(|_| format!("{id}: invalid source_url"))?;
         let preview_parsed = Url::parse(&preview.source_url)
             .map_err(|_| format!("{id}: invalid preview source_url"))?;
-        let preview_host = preview_parsed.host_str().map(str::to_ascii_lowercase);
-        if entry_host.is_none() || entry_host != preview_host {
+        // A shared repository host alone cannot identify the reviewed work.
+        if preview.source_url != entry.guide_url
+            || source.origin() != preview_parsed.origin()
+            || (source.host_str() == Some("github.com")
+                && !preview_parsed
+                    .path()
+                    .starts_with(&format!("{}/", source.path().trim_end_matches('/'))))
+        {
             return Err(format!(
-                "{id}: first_experience.preview.source_url must share the repository host of source_url"
+                "{id}: review first_experience.preview.source_url against the source and guide"
+            ));
+        }
+        let version = fe
+            .source_revision
+            .strip_suffix(')')
+            .and_then(|revision| revision.rsplit_once(" (commit "))
+            .filter(|(_, commit)| {
+                !commit.is_empty() && commit.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+            .map_or(fe.source_revision.as_str(), |(version, _)| version);
+        if preview.source_version != version {
+            return Err(format!(
+                "{id}: review first_experience.preview.source_version against source_revision"
             ));
         }
         let lower_path = preview_parsed.path().to_ascii_lowercase();
