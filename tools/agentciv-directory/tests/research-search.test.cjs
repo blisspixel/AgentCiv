@@ -372,3 +372,58 @@ test('Back restores the trigger once even if hashchange arrives after focus move
   assert.ok(get('rs-results').children[0].children.includes(trigger));
   assert.ok(!trigger.focused && !get('rs-status').focused);
 });
+
+test('all catalog studies retain outcomes, limitations and authorization in search', () => {
+  const {studies} = require('../../../website/dist/research-studies.json');
+  const expected = studies.map(study => [
+    study.id, study.title, study.execution_state, study.authorization_state,
+    study.observed_or_expected_outcome, study.remaining_uncertainty
+  ]);
+  const actual = [];
+  const fixture = {...index, page_size: 3};
+  for (let page = 1; page <= Math.max(1, index.records.length); page++) {
+    const result = search(fixture, new URLSearchParams('kind=study&sort=id&page=' + page));
+    for (const record of result.records) {
+      actual.push([record.id, record.title, record.state, record.details.authorization,
+        record.summary, record.details.limit]);
+    }
+    if (page === result.pages) break;
+  }
+  assert.equal(new Set(studies.map(study => study.id)).size, studies.length);
+  assert.deepEqual(actual, expected.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+});
+
+test('independent fictional register separates absent, relabelled and stale study results', () => {
+  const {experiment, compare} = require('../../../examples/research-graph/register-audit.cjs');
+  const report = experiment();
+  assert.deepEqual(report, experiment());
+  const {complete, omitNull, omitAdverse, relabelNull, staleEdition, staleNotice, exactNotice} = report;
+  const groups = Object.values(complete.strata).flatMap(group => Object.values(group));
+  const stages = ['registered', 'commenced', 'completed', 'written', 'reviewed', 'eligible', 'visible'];
+  assert.deepEqual(stages.map(stage => groups.reduce((sum, group) => sum + group[stage], 0)),
+    [14, 13, 12, 11, 9, 8, 8]);
+  for (const stratum of Object.values(complete.strata)) {
+    for (const outcome of ['positive', 'null', 'adverse', 'inconclusive']) {
+      assert.equal(stratum[outcome].exact, 1);
+    }
+  }
+  assert.equal(complete.strata.A.null.reviewed, 2);
+  assert.equal(complete.strata.A.failed.completed, 0);
+  assert.equal(complete.strata.B.not_run.commenced, 0);
+  const full = {eligible: 8, visible: 8, missing: 0, wrongEdition: 0, relabelled: 0, exact: 8, flagged: 0};
+  const gap = {...full, visible: 7, missing: 1, exact: 7};
+  assert.deepEqual(complete.totals, full);
+  assert.deepEqual(omitNull.totals, gap);
+  assert.deepEqual(omitAdverse.totals, gap);
+  assert.equal(omitNull.strata.A.null.missing, 1);
+  assert.equal(omitAdverse.strata.A.adverse.missing, 1);
+  assert.deepEqual(relabelNull.totals, {...full, exact: 7, relabelled: 1});
+  assert.equal(relabelNull.strata.A.null.relabelled, 1);
+  assert.deepEqual(staleEdition.totals, {...full, exact: 7, wrongEdition: 1});
+  assert.deepEqual(staleNotice, omitNull);
+  assert.deepEqual(exactNotice.totals, {...gap, flagged: 1});
+  for (const id of ['f09', 'f10', 'f11', 'f12', 'f13', 'f14', 'unknown']) {
+    assert.throws(() => compare([[id, 'null']]), /^Error: Unexpected or duplicate projection$/);
+  }
+  assert.throws(() => compare([['f01', 'null'], ['f01', 'null']]), /duplicate projection/);
+});
