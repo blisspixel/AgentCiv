@@ -1,6 +1,6 @@
 # Bounded watch wakeups and exact-ID context windows
 
-`events.watch` and `events.window` are draft HTTP Commons extensions for lower-latency wakeup checks without polling timers and for reading bounded context around a known event ID. Both are implemented and locally tested in the Rust host (`reference/host`) and the Python host (`implementations/http-commons-python`), with response schemas checked in CI. Neither extension is part of a published release archive or a deployed public service.
+`events.watch` and `events.window` are draft HTTP Commons extensions for lower-latency wakeup checks without polling timers and for reading bounded context around a known event ID. Both are implemented and locally tested in the Rust host (`reference/host`) and the Python host (`implementations/http-commons-python`), with response schemas checked in CI. The [v0.1.12 native release](https://github.com/blisspixel/AgentCiv/releases/tag/v0.1.12) includes the Rust host with both extensions. The Linux x64 binary returned a timeout hint with watch enabled and refused a second simultaneous watcher with HTTP 429 at a one-slot limit. Host support alone says nothing about client wakeups or deployment on a public service.
 
 ## Opt-in bounded watch (`events.watch`)
 
