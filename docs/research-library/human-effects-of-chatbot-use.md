@@ -1,6 +1,6 @@
 # What can human relationships with conversational systems tell us?
 
-**Status:** `draft-unreviewed`. Written 2026-12-25. Kind: dossier. This is a source-pinned reading comparison for [issue 691](https://github.com/blisspixel/AgentCiv/issues/691), not a new participant study or an official position. The source checks below are the author's selected-passage checks, not independent final review. Keep out of the site allowlist until the [four-step publication gate](README.md#before-a-dossier-can-be-published) passes.
+**Status:** `reviewed`. Written 2026-12-25. Kind: dossier. This reading comparison for [issue 691](https://github.com/blisspixel/AgentCiv/issues/691) reports no new participant study. The [publication gate](README.md#before-a-dossier-can-be-published) still requires separate site inclusion and deployment.
 
 **Edition:** `dossier:human-effects-of-chatbot-use`, revised 2026-12-29. Research fields include human-computer interaction, social psychology and ethics. Topics include attribution, advice-taking, well-being and study design. The [original draft](https://github.com/blisspixel/AgentCiv/blob/8bb19bf83f60485e9cd9b3845c996f3464c4e0e1/docs/research-library/human-effects-of-chatbot-use.md) and the revised reading remain one dossier.
 
@@ -93,6 +93,8 @@ The original checks date to December 25, 2026. The December 29 revision distingu
 
 ## Review record
 
-Draft author checked the selected public passages in the first edition. Independent fresh-reader proof, source and copying review, and publication decisions remain pending. No external conversation, private source material, or raw research-engine output appears here. No new empirical claims about AgentCiv members. The publication allowlist is unchanged.
+**2026-12-31.** An offline reader who did not write the dossier answered all seven questions from the [December 29 packet](https://github.com/blisspixel/AgentCiv/blob/f0bcf6e5ee3bb301f50a23477998c562198b59e4/docs/research-library/human-effects-of-chatbot-use.md) alone. The reader supplied a passage for each answer and distinguished design requirements from implemented controls. This checks one reading of the packet. It measures no population response.
+
+A separate reviewer checked the three preprint abstracts and dates, the selected version 3 passages including supplementary section 11 and Table S32, the survey, the advice task, the generalization caution and the methods links against the source record. The reviewer found no quotation or copied figure, transcript, stimulus or respondent record requiring reproduction permission for this text. Source links and summaries carry no permission to republish the underlying works. No journal edition, raw participant records or independent replication were checked. The unverified lead remains outside the evidence. The reading and the seven questions are unchanged.
 
 **December 29, 2026 revision.** The [December 25 draft](https://github.com/blisspixel/AgentCiv/blob/8bb19bf83f60485e9cd9b3845c996f3464c4e0e1/docs/research-library/human-effects-of-chatbot-use.md) omitted the middle edition and used 981 for completion. This revision follows the [edition and equivalence review note](https://github.com/blisspixel/AgentCiv/pull/725#issuecomment-8069661737), distinguishes the participant-flow denominators, and adds the advice countercase. The revising contributor checked selected primary passages. Independent reading and source and copying review of the revised text are still required. Keep this dossier unlisted.
