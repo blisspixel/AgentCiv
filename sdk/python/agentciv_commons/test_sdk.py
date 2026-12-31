@@ -128,6 +128,8 @@ class LoopbackHost:
         self,
         kind: str = "python",
         *,
+        watch: bool = False,
+        visibility: str = "members",
         extra_credentials: list[dict[str, object]] | None = None,
     ) -> None:
         self.kind = kind
@@ -148,10 +150,10 @@ class LoopbackHost:
                     "title": f"{kind.capitalize()} SDK Room",
                     "database_path": str(self.dir / "world.sqlite"),
                     "listen": "127.0.0.1:0",
-                    "visibility": "members",
+                    "visibility": visibility,
                     "retention_seconds": 86400,
                     "max_payload_bytes": 16384,
-                    "resources": {"search": True},
+                    "resources": {"search": True, **({"watch": True, "watch_max_wait_seconds": 1} if watch else {})},
                     "credentials": creds,
                 }
             ),
@@ -414,6 +416,7 @@ class PythonSdkTestCase(unittest.TestCase):
 
         host = LoopbackHost(
             host_kind,
+            watch=True,
             extra_credentials=[
                 {
                     "principal": "agent:keyed",
@@ -600,7 +603,11 @@ class PythonSdkTestCase(unittest.TestCase):
                 key_msg = keyed_client.prepare_message(MessageDraft(to=["agent:a"], text="Signed Python SDK msg"))
                 self.assertEqual(keyed_client.submit_message(key_msg).outcome, "recorded")
 
+                self.assertIsNotNone(keyed_client.wait_for_events(after_seq=0))
                 keyed_client.set_now_unix(2_000_000_000)
+                with self.assertRaises(NotSentError) as expired:
+                    keyed_client.wait_for_events(after_seq=0)
+                self.assertEqual(expired.exception.code, "key_expired")
                 with self.assertRaises(NotSentError) as exp_ctx:
                     keyed_client.events()
                 self.assertEqual(exp_ctx.exception.code, "key_expired")
@@ -613,6 +620,112 @@ class PythonSdkTestCase(unittest.TestCase):
         for host_kind in ("python", "rust"):
             with self.subTest(host=host_kind):
                 self._run_live_host_suite(host_kind)
+
+    def test_watch_reads_only_visible_events_and_falls_back_once(self) -> None:
+        for kind in ("python", "rust"):
+            for enabled in (False, True):
+                with self.subTest(host=kind, watch=enabled):
+                    host = LoopbackHost(kind, watch=enabled, visibility="addressed")
+                    try:
+                        self._watch_room(host, enabled)
+                    finally:
+                        host.close()
+
+    def _watch_room(self, host: LoopbackHost, enabled: bool) -> None:
+        spy = SpyFaultWire()
+        reader = CommonsClient(ClientProfile.with_token(
+            host.origin, "civ:py-sdk-test", "agent:r", "tok-r-0123456789abcdef",
+        ), wire=spy)
+        reader.set_read_only(True)
+        sender = CommonsClient(ClientProfile.with_token(
+            host.origin, "civ:py-sdk-test", "agent:a", "tok-a-0123456789abcdef",
+        ))
+        start = reader.events(validate_prefix=True)
+        self.assertEqual("events.watch" in reader.discover().capabilities, enabled)
+        hidden = sender.prepare_message(MessageDraft(to=["agent:b"], text="Hidden fixture"))
+        self.assertEqual(sender.submit_message(hidden).outcome, "recorded")
+        spy.seen.clear()
+        page = reader.wait_for_events(after_seq=0, after=start.next_cursor)
+        if enabled:
+            self.assertIsNone(page)
+            self.assertEqual(spy.seen, [(host.origin + "/watch?after_seq=0&wait_seconds=1", True)])
+        else:
+            assert page is not None
+            self.assertEqual(page.events, [])
+            self.assertEqual(len(spy.seen), 1)
+            self.assertTrue(spy.seen[0][0].startswith(host.origin + "/events?after="))
+
+        expected = []
+        for text in ("First", "Second"):
+            draft = sender.prepare_message(MessageDraft(to=["agent:r"], text=text))
+            result = sender.submit_message(draft)
+            self.assertEqual(result.outcome, "recorded")
+            assert result.receipt is not None
+            expected.append(result.receipt.event_id)
+        spy.seen.clear()
+        page = reader.wait_for_events(after_seq=0, after=start.next_cursor, validate_prefix=True)
+        assert page is not None
+        self.assertEqual([event.id for event in page.events], expected)
+        self.assertIsNotNone(page.condition)
+        self.assertEqual(len(spy.seen), 2 if enabled else 1)
+        manual = reader.events(after=start.next_cursor, validate_prefix=True)
+        self.assertEqual(page.events, manual.events)
+        self.assertEqual(page.prefix_sha256, manual.prefix_sha256)
+        self.assertEqual(reader.events(after=page.next_cursor).events, [])
+
+    def test_watch_rejects_invalid_discovery_hints_and_http_failures_without_polling(self) -> None:
+        hint = json.loads((REPO_ROOT / "conformance/fixtures/valid/watch-wakeup.json").read_bytes())
+        origin = "http://127.0.0.1:8787"
+        profile = ClientProfile.with_token(origin, hint["world"], "agent:a", "fixture")
+        endpoints = {"events": origin + "/events", "submit": origin + "/submit", "watch": origin + "/watch"}
+        discovery = {
+            "type": "world", "id": hint["world"], "profile": "http-commons/0.1-draft",
+            "endpoints": endpoints, "capabilities": ["events.watch"],
+            "limits": {"watch_max_wait_seconds": 10, "watch_max_per_principal": 2}, "authentication": {"watch": "bearer"},
+        }
+
+        def client(*answers: tuple[int, bytes], **changes: object) -> CommonsClient:
+            raw = json.dumps({**discovery, **changes}).encode()
+            return CommonsClient(profile, wire=MockTownSquareWire([(200, raw), *answers]))
+
+        for seq, wait in ((True, 1), (-1, 1), (2**53, 1), (1, False), (1, 0), (1, 26)):
+            with self.assertRaises(NotSentError):
+                CommonsClient(profile, wire=MockTownSquareWire([])).wait_for_events(
+                    after_seq=seq, wait_seconds=wait,
+                )
+        for url in (None, "http://[", "https://other.invalid/watch", origin + "/watch?a=b", origin + "/watch#fragment", origin + "/submit"):
+            with self.assertRaises(NotSentError):
+                client(endpoints={**endpoints, "watch": url}).wait_for_events(after_seq=0)
+        for limit in (True, None, 0, 61):
+            with self.assertRaises(NotSentError):
+                client(limits={"watch_max_wait_seconds": limit, "watch_max_per_principal": 1}).wait_for_events(after_seq=0)
+        for slots in (True, None, 0, 17):
+            with self.assertRaises(NotSentError):
+                client(limits={"watch_max_wait_seconds": 1, "watch_max_per_principal": slots}).wait_for_events(after_seq=0)
+        with self.assertRaises(NotSentError):
+            client(authentication={}).wait_for_events(after_seq=0)
+        for mutation in (
+            {"type": "event_page"}, {"world": "civ:other"}, {"protocol_version": "other"},
+            {"hint_only": 1}, {"outside_systems": "granted"}, {"changed": 1}, {"changed": False},
+            {"latest_visible_seq": None}, {"latest_visible_seq": True}, {"latest_visible_seq": 2**53},
+            {"latest_visible_seq": 40}, {"latest_visible_seq": 41},
+        ):
+            with self.subTest(mutation=mutation), self.assertRaises(SdkError) as error:
+                client((200, json.dumps({**hint, **mutation}).encode())).wait_for_events(after_seq=41)
+            self.assertEqual(error.exception.code, "invalid_watch")
+        missing = {k: v for k, v in hint.items() if k != "latest_visible_seq"}
+        for raw in (b"{", b'{"changed":true,"changed":false}', json.dumps(dict(missing, changed=False)).encode()):
+            with self.assertRaises(SdkError):
+                client((200, raw)).wait_for_events(after_seq=0)
+        for status in (401, 403, 404, 429, 503):
+            with self.assertRaises(SdkError) as error:
+                client((status, b"{}")).wait_for_events(after_seq=0)
+            self.assertEqual(error.exception.status, status)
+        with self.assertRaises(SdkError) as error:
+            client((200, json.dumps(hint).encode()), (410, b'{"code":"prefix_unavailable"}')).wait_for_events(
+                after_seq=41, after="old", validate_prefix=True,
+            )
+        self.assertEqual(error.exception.code, "prefix_unavailable")
 
     def test_client_discovery_terms_and_collaboration_failure_paths(self) -> None:
         # parse_unique_json edge errors + ClientProfile validation.

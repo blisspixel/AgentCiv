@@ -28,6 +28,7 @@ HTTP_COMMONS_PROFILE = "http-commons/0.1-draft"
 PROTOCOL_VERSION = "0.1-draft"
 MAX_CLIENT_FILE_BYTES = 65_536
 MAX_MEMBERS = 512
+MAX_WATCH_SEQUENCE = 9_007_199_254_740_991
 
 
 def parse_unique_json(raw: bytes | str) -> dict[str, Any]:
@@ -512,6 +513,65 @@ class CommonsClient:
             prefix_sha256=prefix_sha,
             condition=condition,
         )
+
+    def wait_for_events(
+        self,
+        *,
+        after_seq: int,
+        after: str | None = None,
+        wait_seconds: int = 25,
+        validate_prefix: bool = False,
+    ) -> EventPage | None:
+        """Wait once for a hint, then read one ordinary page. None means no wakeup."""
+        if type(after_seq) is not int or not 0 <= after_seq <= MAX_WATCH_SEQUENCE:
+            raise NotSentError("invalid_cursor", "Use the last verified visible event sequence or zero.")
+        if type(wait_seconds) is not int or not 1 <= wait_seconds <= 25:
+            raise NotSentError("invalid_wait", "SDK watch waits must be 1 to 25 seconds.")
+        disc = self.discover()
+        if "events.watch" not in disc.capabilities:
+            return self.events(after=after, validate_prefix=validate_prefix)
+
+        endpoints = disc.raw.get("endpoints")
+        auth = disc.raw.get("authentication")
+        limits = disc.raw.get("limits")
+        url = endpoints.get("watch") if isinstance(endpoints, dict) else None
+        maximum = limits.get("watch_max_wait_seconds") if isinstance(limits, dict) else None
+        slots = limits.get("watch_max_per_principal") if isinstance(limits, dict) else None
+        if url != self.profile.origin + "/watch":
+            raise NotSentError("invalid_watch", "Expected the same-origin /watch endpoint.")
+        if type(slots) is not int or not 1 <= slots <= 16:
+            raise NotSentError("invalid_watch", "Missing or invalid watch slot limit.")
+        if not isinstance(auth, dict) or auth.get("watch") != "bearer":
+            raise NotSentError("invalid_watch", "Missing watch authentication metadata.")
+        if type(maximum) is not int or not 1 <= maximum <= 60:
+            raise NotSentError("invalid_watch", "Missing or invalid watch wait limit.")
+
+        query = urlencode({"after_seq": after_seq, "wait_seconds": min(wait_seconds, maximum)})
+        status, raw = self._authorized("GET", f"{url}?{query}")
+        if status != 200:
+            raise _problem_error(status, raw)
+        try:
+            hint = parse_unique_json(raw)
+        except (ValueError, RecursionError) as exc:
+            raise SdkError("invalid_watch", "Invalid watch JSON.") from exc
+        latest = hint.get("latest_visible_seq")
+        changed = hint.get("changed")
+        if (
+            hint.get("type") != "watch_wakeup"
+            or hint.get("protocol_version") != PROTOCOL_VERSION
+            or hint.get("world") != self.profile.world
+            or hint.get("hint_only") is not True
+            or hint.get("outside_systems") != OUTSIDE_SYSTEMS_NOT_GRANTED
+            or type(changed) is not bool
+            or "latest_visible_seq" not in hint
+            or (changed and (type(latest) is not int or not after_seq < latest <= MAX_WATCH_SEQUENCE))
+            or (not changed and latest is not None)
+        ):
+            raise SdkError("invalid_watch", "Invalid watch hint.")
+        if not changed:
+            return None
+        # Never turn a host hint into a cursor, prefix condition or returned event.
+        return self.events(after=after, validate_prefix=validate_prefix)
 
     def changes(self, *, after: str | None = None) -> dict[str, Any]:
         disc = self.discover()
