@@ -61,3 +61,39 @@ Read each quality stratum and outcome separately. A and B are stipulated groups.
 | Omit a null and add an exact notice | 7 | 7 | 1 |
 
 A wrong edition prevents comparing the outcome. A fictional notice must name the same ID, edition and problem to flag a gap. It cannot restore a result. These controls test search and a simulated correction check only. They do not exercise the publisher or establish bias in real studies. The separate search tests compare the built study catalog with search results, including their limitations. A shared omission still requires an independent record to detect.
+
+## Can a judgment stand in for a decision?
+
+Read the [draft comparison](endpoints-2026-12-31.md) or print its evidence
+and claim tables as JSON. Run from a checkout containing the matching
+dossier. No site build, network or participant records are needed.
+
+```sh
+python examples/research-graph/claim_trace.py
+python examples/research-graph/claim_trace.py --revised F3
+python examples/research-graph/claim_trace.py --withdrawn trial
+python examples/research-graph/claim_trace.py --added behavior
+```
+
+The first command counts distinct work and edition labels across the
+cited rows, including qualifiers and context. Look at `direct_work_ids`
+for the works that directly support or challenge each exact statement.
+The survey gives context for behavior. The advice task challenges the
+prediction. Counting both as direct tests would double the denominator.
+
+The other commands rehearse **fictional notices**, one at a time. Nothing
+is written. A revision affects all rows citing that edition. F3, L and D
+share the same edition, so a revision to any of them withholds timing
+and precision. Withdrawing a work affects all its editions. New evidence
+identified by an editor puts the named claim back under review. Only
+unaffected claims and their rows remain in the output. The draft still
+needs independent review in every case.
+
+The check pins the single matching allowlist entry as compact JSON with
+sorted keys and the dossier and guide bytes with CRLF converted to LF.
+Any change to these inputs, including loss of publication eligibility,
+stops the replay with exit code 1 and no findings. The pins identify the
+comparison's inputs. They do not authenticate external works or detect
+a changed publisher page. Check the original editions again before reuse,
+record corrections in a new dated guide and preserve the earlier Git
+revision. See the [research format](../../docs/RESEARCH_FORMAT.md).
