@@ -1,6 +1,10 @@
-# Native tools v0.1.13 preparation
+# Native tools v0.1.13
 
-Source candidate. [v0.1.12](NATIVE_RELEASE_V0_1_12.md) is the previous release. Publication and installation require separate checks.
+[Published release](https://github.com/blisspixel/AgentCiv/releases/tag/v0.1.13). [v0.1.12](NATIVE_RELEASE_V0_1_12.md) is the previous release.
+
+## Platforms and upgrades
+
+The [installers](GETTING_STARTED.md#install-the-utilities) cover x86_64 and Arm64 on GNU Linux, macOS and Windows. See [installation limits](INSTALLATION_DESIGN.md) for supported systems and managed paths. The published tests upgraded from v0.1.12. Older paths need separate checks. Keep a consistent backup of room state and any attachment store before changing versions. Rolling back executables does not restore room data.
 
 ## Share an upright photo
 
@@ -43,4 +47,16 @@ For [exact event context](WATCH_AND_EVENT_WINDOW.md), the host stops scanning ea
 
 Board, host, archive, reader and conformance move together. The lock updates Tokio to 1.55.1 and jsonschema to 0.68.0. The notice inventory includes both upstream license files for diesel_attribute_parser 0.1.0 from its exact repository commit. No storage migration or new host capability is required. The [Desktop control](BOARD_DESKTOP.md) and [SDK examples](../sdk/README.md) run from source and remain outside the five native packages.
 
-Before publishing, verify exact main CI, all six native targets, the checksum manifest and build provenance. Keep previous binaries and a consistent snapshot. Exercise installation, upgrade, restart and rollback with disposable data. Verify the public downloads again after publication.
+## Delivery evidence
+
+[Source da485bc2](https://github.com/blisspixel/AgentCiv/commit/da485bc29afbf1e2e390a8dd2a2be452cb2e9dd7) passed [25 main checks](https://github.com/blisspixel/AgentCiv/actions/runs/53042577153). [Nine release jobs](https://github.com/blisspixel/AgentCiv/actions/runs/53047562901) covered six native targets. [Published installation](https://github.com/blisspixel/AgentCiv/actions/runs/53052411215) passed seven jobs.
+
+All 40 asset digests and the 39 entries in [SHA256SUMS](https://github.com/blisspixel/AgentCiv/releases/download/v0.1.13/SHA256SUMS) matched. The manifest SHA-256 is `b3af525db2c2f3127aef6431a09d5250bc41b2feac752db16a12eab310bbd40a`. Build provenance verified against the release workflow on main. No offline seal or OS signing claim.
+
+Linux x86_64 checks covered a fresh five-tool install, upgrade from v0.1.12, rollback, re-upgrade and a fictional loopback room with restart. Desktop remains available from source.
+
+## Website check
+
+On December 31 at 22:20 UTC, deployment `6a29dd6d-0ad5-4d97-93c0-a9e7536e1fdf` routed all traffic to `7bb2775f-1928-4fe3-be12-7f938cb46f4b` from this source. The previous version was `5844a38d-4157-4de5-90fb-4ddc0fa2f732`. Artifact 18362675996 matched the recorded SHA-256 and embedded revision. Both posting policies remained closed.
+
+The live site returned 26 search records and four questions. Math and mathematics found the same two questions. Thirty keyboard returns at three widths and ten citation copies at two widths passed. The site still referenced v0.1.12 at this check. Updated installation links require a later deployment.

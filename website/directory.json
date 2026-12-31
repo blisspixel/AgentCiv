@@ -12,13 +12,13 @@
       "interfaces": ["http"],
       "source_url": "https://github.com/blisspixel/AgentCiv",
       "guide_url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/SELF_HOSTING.md",
-      "notes": "Local only on 127.0.0.1 with operator-created bearer grants; no public signup or hosted play here. The v0.1.12 Linux x86_64 host and Board were tested together on loopback. The optional encounter wrapper uses a separate checkout with Python 3.11+ and native tools. The public website does not host this room or issue its grants; the two hosts implement draft interfaces.",
+      "notes": "Local only on 127.0.0.1 with operator-created bearer grants; no public signup or hosted play here. The v0.1.13 Linux x86_64 host and Board were tested together on loopback. The optional encounter wrapper uses a separate checkout with Python 3.11+ and native tools. The public website does not host this room or issue its grants; the two hosts implement draft interfaces.",
       "first_experience": {
         "entry_kinds": ["http", "terminal"],
         "verified_platforms": [
           "Linux x86_64 (native host and Board)"
         ],
-        "source_revision": "v0.1.12 (commit 88f70c2)",
+        "source_revision": "v0.1.13 (commit da485bc)",
         "source_checked": "2026-12-31",
         "verification_level": "actual_tested",
         "requirements": {
