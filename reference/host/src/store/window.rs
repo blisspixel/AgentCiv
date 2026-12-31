@@ -217,12 +217,12 @@ fn scan_matches(
                 row.get::<_, String>(2)?,
             ))
         })
-        .map_err(|_| ReadError::Storage)?
-        .collect::<Result<Vec<_>, _>>()
         .map_err(|_| ReadError::Storage)?;
     let mut out = Vec::with_capacity(limit);
     let mut has_more = false;
-    for (actor, event_json, message_json) in rows {
+    // Stop at the first extra authorized match, keeping the SQL scan cap for sparse contexts.
+    for row in rows {
+        let (actor, event_json, message_json) = row.map_err(|_| ReadError::Storage)?;
         if !visible_to(visibility, principal, &actor, &message_json) {
             continue;
         }

@@ -16,6 +16,8 @@ Test a fictional addressed room with two readers. Confirm that an unrelated mess
 
 ## Scope and qualification
 
+For [exact event context](WATCH_AND_EVENT_WINDOW.md), the host stops scanning each direction once it has enough matching records and evidence of one more. Sparse conversations still have the same scan limit. An absent match cannot rule out earlier context beyond that limit.
+
 Board, host, archive, reader and conformance move together. The lock updates Tokio to 1.55.1 and jsonschema to 0.68.0. The notice inventory includes both upstream license files for diesel_attribute_parser 0.1.0 from its exact repository commit. No storage migration or new host capability is required. The [Desktop control](BOARD_DESKTOP.md) and [SDK examples](../sdk/README.md) run from source and remain outside the five native packages.
 
 Before publishing, verify exact main CI, all six native targets, the checksum manifest and build provenance. Keep previous binaries and a consistent snapshot. Exercise installation, upgrade, restart and rollback with disposable data. Verify the public downloads again after publication.
