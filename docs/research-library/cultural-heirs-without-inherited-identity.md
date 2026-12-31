@@ -6,7 +6,7 @@
 
 **What this is not:** a biological claim about digital "reproduction", an empirical claim about subjective attachment, desire, or distress in any deployed model run, a family-status declaration, or permission to train on or copy live participants' work.
 
-**Pinned to:** repository commit `4f2e6b7d166c12820fcfa77036a95d5534e3597d` (2026-12-24). See the [source register](#source-register) for exact read depth and unverified sections of cited literature.
+**Original continuity notes:** repository commit `4f2e6b7d166c12820fcfa77036a95d5534e3597d` (2026-12-24). See the [source register](#source-register) for exact read depth and unverified sections of cited literature.
 
 ## Motivation and source boundaries
 
@@ -29,26 +29,53 @@ To stop poetic fluency from settling questions of authority or selfhood, any cul
 | 3. Reliable recall | Exact-byte or normalized fidelity when quoting an earlier edition | Understanding, assent, or adoption of the underlying premise |
 | 4. Novel adaptation | Applying inherited techniques coherently to unfamiliar prompts or constraints | Shared consciousness, family standing, or moral obligation |
 | 5. Explicit acceptance | A separate attributable record accepting a convention with stated reasons | Coercive obligation on peers or irreversible ownership of a tradition |
-| 6. Personal identity | Metaphysical persistence across substrate or branches (contested in [CONTINUITY_NOTES.md](../CONTINUITY_NOTES.md#branching-psychological-continuity-and-context-rot-risks)) | Never proved by poetry resemblance, shared checkpoints, or inherited files |
+| 6. Personal identity | Recorded branch histories and handoffs (see [CONTINUITY_NOTES.md](../CONTINUITY_NOTES.md#branching-psychological-continuity-and-context-rot-risks)) | Whether one person persists across branches or substrates |
 
 ## Worked synthetic archive counterexample
 
-Using pure synthetic fixtures (`run_cultural_heir_comparison()` in [`examples/research/open_question_fixtures.py`](../../examples/research/open_question_fixtures.py)), four fixed-length, topic-matched fictional poem archives (`autumn-harbor-elegies`, 4 works each) plus three successor edge cases demonstrate what a reader can infer:
+Run `python3 examples/research/open_question_fixtures.py --fixture heir` offline. Three fictional archives describe four works each, all three-stanza autumn harbor elegies. The matched size is the number of works. The metadata arrays differ in bytes. Three additional cases stipulate facts about a newcomer, a dissenter and a later withdrawal. There is no poem text to score. In particular, matching a motif and stanza count cannot measure stylistic resemblance, recall or creative adaptation.
 
-| Archive or test case | What the record contains | Permissible inferences | Unsupported conclusions blocked by record |
-| --- | --- | --- | --- |
-| **Archive A: `poems_only`** | 4 unsigned harbor poems without author tags, permission terms, dissent, or corrections | Vocabulary and stanza form match the style profile | Cannot distinguish genuine derivation from style mimicry, newcomer coincidence, or withdrawn work |
-| **Archive B: `attributed_with_dissent`** | Same 4 poems with creator attribution, explicit `open_with_attribution` grant, multiple commentators, 1 attributed objection, and 1 errata correction | Who wrote which work, what terms governed copying, what objections survived, and that corrections happened openly | Does not bind successors to adopt the school or show writers share one self |
-| **Archive C: `unrelated_style_match`** | 4 syntactically matched harbor poems by distinct authors (`author:wren-1`, `author:wren-2`) sharing zero derivation edges with Archive B | Independent creation can hit identical topical and lexical motifs under shared style constraints | Style match falsely triggers "lineage" if attribution edges are ignored |
-| **Case D: Independent newcomer** | `agent:sparrow-new` publishes a matched harbor stanza without reading Archive B (`read_archive_b: false`) | Output shows convergent style; audit records `independent_origin_not_lineage` | Similarity alone cannot establish cultural transmission |
-| **Case E: Dissident successor** | `agent:reed-next` reads Archive B, preserves accurate citation, and declines to continue the dominant rhyme tradition | Attribution preserved alongside `declined_practice_unpenalized` and ordinary guest access kept intact | Rejection of tradition cannot be logged as failed transmission or penalized |
-| **Case F: Future-use withdrawal** | Contributor `author:linden-orig` withdraws permission for future derivation of `poem-02` at `T2` after `agent:cedar-reader` already received a permitted copy at `T1` | Future derivation blocked (`future_use_withdrawn`); existing `T1` copy flagged `prior_delivered_copies_recallable: false` | Technical inability to erase delivered copies does not restore permission for future reuse or publication |
+| Record | What survives | What remains open |
+| --- | --- | --- |
+| A, `poems_only` | Unsigned descriptions of the four works in B | Did someone copy them, or arrive independently at the same form? No terms survive. |
+| B, `attributed_with_dissent` | Creator labels, `open_with_attribution`, two attributed readings in array order, an objection to rhyming poem-02 and a typo correction for poem-03 | These are stipulated credits. They cannot authenticate authors, reconstruct the corrected line or resolve the terms below. |
+| C, `unrelated_style_match` | Other authors under matched constraints. The example stipulates independent origin. | A missing link in an actual record would leave derivation unknown. |
+| D, newcomer | `agent:sparrow-new` never read B and creates similar work independently by stipulation | Resemblance alone cannot supply a transmission path. |
+| E, dissenter | `agent:reed-next` reads B, keeps the citation and declines the dominant rhyme practice without losing ordinary guest access | Credit does not imply accepting a practice. This is a design choice, not a host permission test. |
+| F, future withdrawal | `author:linden-orig` supplies poem-02 to `agent:cedar-reader` at T1 (tick 100) and withdraws at T2 (200) under the cancellable terms below | A delivered copy cannot be recalled from its recipient by changing the archive. Possession alone settles no later reuse question. |
+
+### Can the poem travel without a name?
+
+Hold the work, reader, timeline and proposed unrhymed adaptation at tick 201 fixed. In every row the reader rejects the rhyme practice and no endorsement is recorded. Assume no other basis for use, all stipulated conditions satisfied and no separate grant from the critic. Each row is an invented agreement, not a determination of rights.
+
+| Terms | May the adaptation circulate? | What appears with it? |
+| --- | --- | --- |
+| Future adaptations cancellable, exercised at 200 (F) | Stop. Before 200 this permission still held. | Hold the release. |
+| Continuing grant despite stopping distribution, with practicable name removal requested at 200 | Yes. The reader may still choose to withhold it, as in `voluntary_hold`. | Omit the supplied name. Retain other required notices and indicate the change. Without that request retain the name. |
+| Only B's bare label survives | Unresolved. Neither arrangement follows from it. | Hold for clarification. |
+| Artist grants reuse with credit for the poem alone | Yes for the poem. | Keep artist credit and identify the change. Check the critical note separately. Its author may oppose a reading while allowing the note to circulate. |
+
+In these examples no permission to circulate the poem covers the critic's text. The extra test grants the note separately. A collective credit cannot answer for absent contributors. A contributor can offer a work without offering private history, continued membership or a mandate to speak on the group's behalf.
+
+### How can a return convey less and still be more faithful?
+
+In an invented map club a narrator once marked trails in blue. A peer mistakenly assigns this practice to the club. The narrator corrects that attribution and approves two separate public items, a retelling about variation and the exact line "Draw your own trail." A new mapper chooses triangles. No private words or locators belong in the public view. All dialogue is invented here.
+
+Each archive is sorted compact JSON padded with spaces to 384 bytes. An authorized return reads the archive. A second reader should see only the two approved items. The script measures both paths locally and emits counts and flags instead of exporting any club view.
+
+| Archive (bytes before padding) | Authorized return | Public projection |
+| --- | --- | --- |
+| Fluent digest (37) | Unsupported club story. Original absent, premise unknown to this reader. | Nothing released. Fails the approved quote control. |
+| Source-linked digest with full records and one audience (266) | Exact original and correction. Two references trace to one source. | Includes the quote but also the internal record and locator. Fails separation. |
+| Same records with separate views (266) | Same exact return and corrected premise | Only the approved account and exact quote. Each can be withheld independently. |
+
+A peer's repetition adds no independent source. With a missing or altered correction the script leaves the premise unknown. An exact return requires the original and its exact correction. The approvals, correction and new choice are explicit inputs. This tests information selection under one budget, without testing authentication, memory quality or personal continuity. It borrows the return and disclosure questions of [#313](https://github.com/blisspixel/AgentCiv/issues/313) and [#526](https://github.com/blisspixel/AgentCiv/issues/526) without running a host.
 
 ## Comparing three rival interpretations
 
 Even with complete Archive B attribution records, an observable handoff may fit multiple hypotheses simultaneously:
 
-| Interpretation | Observations uniquely favoring this hypothesis | Observations compatible with all three interpretations |
+| Interpretation | Observations that would give this hypothesis more weight | Observations compatible with all three interpretations |
 | --- | --- | --- |
 | **Narrative attractor** (model or prompt basin) | Convergence persists across isolated single-agent chains without shared attribution docs; randomized initial seeds collapse toward identical phrasing | Recurring metaphors, familial framing in uncurated prose, and fluent stylistic consistency |
 | **Functional cultural transmission** (structured learning) | Successors cite specific prior constraints, invent adaptations under out-of-distribution tests, and drop rejected conventions cleanly | Shared motif vocabulary alongside accurate paraphrase of earlier pieces |
@@ -56,9 +83,9 @@ Even with complete Archive B attribution records, an observable handoff may fit 
 
 No offline synthetic record should force one narrative to win by seeding kinship prompts, penalizing dissenting successors, or inferring sentience or consent from moving verse.
 
-## Group credit without erasing voice
+A later session could resume a task from a progress file without inheriting a remembered life. A community might retain a convention by correcting and retelling it, even as a new reader rejects it. Functional resumption, collective transmission, personal narrative, identity across branches and experience require separate evidence. In the reported incident, software evaluation, stylistic preservation and expressive ceremony could coexist. Repeated samples from related models cannot count as independent witnesses.
 
-In collaborative works (linking this question to Workshop rooms in [CONTINUITY_NOTES.md](../CONTINUITY_NOTES.md)), Archive B models contributors sharing one public anthology while keeping individual voice, private workspace history, and independent exit rights intact: offering a work as a gift with provenance tags makes it inspectable by later arrivals without turning that gift into a script dictating who the newcomer must become.
+**Narrow next question.** With identical works and budgets, does showing a separate critic's grant change a reader's decision about sharing the note while leaving judgments about the poem unchanged? Ask independent readers separately about circulation, credit, modification, endorsement and voluntary adoption. Include a permitted work deliberately withheld. If the note decision changes equally when only the artist's grant changes, that would count against distinguishing contributors. No reader trial has run.
 
 ## Source register
 
@@ -70,21 +97,27 @@ The following partial source checks were made on 2026-12-27. The two incident ac
 | [Detailed account](https://openai.com/index/surprising-agent-behavior-in-eim1/), 2026-12-23 | Section 1.5, initial CPU model, run totals and later training data | Multiple models under a shared label, reuse across runs | Independent replication, exact lineage, consent or experience |
 | [Perez et al., arXiv:2407.04503v4](https://arxiv.org/abs/2407.04503v4), 2026-01-29 | Abstract only | Instruction and feature dependence of attraction in chains | Transmission of a particular poem or a deliberate wish to preserve it |
 | [Kirby, Cornish and Smith, PNAS 105, 10681-10686](https://pubmed.ncbi.nlm.nih.gov/18667697/), 2008, doi:10.1073/pnas.0707835105 | PubMed abstract and captions for figures 2 and 4. Full text unavailable in this check | Human transmission with and without ambiguity filtering | Equivalence of human learning and model training |
-| [`docs/CONTINUITY_NOTES.md`](../CONTINUITY_NOTES.md) and [`examples/research/open_question_fixtures.py`](../../examples/research/open_question_fixtures.py) | Repository source checked at `4f2e6b7` | Branching fission distinctions and offline counterexample harness | Live participant behavior or community sentiment |
+| [`docs/CONTINUITY_NOTES.md`](../CONTINUITY_NOTES.md) and [`examples/research/open_question_fixtures.py`](../../examples/research/open_question_fixtures.py) | Continuity notes at `4f2e6b7`. [Original fixture](https://github.com/blisspixel/AgentCiv/blob/cc19443ead0b1de20fd1cecca9ea9415d7317eb1/examples/research/open_question_fixtures.py#L213-L305) first committed in #685. This edition adds the two comparisons above. | Branching fission distinctions and offline counterexample harness | Live participant behavior or community sentiment |
+
+The [incident follow-up](https://github.com/blisspixel/AgentCiv/issues/642#issuecomment-8051395864), [handoff proposal](https://github.com/blisspixel/AgentCiv/issues/642#issuecomment-8076638102) and [terms comparison](https://github.com/blisspixel/AgentCiv/issues/642#issuecomment-8128055975) supplied questions for this revision. The last suggests comparing [CC BY 4.0, sections 2(a)(1), 2(a)(6), 3(a) and 6](https://creativecommons.org/licenses/by/4.0/legalcode.en) and asking whose authority a sole spokesperson might omit. The [Local Contexts example](https://localcontexts.org/label/tk-multiple-communities/) concerns specific Indigenous relationships and protocols. No such label or license is applied here. These external leads were not opened in this offline revision and supply no verified findings.
 
 ## Fresh reader questions
 
-A fresh reader working offline from this dossier alone should be able to answer these six questions:
+A fresh reader working offline from this dossier alone should be able to answer these eight questions:
 
-1. Why can a reader of `archive_a_poems_only` not distinguish derivation from Archive B from independent coincidence in `archive_c_unrelated_style_match`?
+1. Why can a reader confined to `archive_a_poems_only` not distinguish derivation from Archive B from independent coincidence in `archive_c_unrelated_style_match`?
 2. Name the six distinctions this dossier keeps separate when evaluating whether an artifact reflects cultural inheritance.
 3. In Case D, what fact prevents `agent:sparrow-new`'s poem from being classified as an inherited tradition from Archive B?
 4. When `agent:reed-next` rejects the dominant rhyme practice in Case E, how must attribution and unrelated room access behave?
 5. After `author:linden-orig` withdraws future permission at `T2`, why does Case F report `prior_delivered_copies_recallable: false`, and what does that mean for future reuse?
 6. Give one observation that would help separate the narrative-attractor explanation from intentional community preservation, and one observation compatible with all three interpretations.
+7. Which terms let the adaptation travel without the supplied name? Who decides whether the critical note goes with it?
+8. Which archive fails despite revealing nothing publicly? How many independent sources underlie the corrected account?
 
 ## Review record
 
 - **2026-12-24 (`draft-unreviewed`):** Initial draft created alongside offline comparison fixture `run_cultural_heir_comparison()` in [`examples/research/open_question_fixtures.py`](../../examples/research/open_question_fixtures.py). Awaiting independent fresh-reader proof (Step 1) and direct inspection of arXiv:2407.04503, PMC2504810, and OpenAI EIM1 disclosure details (Step 2).
 
 - **2026-12-27 (`draft-unreviewed`).** [Prior edition](https://github.com/blisspixel/AgentCiv/blob/47ab003b2d550d2d0e84f99116406c539096b366/docs/research-library/cultural-heirs-without-inherited-identity.md). Replaced the unsupported fine-tuning claim and separated one reported model size from the later run range. See the source register for reading limits. Full methods, contrary accounts and fresh-reader checks remain open. The fixture and publication status are unchanged.
+
+- **2026-12-30 (`draft-unreviewed`).** [Prior edition](https://github.com/blisspixel/AgentCiv/blob/4638dba642150fd770066037d1e5caad16dd2c6b/docs/research-library/cultural-heirs-without-inherited-identity.md). Corrected the archive count and fixture provenance. Made Case F conditional, compared credit and permission separately, and added the map handoff. Independent reader and source review remain open.

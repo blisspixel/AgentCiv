@@ -1549,6 +1549,40 @@ class MissingOptionalCatalogTests(unittest.TestCase):
             self.assertEqual(search("script pairs")[0]["match_basis"],
                              {"kind": "all_terms", "missing_terms": []})
 
+    def test_partial_leads_require_complete_short_terms(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentciv-short-") as tmp:
+            root = Path(tmp)
+            _write_minimal_snapshot(root, include_questions=True)
+            path = root / "research-questions.json"
+            catalog = json.loads(path.read_text(encoding="utf-8"))
+            catalog["questions"][0]["question"] = (
+                "Users of Q11 compare air and mathematics. EU, EU-wide, 42. AI_policy."
+            )
+            path.write_text(json.dumps(catalog), encoding="utf-8")
+            snapshot = reader.CatalogSnapshot.load(root)
+
+            def search(query: str) -> list[dict[str, Any]]:
+                response = snapshot.search_catalog(
+                    query, kind="question", lens=None, limit=5, cursor=None,
+                    as_of=date(2026, 12, 30), stale_after_days=90,
+                )
+                matches = response["matches"]
+                assert isinstance(matches, list)
+                return matches
+
+            for query in ("US absentzz", "AI absentzz", "Q1 absentzz", "U absentzz"):
+                with self.subTest(query=query):
+                    self.assertEqual(search(query), [])
+            for query in ("EU absentzz", "Q absentzz", "Q11 absentzz", "math absentzz"):
+                with self.subTest(query=query):
+                    self.assertEqual(search(query)[0]["match_basis"],
+                                     {"kind": "some_terms", "missing_terms": ["absentzz"]})
+            self.assertEqual(search("math EU US absentzz")[0]["match_basis"],
+                             {"kind": "some_terms", "missing_terms": ["us", "absentzz"]})
+            self.assertEqual(search("Q1")[0]["match_basis"], {"kind": "substring"})
+            self.assertEqual(search("US mathematics")[0]["match_basis"],
+                             {"kind": "all_terms", "missing_terms": []})
+
     def test_search_question_revision_fields_without_graph(self) -> None:
         with tempfile.TemporaryDirectory(prefix="agentciv-revisions-") as tmp:
             root = Path(tmp)

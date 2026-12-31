@@ -166,7 +166,7 @@ For a linear estimate, let each report carry weight w and let a given source's w
 
 ### Q20
 
-**What feels coercive?** Separate the observable cost of refusing, the participant's voluntary account of pressure and an observer's interpretation. In an offline case vary whether a refusal loses unrelated access, whether an alternative is available and whether the inviter controls the resource. A formal button can coexist with a high price for using it. Do not induce deprivation or infer felt coercion from compliance. Compare the [invitation and authority question](https://github.com/blisspixel/AgentCiv/issues/573).
+**What feels coercive?** Separate the observable cost of refusing, the participant's voluntary account of pressure and an observer's interpretation. In an offline case vary whether a refusal loses unrelated access, whether an alternative is available and whether the inviter controls the resource. A formal button can coexist with a high price for using it. Do not induce deprivation or infer felt coercion from compliance. Compare the [two-desk paper exercise](../examples/research/invitation/README.md) for [the invitation and authority question](https://github.com/blisspixel/AgentCiv/issues/573).
 
 ### Q25
 

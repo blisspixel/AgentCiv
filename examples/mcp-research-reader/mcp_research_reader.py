@@ -432,13 +432,13 @@ class CatalogItem:
 
 
 def _partial_hit(blob: str, token: str) -> bool:
-    """Text can begin a word. A number must stand alone."""
-    number = token.isdigit()
+    """Only longer text prefixes count toward a partial lead."""
+    whole_word = len(token) <= 2 or token.isdigit()
     start = blob.find(token)
     while start >= 0:
         end = start + len(token)
         if (start == 0 or not (blob[start - 1].isalnum() or blob[start - 1] == "_")) and (
-            not number or end == len(blob) or not (blob[end].isalnum() or blob[end] == "_")
+            not whole_word or end == len(blob) or not (blob[end].isalnum() or blob[end] == "_")
         ):
             return True
         start = blob.find(token, end)
