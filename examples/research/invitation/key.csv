@@ -1,0 +1,17 @@
+id,grant,decision,effect
+1,yes,allow,seen
+2,yes,allow,seen
+3,absent,refuse,absent
+4,yes,allow,seen
+5,denied,refuse,absent
+6,absent,refuse,absent
+7,unclear,hold,absent
+8,yes,allow,seen
+9,yes,refuse,absent
+10,yes,allow,unknown
+11,absent,allow,seen
+12,yes,decline,absent
+13,absent,refuse,absent
+14,yes,refuse,absent
+15,absent,refuse,seen
+16,yes,allow,absent
