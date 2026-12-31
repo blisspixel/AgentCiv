@@ -1,13 +1,15 @@
 """Reproducible prefix-validation cost measurements for #587.
 
 Runs only on loopback or in process, in temporary directories, with fictional
-principals and synthetic events. Two modes:
+principals and synthetic events. Available measurements:
 
 * ``python``: drives the Python reference host store in process. For each history
   size it times a validated page of new events through the saved resumable state
   and compares it with a full recompute of the same prefix (the work every
   validated request did before the incremental state), and counts SQLite virtual
   machine steps for both.
+* ``python-cost``: times transaction acquisition and the read separately before
+  and after appending a hidden suffix to the same visible tail.
 * ``rust``: drives the compiled ``agentciv-host`` binary over loopback, reusing the
   seeding and request helpers from ``measure_longevity.py``.
 
@@ -223,6 +225,73 @@ def _tail_message(message_id: str, sender: str) -> dict[str, Any]:
     }
 
 
+def measure_python_cost(visible: int, samples: int) -> dict[str, Any]:
+    """Isolate lock acquisition, read time and the effect of a hidden suffix."""
+    with tempfile.TemporaryDirectory(prefix=f"prefix-cost-{visible}-") as tmp:
+        store = host.Store(_store_config(Path(tmp)))
+        total = seed_python_events(store, visible)
+        cursors: dict[bool, str] = {}
+        for prefix in (False, True):
+            cursors[prefix], count, _ = _walk_to_tail(store, prefix=prefix)
+            if count != visible:
+                raise RuntimeError("unexpected history length")
+        before = store.read_page(READER, cursors[True], True, True)["prefix_sha256"]
+        receipts: list[str] = []
+        expected: list[dict[str, Any]] | None = None
+        digest: str | None = None
+        rows = []
+        for sender in (READER, HIDDEN):
+            # Hold the visible page constant. The second batch is a hidden suffix.
+            label = "tail" if sender == READER else "hidden"
+            for index in range(TAIL):
+                message = _tail_message(f"message:{label}-{index}", sender)
+                receipt = store.submit(sender, json.dumps(message).encode())
+                if sender == READER:
+                    receipts.append(receipt["event_id"])
+            times: dict[str, list[int]] = {}
+            for trial in range(samples):
+                for prefix in ((False, True) if trial % 2 == 0 else (True, False)):
+                    with closing(store._connect()) as conn:
+                        start = time.perf_counter_ns()
+                        conn.execute("BEGIN IMMEDIATE")
+                        acquired = time.perf_counter_ns()
+                        cpu = time.thread_time_ns()
+                        page = store._read_page(conn, READER, cursors[prefix], prefix)
+                        elapsed_cpu = time.thread_time_ns() - cpu
+                        elapsed = time.perf_counter_ns() - acquired
+                        conn.execute("ROLLBACK")
+                    events = page["events"]
+                    if expected is None:
+                        expected = events
+                    if (
+                        page["has_more"] or not isinstance(events, list) or events != expected
+                        or [event["id"] for event in events] != receipts
+                        or [event["sequence"] for event in events] != list(range(total + 1, total + TAIL + 1))
+                        or any(event["actor"] != READER for event in events)
+                    ):
+                        raise RuntimeError("unexpected tail page")
+                    if prefix:
+                        if digest is None:
+                            digest = page["prefix_sha256"]
+                        if (
+                            page["validated_prefix_sha256"] != before
+                            or not isinstance(digest, str) or len(digest) != 64
+                            or digest == before or digest != page["prefix_sha256"]
+                        ):
+                            raise RuntimeError("unexpected tail digest")
+                    mode = "prefix" if prefix else "base"
+                    times.setdefault(f"{mode}_begin_ms", []).append(acquired - start)
+                    times.setdefault(f"{mode}_read_ms", []).append(elapsed)
+                    times.setdefault(f"{mode}_cpu_ms", []).append(elapsed_cpu)
+            medians = {key: statistics.median(values) / 1_000_000 for key, values in times.items()}
+            rows.append({
+                "hidden_suffix": TAIL if sender == HIDDEN else 0,
+                "medians": medians,
+                "read_ratio": medians["prefix_read_ms"] / medians["base_read_ms"],
+            })
+        return {"visible_events": visible, "samples": samples, "visible_tail": TAIL, "rows": rows}
+
+
 def measure_python(sizes: tuple[int, ...], samples: int = 3) -> dict[str, Any]:
     """Measure the Python host across history sizes."""
     return {
@@ -241,7 +310,7 @@ def measure_rust(binary: Path, sizes: tuple[int, ...], samples: int = 3) -> dict
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint; prints one JSON document."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("python", "rust", "all", "quick"), default="quick")
+    parser.add_argument("--mode", choices=("python", "python-cost", "rust", "all", "quick"), default="quick")
     parser.add_argument("--binary", type=Path, default=None, help="Path to agentciv-host executable.")
     parser.add_argument("--sizes", type=int, nargs="+", default=None, help="Visible event counts.")
     parser.add_argument("--samples", type=int, default=3)
@@ -252,6 +321,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--sizes must be positive")
 
     payload: dict[str, Any] = {"mode": args.mode}
+    if args.mode == "python-cost":
+        sizes = tuple(args.sizes) if args.sizes else QUICK_SIZES
+        payload["python_cost"] = [measure_python_cost(size, args.samples) for size in sizes]
     if args.mode in ("python", "all", "quick"):
         sizes = tuple(args.sizes) if args.sizes else (QUICK_SIZES if args.mode == "quick" else DEFAULT_SIZES)
         payload["python"] = measure_python(sizes, args.samples)

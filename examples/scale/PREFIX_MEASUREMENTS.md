@@ -1,6 +1,6 @@
 # Incremental Prefix Validation Measurements (#587)
 
-Measured locally in isolated temporary directories with synthetic events and fictional principals using [measure_prefix.py](measure_prefix.py) on Windows x86-64. All numbers below are direct observations on one local machine rather than CI or production capacity claims.
+The first two experiments ran locally in isolated temporary directories with synthetic events and fictional principals using [measure_prefix.py](measure_prefix.py) on Windows x86-64. Each experiment reports local observations for the specified platform. Production capacity remains unmeasured.
 
 ## Experiment 1: Python host incremental vs. base and O(N) full recompute
 
@@ -51,6 +51,29 @@ Protocol: Reuses `measure_longevity.measure_prefix_scaling` in `visibility: "add
 Observations:
 - Even at `100,000` visible events (`1,000` pages behind the cursor), the Rust host validated and returned the `50`-event `prefix=validate` tail in `26.665 ms` (`200 OK`, `cliff_reproduced_at_4100: false`, `past_4096_succeeded: true`).
 - See [LONGEVITY_MEASUREMENTS.md](LONGEVITY_MEASUREMENTS.md) for the pre-change `4f2e6b7` baseline showing linear growth to `423.227 ms` and `410 prefix_unavailable` at `4,100` events.
+
+## Experiment 3. Separate Python transaction time and hidden traffic
+
+```sh
+python examples/scale/measure_prefix.py --mode python-cost --sizes 1000 4000 50000 --samples 10
+```
+
+This opt-in diagnostic starts with equal numbers of visible and hidden records in addressed history. Both cursor walks reach the same head. The first comparison reads 20 new visible events. The second reads those exact events again after 20 hidden submissions. A changed body, wrong receipt ID, different sequence, unexpected sender, extra page or inconsistent digest stops the measurement. This checks repeatability across reads. It does not independently recompute the digest.
+
+Each pair alternates which mode reads first. Every page uses a fresh connection. The script times `BEGIN IMMEDIATE` separately from wall and thread CPU time inside `_read_page`. Rolling back after each measurement keeps the original cursors in use and avoids committing a new boundary. Connection setup and rollback are outside the timers. This in-process test has no competing writer, HTTP requests or SQLite profiling callbacks.
+
+Median times in milliseconds on Linux x86-64, Python 3.15.3 and SQLite 3.54.1. One logical CPU on a shared machine, ten pairs per condition. Columns give base and validated medians in that order. The ratio divides the two wall time medians for the read alone.
+
+| Visible history | Hidden suffix | Begin ms | Read wall ms | Read CPU ms | Validated / base |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 0 | 0.0054 / 0.0054 | 0.4039 / 21.4148 | 0.3954 / 21.2136 | 53.02x |
+| 1,000 | 20 | 0.0078 / 0.0077 | 0.6522 / 35.1893 | 0.6417 / 34.7721 | 53.96x |
+| 4,000 | 0 | 0.0060 / 0.0058 | 0.4808 / 23.2740 | 0.4691 / 23.0413 | 48.41x |
+| 4,000 | 20 | 0.0053 / 0.0056 | 0.4272 / 22.1223 | 0.4248 / 21.8877 | 51.78x |
+| 50,000 | 0 | 0.0057 / 0.0056 | 0.4869 / 23.4005 | 0.4844 / 23.0615 | 48.06x |
+| 50,000 | 20 | 0.0057 / 0.0056 | 0.4939 / 22.3898 | 0.4870 / 22.1964 | 45.33x |
+
+The validated reads exceeded twice the base time at every depth, even without a hidden suffix. Transaction acquisition alone cannot explain that gap. The second comparison always comes later and covers a hidden suffix only. Interleaved hidden activity, contention, scheduler effects and other hardware can produce different results.
 
 ## Reproduce
 
