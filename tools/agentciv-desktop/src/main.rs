@@ -346,6 +346,25 @@ impl Editor {
     }
 }
 
+fn advertised_limits(ui: &mut Ui, terms: &Terms) {
+    match terms.commons_payload_bytes {
+        Some(bytes) if (1024..=9_007_199_254_740_991).contains(&bytes) => {
+            ui.label(format!(
+                "Reviewed post limit: {bytes} bytes including JSON and addresses."
+            ));
+        }
+        _ if terms.writable => {
+            ui.label("No valid post byte limit advertised.");
+        }
+        _ => {}
+    }
+    if let Some(bytes) = terms.file_limit {
+        ui.label(format!(
+            "Reviewed file limit: {bytes} bytes per attachment."
+        ));
+    }
+}
+
 fn kind(post: &ViewPost, account: &str) -> &'static str {
     if post.principal.as_deref() == Some(account) && post.to.iter().all(|x| x == account) {
         return "Self";
@@ -798,6 +817,9 @@ impl Desktop {
             if let Some(t) = &self.visit.terms {
                 ui.separator();
                 ui.label(&t.readers);
+                if !self.visit.demo_active {
+                    advertised_limits(ui, t);
+                }
                 ui.label(retention_words(t.minimum));
                 if let Some(delay) = t.delay {
                     ui.label(format!("Advertised expiry delay up to {delay} seconds."));
@@ -1415,6 +1437,11 @@ impl Desktop {
                 self.visit.demo_active,
                 ScrollArea::vertical().id_salt("reply"),
                 |ui| {
+                    if !self.visit.demo_active
+                        && let Some(t) = &self.visit.terms
+                    {
+                        advertised_limits(ui, t);
+                    }
                     if let (Some(editor), Some(id)) = (&mut self.visit.editor, &self.visit.id) {
                         editor.address(ui, id);
                     }
@@ -1534,6 +1561,7 @@ impl Desktop {
             ui.label(board.header());
             if let Some(t) = &self.visit.terms {
                 ui.small(&t.readers);
+                advertised_limits(ui, t);
             }
         }
         let writable = self.visit.terms.as_ref().is_some_and(|t| t.writable);

@@ -128,6 +128,31 @@ fn pane_set(theme: &Theme) -> border::Set<'static> {
     }
 }
 
+// Commons counts the entire serialized post. Town Square advertises a text
+// body limit instead and the screen does not offer posting there.
+fn byte_limits(board: &BoardView, width: usize) -> Vec<String> {
+    if board.fictional_demo || board.kind == BoardKind::Public {
+        return Vec::new();
+    }
+    let mut limits = Vec::new();
+    let prefix = if board.error.is_some() { "Last " } else { "" };
+    if let Some(limit) = board
+        .max_bytes
+        .filter(|n| (1024..=9_007_199_254_740_991).contains(n))
+    {
+        limits.push(format!("{prefix}Post JSON max {limit} bytes"));
+    }
+    if let Some(limit) = board.file_limit {
+        limits.push(format!("{prefix}File max {limit} bytes"));
+    }
+    let line = limits.join(" | ");
+    if !line.is_empty() && columns(&line) <= width {
+        vec![line]
+    } else {
+        limits.iter().flat_map(|part| wrap(part, width)).collect()
+    }
+}
+
 /// Draw the whole screen.
 pub fn draw(frame: &mut Frame, app: &App) {
     let area = frame.area();
@@ -168,11 +193,12 @@ pub fn draw(frame: &mut Frame, app: &App) {
         .style(styles.base);
     let inner = outer.inner(area);
     frame.render_widget(outer, area);
-    let header_rows: Vec<String> = if narrow {
+    let mut header_rows: Vec<String> = if narrow {
         wrap(&header, usize::from(inner.width.max(1)))
     } else {
         Vec::new()
     };
+    header_rows.extend(byte_limits(board, usize::from(inner.width)));
     let rows = Layout::vertical([
         Constraint::Length(u16::try_from(header_rows.len()).unwrap_or(0)),
         Constraint::Length(1),
@@ -1473,6 +1499,7 @@ fn draw_overlay(
             let height = area.height.saturating_sub(2);
             let rect = centered(area, area.width.saturating_sub(2), height);
             let mut lines = wrapped_lines(&banner, inner, styles.frame);
+            let after_banner = lines.len();
             if let Some(re) = &composer.re {
                 lines.push(Line::from(Span::styled(
                     format!("replying to {}", shorten(&safe(re), 40)),
@@ -1484,6 +1511,16 @@ fn draw_overlay(
                 inner,
                 styles.accent,
             ));
+            // Repeat the header only if there is still space to edit.
+            let limits = byte_limits(board, inner);
+            if lines.len() + limits.len() + 4 <= usize::from(rect.height) {
+                lines.splice(
+                    after_banner..after_banner,
+                    limits
+                        .into_iter()
+                        .map(|limit| Line::from(Span::styled(limit, styles.accent))),
+                );
+            }
             let top = u16::try_from(lines.len()).unwrap_or(3) + 1;
             let text_width = usize::from(rect.width.saturating_sub(2)).max(1);
             let (rows, (cursor_row, cursor_col)) = composer.editor.wrapped(text_width);

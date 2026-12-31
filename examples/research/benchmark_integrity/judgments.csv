@@ -1,0 +1,11 @@
+card,serial,left_export,old_left,old_right,new_left,new_right,record,reason
+Chalk,1,A,1,1,1,1,S,day 2
+Copper,2,B,1,1,1,1,S,Vale
+Flint,3,B,1,1,1,1,W,green
+Moss,4,A,1,1,1,1,L,yellow
+Ivory,5,B,1,0,1,0,W,linen
+Slate,6,B,0,1,0,1,S,Sled
+Laurel,7,B,0,1,1,0,M,latest visible at cutoff
+Cobalt,8,B,0,1,1,1,V+M,either supporting source suffices
+Birch,9,A,1,1,0,1,V,creator required as well as revision
+Pearl,10,A,0,1,0,1,M,ash despite preference for longer prose

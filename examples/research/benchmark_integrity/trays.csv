@@ -1,0 +1,13 @@
+side,slot,attempt,correct,cost,finished,ambiguous_tray
+human_reference,1,1,1110,4,yes,4
+human_reference,1,2,1110,4,yes,0
+human_reference,2,1,1011,6,yes,0
+human_reference,2,2,1111,4,yes,0
+human_reference,3,1,0000,3,no,0
+human_reference,3,2,1100,5,yes,0
+system_example,1,1,1111,5,yes,0
+system_example,1,2,1111,4,yes,0
+system_example,2,1,1100,2,yes,0
+system_example,2,2,1110,3,yes,0
+system_example,3,1,1100,2,yes,0
+system_example,3,2,1111,5,yes,0

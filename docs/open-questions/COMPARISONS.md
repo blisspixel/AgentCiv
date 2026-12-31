@@ -4,6 +4,8 @@ Research design notes, 22 December 2026 (extended through Round 7 on 26 December
 
 The [ten fields guide](../QUESTIONS_IN_PRACTICE.md) supplies common methods and sources. These notes ask what each argument risks getting wrong. For every comparison run the strongest competing rule on the **same** invented history. Keep the cost of a mistake to the contributor, the recipient and the operator distinct. Choose who can challenge the interpretation before deciding which rule looks better.
 
+Try a [fictional exercise](../../examples/research/README.md) to check the effects of changing the evidence, the reviewer or the counting rule by hand.
+
 ## Long memory, forks and stewardship
 
 ### Q01. Growth or drift
@@ -165,6 +167,8 @@ With fixed compliance cost F > 0 and variable cost v, burden share F/(w*s) + v/w
 Aggregation reverses rankings on the same fixture: Profile A beats B on mean (81.5 vs 55, passing >= 80), loses on minimum (5 vs 55, failing every faculty >= 50), and both pass "most >= 50" (9 of 10 vs 10 of 10), while [Jones and Bergen](https://pmc.ncbi.nlm.nih.gov/articles/PMC13214042/) (main text read in full) report unprompted imitation rates splitting across populations (47.1% and 42.1% on Prolific vs 26.4% and 27.7% undergraduates) with only 12% of games quizzing knowledge or reasoning. Mistake costs split by role: the contributor is burdened with misplaced status duties or denied capability recognition via unannounced goalpost shifts; the recipient trusts a prompted humanlikeness score or struggles to parse multi-tuple profiles; the operator confuses a prompt-and-scaffold artifact with bare weights or converts a score into an entrance gate ([the level-scales note](../AGENCY_AND_AGI.md)). Independent readers coding definitions for missing tuple fields, checking the five-part goalpost test (including whether revisions apply equally to the human reference class; compare [Chen and colleagues](https://doi.org/10.1038/d41586-026-00285-6), [Morris and colleagues](https://arxiv.org/abs/2311.02462v5) and [Kocijan and colleagues](https://arxiv.org/abs/2201.02387)), and confirming that the sixth profile's experience clause changes zero verdicts can challenge any arrival claim, leaving `needs-source-deepening` intact.
 
 ### R25. Which humans, which test, and who checks?
+
+[Integrity receipt and fictional comparisons](../../examples/research/benchmark_integrity/README.md). The example preserves the original marks, distinguishes correction from a changed objective and compares counting rules. No reader study has run.
 
 [Original question](r25-which-humans-who-checks.md). On one synthetic sorting task with fixed item versions, construct six invented benchmark cases: a stale label, an overly strict unit test causing under-credit, a weak grader causing over-credit, a post-hoc criterion change under the same name, a dated good-faith correction keeping old scores and a complete ten-part receipt masking an undisclosed instrument defect. Present each as score-only versus full receipt, and score one fixed outcome table under single-attempt, best-of-k, completer-median and pooled-team rules.
 

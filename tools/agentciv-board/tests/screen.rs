@@ -579,6 +579,61 @@ fn screen_drafts_keep_exact_readers_through_roster_and_profile_changes() {
 }
 
 #[test]
+fn discovery_shows_post_and_file_limits_before_composing() {
+    use agentciv_board::profiles::{BoardProfile, KIND_HTTP_COMMONS, Target};
+    let room = Room::configured("addressed", &[], true);
+    let profile = BoardProfile {
+        name: "home".to_owned(),
+        kind: KIND_HTTP_COMMONS.to_owned(),
+        target: Target::ClientFile(room.directory.path().join("client-a.json")),
+    };
+    let wire = agentciv_board::http::HttpWire::default();
+    let mut boards = Boards::open(vec![profile], &room.state(), &wire, NOW);
+    let board = boards.poll_one(0, NOW);
+    assert!(board.error.is_none(), "{:?}", board.error);
+    let app = app_with(vec![board]);
+    for width in [40, 80] {
+        let shown = render(&app, width, 24);
+        assert!(shown.contains("Post JSON max 16384 bytes"), "{shown}");
+        assert!(shown.contains("File max 2000000 bytes"), "{shown}");
+    }
+}
+
+#[test]
+fn composer_repeats_only_the_selected_boards_limits() {
+    let mut app = app();
+    app.boards[0].max_bytes = Some(1024);
+    app.boards[0].file_limit = Some(262144);
+    app.boards[1].max_bytes = Some(4096);
+    press(&mut app, &[Key::Enter, Key::Enter]);
+    for width in [40, 80] {
+        let shown = render(&app, width, 24);
+        assert!(shown.contains("Post JSON max 1024 bytes"), "{shown}");
+        assert!(shown.contains("File max 262144 bytes"), "{shown}");
+    }
+    press(&mut app, &[Key::Char('c')]);
+    assert!(matches!(app.overlay, Some(Overlay::Composer(_))));
+    let shown = render(&app, 40, 24);
+    assert!(shown.contains("Post JSON max 1024 bytes"), "{shown}");
+    assert!(shown.contains("File max 262144 bytes"), "{shown}");
+    press(&mut app, &[Key::Esc]);
+    app.boards[0].fictional_demo = true;
+    let demo = render(&app, 80, 24);
+    assert!(!demo.contains("Post JSON max") && !demo.contains("File max"));
+    app.boards[0].fictional_demo = false;
+    app.boards[0].file_limit = None;
+    for invalid in [1023, 9_007_199_254_740_992] {
+        app.boards[0].max_bytes = Some(invalid);
+        assert!(!render(&app, 80, 24).contains("Post JSON max"));
+    }
+    assert!(!render(&app, 80, 24).contains("File max"));
+    app.current = 1;
+    let public = render(&app, 80, 24);
+    assert!(!public.contains("Post JSON max"));
+    assert!(!public.contains("File max"));
+}
+
+#[test]
 fn the_composer_keeps_drafts_per_conversation_and_closes_on_a_board_switch() {
     let mut app = app();
     press(&mut app, &[Key::Enter, Key::Enter]);
