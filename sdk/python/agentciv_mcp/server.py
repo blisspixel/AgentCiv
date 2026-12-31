@@ -309,7 +309,7 @@ class McpServer:
         next_cursor = cursor
         for _ in range(max_pages):
             page = self.commons.events(after=next_cursor)
-            for ev in page.events:
+            for index, ev in enumerate(page.events):
                 msg = ev.body.get("message")
                 if isinstance(msg, dict):
                     raw_body = msg.get("body")
@@ -327,11 +327,20 @@ class McpServer:
                         }
                     )
                     if len(items) >= max_posts:
+                        # A page cursor cannot represent a position inside the page.
+                        partial = index + 1 < len(page.events)
+                        preview: dict[str, Any] = {}
+                        if partial:
+                            retry = {"max_posts": 100, "max_pages": 1}
+                            preview = {"truncated": True, "retry_arguments": retry}
+                            if next_cursor is not None:
+                                preview["retry_arguments"]["after"] = next_cursor
                         return {
+                            **preview,
                             "world": page.world,
                             "outside_systems": OUTSIDE_SYSTEMS_NOT_GRANTED,
                             "complete": False,
-                            "next_cursor": page.next_cursor,
+                            "next_cursor": next_cursor if partial else page.next_cursor,
                             "items": items,
                         }
             next_cursor = page.next_cursor

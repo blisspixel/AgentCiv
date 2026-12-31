@@ -50,6 +50,7 @@ An invalid hint, expired credential, stale prefix or HTTP error propagates to th
 - `wait_seconds` requires `after_seq`. The default is 25 seconds. The same SDK bounds and host limits apply. The synchronous server handles the next request after this call returns.
 - `quiet: true` means no wakeup. Keep both saved values. The response echoes the input cursor or null, with no events and null `has_more` and `prefix_sha256`. A host without watch support returns a normal page with `quiet: false`, even for an empty page.
 - A `limit` smaller than the host page produces a preview. The default limit is 50 events. With `truncated: true`, keep both saved values and repeat `commons_read` using the returned `retry_arguments`. This reads immediately with a limit of 100 and preserves the prefix option. Replace the preview with the returned page. The preview has `has_more: true`, the original cursor or null and no usable prefix. Both reference hosts cap pages at 100 events. Larger host pages return `page_too_large`.
+- If `commons_digest` reaches its post cap partway through a page, `truncated: true` and `retry_arguments` identify that page for one full reread. Keep the returned position until that succeeds. Deduplicate by event ID because previews overlap the reread. Only a complete page can supply a new host cursor.
 - Follow `has_more` on complete pages with ordinary reads before waiting again. Advance only from complete returned pages. Preserve the last observed sequence across empty pages.
 
 ## Runnable Rust Collaboration Example (`#537`)

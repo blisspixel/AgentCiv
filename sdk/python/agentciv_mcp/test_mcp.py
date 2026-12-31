@@ -347,6 +347,14 @@ class McpServerTestCase(unittest.TestCase):
                 dig_capped = rw_srv.call_tool("commons_digest", {"max_posts": 1, "max_pages": 2})
                 self.assertEqual(dig_capped["complete"], False)
                 self.assertEqual(len(dig_capped["items"]), 1)
+                self.assertTrue(dig_capped["truncated"])
+                self.assertIsNone(dig_capped["next_cursor"])
+                replay = rw_srv.call_tool("commons_digest", dig_capped["retry_arguments"])
+                self.assertEqual(replay["items"], dig["items"])
+                self.assertEqual(replay["next_cursor"], dig["next_cursor"])
+                exact = rw_srv.call_tool("commons_digest", {"max_posts": 2})
+                self.assertNotIn("truncated", exact)
+                self.assertEqual(exact["next_cursor"], dig["next_cursor"])
 
                 # stdio JSON-RPC framing test.
                 stdin = io.StringIO(
