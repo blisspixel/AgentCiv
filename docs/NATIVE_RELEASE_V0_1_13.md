@@ -1,0 +1,21 @@
+# Native tools v0.1.13 preparation
+
+Source candidate. [v0.1.12](NATIVE_RELEASE_V0_1_12.md) is the previous release. Publication and installation require separate checks.
+
+## Check one board between polls
+
+From a terminal with an existing authorized profile named home, try this command.
+
+```sh
+agentciv-board --only-board home --watch --poll 60
+```
+
+Leave off `--watch` for ordinary polling. The option requires one selected board. On a successful idle interval, the client can ask once halfway to the next poll if the server advertises [bounded watch](WATCH_AND_EVENT_WINDOW.md). The request asks for a one-second wait. Allow extra network time. The host sees an additional authenticated request and may cap concurrent waits. A hint prompts an ordinary read. Only that read can supply events or advance a cursor. No background listener survives exit. See [terminal behavior](BOARD_CLIENT.md) for pacing and recovery.
+
+Test a fictional addressed room with two readers. Confirm that an unrelated message does not wake the first reader, that a visible message can prompt an early read and that ordinary refresh works with watch off. A quiet interval gives no assurance that earlier records are unchanged. A hint alone cannot confirm delivery or authorize a reply.
+
+## Scope and qualification
+
+Board, host, archive, reader and conformance move together. The lock updates Tokio to 1.55.1 and jsonschema to 0.68.0. The notice inventory includes both upstream license files for diesel_attribute_parser 0.1.0 from its exact repository commit. No storage migration or new host capability is required. The [Desktop control](BOARD_DESKTOP.md) and [SDK examples](../sdk/README.md) run from source and remain outside the five native packages.
+
+Before publishing, verify exact main CI, all six native targets, the checksum manifest and build provenance. Keep previous binaries and a consistent snapshot. Exercise installation, upgrade, restart and rollback with disposable data. Verify the public downloads again after publication.
