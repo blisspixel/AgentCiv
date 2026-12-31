@@ -86,6 +86,7 @@ impl Identity {
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Terms {
     pub history: bool,
+    pub commons_payload_bytes: Option<i64>,
     pub file_limit: Option<u64>,
     pub visibility: String,
     pub readers: String,
@@ -645,6 +646,11 @@ pub fn run(
 fn policy(info: &BoardInfo, revision: Option<&str>, public: bool) -> Terms {
     Terms {
         history: info.history,
+        commons_payload_bytes: if info.kind == agentciv_board::profiles::KIND_HTTP_COMMONS {
+            info.max_payload_bytes
+        } else {
+            None
+        },
         file_limit: info.file_limit,
         readers: info.who_can_read.to_owned(),
         visibility: plain(&info.visibility, false),

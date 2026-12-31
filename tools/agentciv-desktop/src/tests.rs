@@ -69,6 +69,8 @@ fn desktop_drafts_are_local_and_resuming_clears_approval() {
 
 #[derive(Default)]
 struct Room {
+    payload_limit: Option<i64>,
+    shelf: bool,
     history: bool,
     posts: Cell<u32>,
     reads: Cell<u32>,
@@ -97,6 +99,16 @@ impl Wire for Room {
             page = json!({"protocol_version":"0.1-draft","type":"world","profile":"http-commons/0.1-draft","id":"civ:test","title":"Garden",
         "capabilities":["events.read","messages.submit"],"endpoints":{"events":"https://board.example/events","submit":"https://board.example/submit"},
         "history":{"visibility":"addressed","retention_seconds":1200},"limits":{}});
+            if let Some(limit) = self.payload_limit {
+                page["limits"]["max_payload_bytes"] = json!(limit);
+            }
+            if self.shelf {
+                page["capabilities"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!("attachments.v1"));
+                page["attachments"] = json!({"max_file_bytes":262144});
+            }
             if self.history {
                 page["capabilities"]
                     .as_array_mut()
@@ -2772,6 +2784,78 @@ fn demo_appearance_is_disposable_even_with_same_named_profile() {
     }
 }
 
+fn visible_labels(mut out: egui::FullOutput, screen: egui::Rect) -> BTreeMap<String, egui::Pos2> {
+    let mut visible = BTreeMap::new();
+    out.textures_delta.clear();
+    for item in out.shapes {
+        if let egui::Shape::Text(text) = item.shape {
+            let pos = text.visual_bounding_rect().center();
+            if screen.contains(pos) && item.clip_rect.contains(pos) {
+                visible.insert(text.galley.text().to_owned(), pos);
+            }
+        }
+    }
+    visible
+}
+
+#[test]
+fn discovery_limits_are_visible_before_composing() {
+    fn render(app: &mut Desktop) -> BTreeMap<String, egui::Pos2> {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(760., 980.));
+        let out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| app.show(ui),
+        );
+        visible_labels(out, screen)
+    }
+
+    let (dir, mut app, id) = fixture();
+    let mut wire = Room {
+        payload_limit: Some(1024),
+        shelf: true,
+        ..Default::default()
+    };
+    let payload = "Reviewed post limit: 1024 bytes including JSON and addresses.";
+    let file = "Reviewed file limit: 262144 bytes per attachment.";
+    app.finish(board::run(dir.path(), &id, None, Action::Check, &wire));
+    let labels = render(&mut app);
+    assert!(labels[payload].y < labels["Open board"].y);
+    assert!(labels[file].y < labels["Open board"].y);
+    assert_eq!(wire.reads.get(), 0);
+    let terms = app.visit.terms.clone().unwrap();
+    app.finish(board::run(
+        dir.path(),
+        &id,
+        Some(&terms),
+        Action::Read,
+        &wire,
+    ));
+    let labels = render(&mut app);
+    assert!(labels[payload].y < labels["New message"].y);
+    assert!(labels[file].y < labels["New message"].y);
+    assert!(app.visit.editor.is_none());
+    app.visit.editor = Some(Editor::new_note(&id.account));
+    let labels = render(&mut app);
+    assert!(labels.contains_key(payload) && labels.contains_key(file));
+
+    wire.payload_limit = Some(2048);
+    assert!(board::run(dir.path(), &id, Some(&terms), Action::Read, &wire).is_err());
+    assert_eq!(wire.reads.get(), 1);
+    wire.shelf = false;
+    for invalid in [None, Some(512), Some(9_007_199_254_740_992)] {
+        wire.payload_limit = invalid;
+        app.finish(board::run(dir.path(), &id, None, Action::Check, &wire));
+        let labels = render(&mut app);
+        assert!(labels.contains_key("No valid post byte limit advertised."));
+        assert!(!labels.contains_key(payload) && !labels.contains_key(file));
+    }
+    assert_eq!(wire.posts.get(), 0);
+}
+
 #[test]
 fn enlarged_demo_pages_to_a_conversation_and_exits_from_preview() {
     let d = tempfile::tempdir().unwrap();
@@ -2782,7 +2866,7 @@ fn enlarged_demo_pages_to_a_conversation_and_exits_from_preview() {
     let mut now = 0.;
     let mut render = |app: &mut Desktop, events| {
         now += 0.25;
-        let mut out = ctx.run_ui(
+        let out = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(screen),
                 time: Some(now),
@@ -2791,17 +2875,7 @@ fn enlarged_demo_pages_to_a_conversation_and_exits_from_preview() {
             },
             |ui| app.show(ui),
         );
-        let mut visible = BTreeMap::new();
-        out.textures_delta.clear();
-        for item in out.shapes {
-            if let egui::Shape::Text(text) = item.shape {
-                let pos = text.visual_bounding_rect().center();
-                if screen.contains(pos) && item.clip_rect.contains(pos) {
-                    visible.insert(text.galley.text().to_owned(), pos);
-                }
-            }
-        }
-        visible
+        visible_labels(out, screen)
     };
     let click = |pos, pressed| {
         vec![

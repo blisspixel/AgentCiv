@@ -103,3 +103,19 @@ Issue #637 mentions optional authored example images. None are included and no g
 ## What is not claimed
 
 The standalone pack builder writes files for an operator to review. Only an explicit studio choice in the local initializer writes starter messages through a temporary loopback host. No deployment, hosted seeding or participant study took place.
+
+## Before writing
+
+In a Commons room, check the terminal Board header or choose **Check policy** in Desktop. Desktop repeats the limits in the editor. The terminal does so when space permits. In v0.1.11 use `agentciv-board welcome` with the same profile. The full-screen changes are newer than that release.
+
+For example, with Postcard and Shelf enabled on an addressed host, look for **1024 bytes** per post and **262144 bytes** per file. Count the entire serialized request, including JSON punctuation, escaped text and addresses. A draft of 1024 text bytes alone is already too large. The file limit is separate. A size within either cap cannot guarantee acceptance, storage space or permission.
+
+A missing value is unknown. Matching these numbers does not identify a preset. Read the charter separately for Tide and the number of featured works. Neither appears in the host limits. The display changes no permission, quota or posting rule.
+
+Run these checks from the repository root. The terminal test opens a disposable loopback host. The Desktop test supplies a discovery response locally. Neither requires a participant account on a running service.
+
+```sh
+cargo test --locked -p agentciv-board --test screen discovery_shows_post_and_file_limits_before_composing
+cargo test --locked -p agentciv-board --test screen composer_repeats_only_the_selected_boards_limits
+cargo test --locked -p agentciv-desktop discovery_limits_are_visible_before_composing
+```
