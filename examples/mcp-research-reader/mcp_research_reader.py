@@ -77,6 +77,9 @@ MCP_RESOURCE_NOT_FOUND = -32002
 _WORD_RE = re.compile(r"[a-z0-9]+")
 # Same qualified series as website/research-search.js. Mixed prose stays lexical.
 _QUALIFIED_SEARCH_RE = re.compile(r"(?:aciv|dossier|methods|working-paper|card|issue|study):\S*")
+# A single numbered edition is a reference, even when it occurs in a
+# dossier rather than as the identifier of a reviewed source.
+_EDITION_QUERY_RE = re.compile(r"(?:arxiv:)?[0-9]{4}\.[0-9]{4,5}v[0-9]+|[0-9]{4}-[0-9]{2}-[0-9]{2}-r[0-9]+")
 _RAW_SAFE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,127}$")
 _UNSAFE_SCHEME_RE = re.compile(r"^(?:file|https?|ftp|data|javascript):", re.IGNORECASE)
 _SEARCHABLE_KINDS = frozenset(
@@ -93,6 +96,10 @@ _SEARCHABLE_KINDS = frozenset(
         "change",
     }
 )
+
+
+class UnsupportedCatalogVersion(ValueError):
+    """The reader cannot safely interpret a present catalog."""
 
 
 class ParamsError(ValueError):
@@ -266,6 +273,11 @@ def _read_safe_json_file(
     parsed: object = json.loads(text, object_pairs_hook=_unique_json_pairs)
     if not isinstance(parsed, dict):
         raise ValueError(f"{label} must contain a JSON object")
+    # Apply the same version gate to every loaded file before interpreting records.
+    # JSON true and 1.0 compare equal to 1 in Python.
+    version = parsed.get("schema_version")
+    if type(version) is not int or version != 1:
+        raise UnsupportedCatalogVersion(f"{label}: unsupported schema_version (expected integer 1)")
     return parsed
 
 
@@ -567,7 +579,6 @@ def _graph_node_id(item: CatalogItem) -> str:
 
 def _validate_graph_doc(graph: dict[str, Any], allowed_dossier_ids: set[str]) -> None:
     required = (
-        "schema_version",
         "updated",
         "purpose",
         "id_policy",
@@ -582,8 +593,6 @@ def _validate_graph_doc(graph: dict[str, Any], allowed_dossier_ids: set[str]) ->
     for key in required:
         if key not in graph:
             raise ValueError(f"research-graph.json missing required key {key!r}")
-    if graph.get("schema_version") != 1:
-        raise ValueError("research-graph.json schema_version must be 1")
     _parse_iso_date(graph.get("updated"), field="research-graph.updated")
 
     nodes = graph.get("nodes")
@@ -2234,7 +2243,9 @@ class CatalogSnapshot:
         resolved_lens = self._resolve_lens_filter(lens) if lens and lens.strip() else None
         tokens = list(dict.fromkeys(_WORD_RE.findall(q_clean.lower())))
         q_lower = q_clean.lower()
-        qualified = _QUALIFIED_SEARCH_RE.fullmatch(q_lower) is not None
+        ambiguous = q_lower in self.ambiguous_aliases
+        qualified = ambiguous or _QUALIFIED_SEARCH_RE.fullmatch(q_lower) is not None
+        edition = re.compile(r"\b" + re.escape(q_lower) + r"\b") if _EDITION_QUERY_RE.fullmatch(q_lower) else None
         target = self._qualified_search_item(q_lower) if qualified else None
         scored: list[tuple[int, CatalogItem]] = []
         for item in self.searchable:
@@ -2246,6 +2257,9 @@ class CatalogSnapshot:
             if qualified:
                 if item is target:
                     scored.append((20, item))
+                continue
+            # Do not turn a missing version into a partial lead, or v10 into v1.
+            if edition is not None and (q_lower not in item.search_blob or not edition.search(item.search_blob)):
                 continue
             title_lower = item.title.lower()
             desc_lower = item.description.lower()
@@ -2301,6 +2315,9 @@ class CatalogSnapshot:
                 f"Indexed snapshot contains catalog data dated {self.oldest_updated} "
                 f"({oldest_age} days old; threshold {stale_after_days} days as of {as_of.isoformat()})."
             )
+        if ambiguous:
+            payload["status"] = "clarification_required"
+            payload["note"] = "Use lookup_record to inspect the candidate series before searching by qualified ID."
         missing_for_filter: str | None = None
         if kind == "question" and self.questions_doc is None:
             missing_for_filter = "research-questions.json"
@@ -2466,6 +2483,15 @@ class CatalogSnapshot:
             pins = {item.cited_edition, item.edition_updated, item.review_date}
             if suffix:
                 pins.add(suffix.split(" (", 1)[0])
+            # Older snapshots can name a version but link to a moving abstract.
+            if item.kind == "source" and isinstance(item.quoted_content, dict):
+                source_id = item.quoted_content.get("identifier")
+                if (
+                    isinstance(source_id, str)
+                    and re.fullmatch(r"arXiv:[0-9]{4}\.[0-9]{4,5}v[1-9][0-9]*", source_id)
+                    and item.public_url == "https://arxiv.org/abs/" + source_id.removeprefix("arXiv:")
+                ):
+                    pins.add(source_id)
             if edition not in pins:
                 return {
                     "status": "edition_not_found",
@@ -3956,4 +3982,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except UnsupportedCatalogVersion as error:
+        print(error, file=sys.stderr)
+        raise SystemExit(2) from None

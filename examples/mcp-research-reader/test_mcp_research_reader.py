@@ -946,6 +946,82 @@ class McpResearchReaderTests(unittest.TestCase):
         assert isinstance(parsed, dict)
         return parsed
 
+    def test_search_preserves_standalone_edition_numbers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_snapshot(root, include_questions=True, include_sources=True)
+            path = root / "research-sources.json"
+            doc = json.loads(path.read_text())
+            doc["sources"][0]["identifier"] = "arXiv:2601.00001v10"
+            doc["sources"][0]["primary_url"] = "https://arxiv.org/abs/2601.00001v10"
+            path.write_text(json.dumps(doc))
+            snapshot = reader.CatalogSnapshot.load(root)
+
+            def search(query: str, kind: str) -> list[dict[str, Any]]:
+                result = snapshot.search_catalog(
+                    query, kind=kind, lens=None, limit=10, cursor=None,
+                    as_of=date(2026, 12, 27), stale_after_days=90,
+                )
+                hits = result["matches"]
+                assert isinstance(hits, list)
+                return hits
+
+            for query in ("arXiv:2601.00001v1", "2601.00001v1", "arXiv:2601.00001v2",
+                          "arXiv:2602.00001v10", "arXiv:2601.00002v1", "2026-12-24-r3"):
+                with self.subTest(query=query):
+                    self.assertEqual(search(query, "all"), [])
+            for query, kind, basis in (
+                (" ARXIV:2601.00001V10 ", "source", "identifier"),
+                ("2601.00001v10", "source", "substring"),
+                ("2026-12-24-r1", "question", "substring"),
+                ("2026-12-24-r2", "question", "substring"),
+            ):
+                with self.subTest(query=query):
+                    hits = search(query, kind)
+                    self.assertEqual(len(hits), 1)
+                    self.assertEqual(hits[0]["match_basis"], {"kind": basis})
+            self.assertEqual(search("2601.00001v10", "question"), [])
+            self.assertTrue(search("correction", "question"))
+
+    def test_search_ambiguous_alias_waits_for_a_qualified_query(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_snapshot(root, include_questions=True)
+            snapshot = reader.CatalogSnapshot.load(root)
+            for query in ("Q08", " q08 "):
+                result = snapshot.search_catalog(
+                    query, kind="question", lens=None, limit=1, cursor=None,
+                    as_of=date(2026, 12, 27), stale_after_days=90,
+                )
+                self.assertEqual(result.get("status"), "clarification_required")
+                self.assertEqual(result["matches"], [])
+                self.assertEqual(result["total_matches"], 0)
+                self.assertIsNone(result["next_cursor"])
+                self.assertIn("lookup_record", str(result["note"]))
+
+    def test_source_edition_requires_an_exact_identifier_and_matching_link(self) -> None:
+        edition = "arXiv:2601.00001v1"
+        for suffix in ("v1", "", "v2", "v10"):
+            with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _write_minimal_snapshot(root, include_sources=True)
+                path = root / "research-sources.json"
+                doc = json.loads(path.read_text())
+                doc["sources"][0]["primary_url"] = "https://arxiv.org/abs/2601.00001" + suffix
+                path.write_text(json.dumps(doc))
+                snapshot = reader.CatalogSnapshot.load(root)
+                for pin in (edition, "arXiv:2601.00001", "arXiv:2601.00001v2", "v1", "2601.00001v1"):
+                    result = snapshot.lookup_record(
+                        "aciv:src:root-paper", edition=pin, edge_limit=5, cursor=None,
+                        as_of=date(2026, 12, 27), stale_after_days=90,
+                    )
+                    if pin == edition and suffix == "v1":
+                        self.assertEqual(result["status"], "found")
+                        self.assertEqual(result["public_url"], "https://arxiv.org/abs/2601.00001v1")
+                    else:
+                        self.assertEqual(result["status"], "edition_not_found")
+                        self.assertNotIn("quoted_content", result)
+
     def test_alias_provenance_survives_unrelated_catalog_updates(self) -> None:
         for questions in (True, False):
             with self.subTest(questions=questions), tempfile.TemporaryDirectory() as tmp:
@@ -1566,6 +1642,62 @@ class FaultAndBoundaryTests(unittest.TestCase):
             )
             cmp_report = json.loads(cmp_proc.stdout.decode("utf-8"))
             self.assertEqual(cmp_report["mcp_stdio"]["citation_complete_hits"], 1)
+
+
+class CatalogVersionTests(unittest.TestCase):
+    """Migration checks for both supported layouts and the older changes filename."""
+
+    def test_compatible_additions_and_incompatible_versions(self) -> None:
+        for repo, changes in ((True, "research-changes.json"), (False, "changes.json")):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                catalogs, _ = _write_minimal_snapshot(
+                    root, with_repo_layout=repo, include_changes_name=changes,
+                    include_questions=True, include_studies=True, include_sources=True,
+                    include_graph=True, include_invitations=True,
+                )
+                baseline = reader.CatalogSnapshot.load(root)
+                self.assertEqual(len(baseline.loaded_catalogs), 9)
+                for name in baseline.loaded_catalogs:
+                    path = catalogs / name
+                    doc = json.loads(path.read_bytes())
+                    doc["future_note"] = {"instruction": "fictional metadata"}
+                    path.write_text(json.dumps(doc), encoding="utf-8")
+                    compatible = reader.CatalogSnapshot.load(root)
+                    self.assertEqual(set(compatible.by_uri), set(baseline.by_uri))
+                    version: object
+                    for version in (None, False, True, "1", 1.0, 0, 2, [], {"key": "value"}):
+                        with self.subTest(repo=repo, catalog=name, version=version):
+                            path.write_text(json.dumps(dict(doc, schema_version=version)), encoding="utf-8")
+                            with self.assertRaisesRegex(ValueError, "unsupported schema_version") as exc:
+                                reader.CatalogSnapshot.load(root)
+                            self.assertIn(name, str(exc.exception))
+                    missing = {k: v for k, v in doc.items() if k != "schema_version"}
+                    path.write_text(json.dumps(missing), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "unsupported schema_version"):
+                        reader.CatalogSnapshot.load(root)
+                    path.write_text(json.dumps(doc), encoding="utf-8")
+
+    def test_version_mismatch_stops_before_stdio_or_comparison_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_snapshot(root)
+            # Optional when absent. A present incompatible catalog cannot silently disappear.
+            (root / "research-studies.json").write_text(
+                '{"schema_version":"never echo this field"}', encoding="utf-8",
+            )
+            for flags in ([], ["--compare", "sample"]):
+                result = subprocess.run(
+                    [sys.executable, "-IB", str(SCRIPT_PATH), "--root", str(root), *flags],
+                    input=b'{"jsonrpc":"2.0","id":1,"method":"resources/list"}\n',
+                    capture_output=True, timeout=20, check=False,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, b"")
+                self.assertEqual(
+                    result.stderr.strip(),
+                    b"research-studies.json: unsupported schema_version (expected integer 1)",
+                )
 
 
 class MissingOptionalCatalogTests(unittest.TestCase):

@@ -5528,7 +5528,8 @@ class Store:
             if backwards
             else "SELECT actor, event_json, message_json FROM events WHERE sequence > ? ORDER BY sequence ASC LIMIT ?"
         )
-        rows = connection.execute(sql, (target_seq, MAX_WINDOW_SCAN)).fetchall()
+        # Stop at the first extra authorized match, keeping the SQL scan cap for sparse contexts.
+        rows = connection.execute(sql, (target_seq, MAX_WINDOW_SCAN))
         out: list[JsonObject] = []
         has_more = False
         for row in rows:

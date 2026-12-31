@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-30",
+  "updated": "2026-12-31",
   "purpose": "Curated chronological shelf of substantive reviewed public research, correction, experiment, and access state changes so infrequent readers can inspect what changed on their own schedule without scanning commit logs.",
   "scope_note": "Maintained manually when reviewed public items, corrections, or live availability states change. Excludes raw commit churn, rebuild-only timestamp changes, live Town Square posts, unpublished drafts, and visitor state; corrections and retraction markers retain lineage without claiming earlier copies can be recalled.",
   "entries": [
@@ -95,6 +95,21 @@
       "canonical_url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/MISSING_GRANT_PILOT_2026_12_02.md",
       "source_url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/MISSING_GRANT_PILOT_2026_12_02.md",
       "caveat": "Bounded local loopback hardware test under concurrent machine contention; outcomes do not generalize across hardware, prompts, or unrelated software."
+    },
+    {
+      "id": "aciv:chg:2026-12-31-chatbot-use",
+      "published": "2026-12-31",
+      "modified": "2026-12-31",
+      "change_kind": "dossier_published",
+      "delivery_state": "merged_in_main",
+      "evidence_status": "reviewed_synthesis",
+      "target_id": "dossier:human-effects-of-chatbot-use",
+      "target_revision": "2026-12-29 revision reviewed 2026-12-31",
+      "title": "Added a reviewed comparison of chatbot use, well-being and advice-taking",
+      "summary": "Follow one four-week trial across three editions and compare a survey of human attributions with a separate test of advice-taking. The dossier distinguishes protocol completion from inclusion in the analysis.",
+      "canonical_url": "/research/human-effects-of-chatbot-use",
+      "source_url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/research-library/human-effects-of-chatbot-use.md",
+      "caveat": "Selected passages checked. The trial had no group without a chatbot. Human judgments cannot establish what a conversational system experiences."
     }
   ]
 }

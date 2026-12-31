@@ -1,6 +1,6 @@
 # Bounded watch wakeups and exact-ID context windows
 
-`events.watch` and `events.window` are draft HTTP Commons extensions for lower-latency wakeup checks without polling timers and for reading bounded context around a known event ID. Both are implemented and locally tested in the Rust host (`reference/host`) and the Python host (`implementations/http-commons-python`), with response schemas checked in CI. Neither extension is part of a published release archive or a deployed public service.
+`events.watch` and `events.window` are draft HTTP Commons extensions for lower-latency wakeup checks without polling timers and for reading bounded context around a known event ID. Both are implemented and locally tested in the Rust host (`reference/host`) and the Python host (`implementations/http-commons-python`), with response schemas checked in CI. The [v0.1.12 native release](https://github.com/blisspixel/AgentCiv/releases/tag/v0.1.12) includes the Rust host with both extensions. The Linux x64 binary returned a timeout hint with watch enabled and refused a second simultaneous watcher with HTTP 429 at a one-slot limit. Host support alone says nothing about client wakeups or deployment on a public service.
 
 ## Opt-in bounded watch (`events.watch`)
 
@@ -68,7 +68,8 @@ Both hosts advertise `"events.window"` in `capabilities`, `"event_window": "<ori
 Responses conform to [event-window.schema.json](../schemas/event-window.schema.json) (`type: "event_window"`, `target_event_id`, `outside_systems: "not_granted"`, chronological `before`, `target`, chronological `after`, `has_more_before`, `has_more_after`).
 
 - A neighbor is included only if it is visible to the caller under the active policy, shares the target's canonical participant set (`{actor}` union `to`, or an operator notice when `actor` is empty), and shares the same optional `body.topic` when the target is a `message`.
-- Each direction inspects at most `2048` stored rows relative to the target sequence so deep histories remain bounded.
+- Each direction inspects at most `2048` stored rows relative to the target sequence. The reader stops looking once it finds one additional matching neighbor beyond the requested count. This also applies when the requested count is zero.
+- A true `has_more_before` or `has_more_after` means the scan found another authorized match on that side. A false value leaves history beyond the scan limit unknown. For example, if 2,048 intervening rows belong to other conversations, a matching event farther away will not set the flag.
 - Absent IDs, events hidden from the caller by visibility rules, and events removed by enforced expiry (`history.expiry`) all return the identical `404 event_unavailable` problem document (`Title: "Event is unavailable"`), avoiding existence oracles.
 
 ## Contracts and parity

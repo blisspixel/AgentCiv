@@ -1272,13 +1272,17 @@ fn draw_overlay(
                 set,
             );
         }
-        Overlay::History { text, scroll, .. } | Overlay::Drafts { text, scroll } => {
+        Overlay::History { text, scroll, .. }
+        | Overlay::EventWindow { text, scroll, .. }
+        | Overlay::Drafts { text, scroll } => {
             let rect = centered(area, width, area.height.saturating_sub(2));
             let height = usize::from(rect.height.saturating_sub(2));
             let mut lines = wrapped_lines(text, inner, styles.base);
             let start = (*scroll).min(lines.len().saturating_sub(height));
             lines.drain(..start);
-            let title = if text.starts_with("File action") {
+            let title = if matches!(app.overlay, Some(Overlay::EventWindow { .. })) {
+                "SOURCE (Esc returns)"
+            } else if text.starts_with("File action") {
                 "FILE (Esc closes)"
             } else if text.starts_with("-- Local notes") {
                 "NOTES (Esc closes)"

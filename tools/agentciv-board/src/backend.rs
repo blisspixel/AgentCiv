@@ -322,6 +322,15 @@ pub trait Backend {
     fn automatic_post_retry(&self) -> bool {
         true
     }
+    /// True only after discovery validated an optional wakeup endpoint.
+    fn watch_available(&self) -> bool {
+        false
+    }
+    /// Wait for a hint once, authenticated when supported. A true result requests
+    /// a normal read. Never advance any cursor from a hint. Observe read pacing.
+    fn watch_once(&mut self, _after_seq: i64) -> Result<bool> {
+        Ok(false)
+    }
     fn offers_search(&self) -> bool {
         false
     }
@@ -348,6 +357,11 @@ pub trait Backend {
     ) -> Result<(u16, Vec<u8>)> {
         Err(crate::attachments::unsupported())
     }
+    /// Resolve a single message with bounded context. Never fall back to a scan.
+    fn event_context(&mut self, _: &str) -> Result<crate::history::EventContext> {
+        Err(crate::history::no_context())
+    }
+
     fn history(&mut self, _: &crate::history::Request) -> Result<crate::history::Window> {
         Err(crate::history::unsupported())
     }

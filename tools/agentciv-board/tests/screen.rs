@@ -2370,3 +2370,194 @@ fn rooms_v1_board_thread_supports_room_ops_and_room_post() {
             .any(|p| p.room_id.as_deref() == Some(rid.as_str()))
     );
 }
+
+#[test]
+fn watch_wakes_the_worker_for_a_real_read_and_falls_back_on_older_hosts() {
+    use agentciv_board::http::{HttpWire, Method, Wire, WireError};
+    use agentciv_board::profiles::{BoardProfile, KIND_HTTP_COMMONS, Target};
+    use std::cell::Cell;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    struct Observed<'a> {
+        http: HttpWire,
+        room: &'a Room,
+        watch: Cell<bool>,
+        reads: Cell<usize>,
+        commands: mpsc::Sender<Command>,
+    }
+    impl Wire for Observed<'_> {
+        fn request(
+            &self,
+            method: Method,
+            url: &str,
+            token: Option<&str>,
+            body: Option<&[u8]>,
+            headers: &[(&str, &str)],
+        ) -> Result<(u16, Vec<u8>), WireError> {
+            assert_eq!(method, Method::Get);
+            if url.contains("/watch?") {
+                assert!(!self.watch.replace(true));
+                assert_eq!(
+                    url,
+                    format!("{}/watch?after_seq=1&wait_seconds=1", self.room.origin)
+                );
+                assert_eq!(token, Some(common::token("a").as_str()));
+                self.room
+                    .say("b", &["--text", "A second note", "--to", "agent:a"]);
+            }
+            if url.starts_with(&format!("{}/events", self.room.origin)) {
+                self.reads.set(self.reads.get() + 1);
+                if self.reads.get() == 2 {
+                    self.commands.send(Command::Quit).unwrap();
+                }
+            }
+            self.http.request(method, url, token, body, headers)
+        }
+    }
+
+    for (enabled, advertised) in [(true, true), (false, true), (true, false)] {
+        let room = if advertised {
+            Room::start_watching()
+        } else {
+            Room::start("addressed")
+        };
+        room.say("b", &["--text", "One note", "--to", "agent:a"]);
+        let profile = BoardProfile {
+            name: "home".to_owned(),
+            kind: KIND_HTTP_COMMONS.to_owned(),
+            target: Target::ClientFile(room.directory.path().join("client-a.json")),
+        };
+        let (commands, orders) = mpsc::channel();
+        let (events, views) = mpsc::channel();
+        let wire = Observed {
+            http: HttpWire::default(),
+            room: &room,
+            watch: Cell::new(false),
+            reads: Cell::new(0),
+            commands,
+        };
+        let boards = Boards::open(vec![profile], &room.state(), &wire, NOW).with_watch(enabled);
+        let ticks = Cell::new(0);
+        serve(boards, &orders, &events, Duration::from_millis(20), &|| {
+            ticks.set(ticks.get() + 1);
+            assert!(ticks.get() <= 5);
+            NOW
+        });
+        let views: Vec<_> = views
+            .try_iter()
+            .map(|event| {
+                let Event::Board(view) = event else {
+                    panic!("expected a board refresh")
+                };
+                assert!(view.error.is_none(), "{:?}", view.error);
+                view
+            })
+            .collect();
+        assert_eq!(views.len(), 2);
+        assert_eq!(views[0].posts.len(), 1);
+        assert_eq!(wire.watch.get(), enabled && advertised);
+        assert_eq!(
+            views[1].posts.len(),
+            if enabled && advertised { 2 } else { 1 }
+        );
+    }
+}
+
+#[test]
+fn known_event_palette_returns_to_search_and_ignores_a_late_answer() {
+    use agentciv_board::profiles::{BoardProfile, KIND_HTTP_COMMONS, Target};
+    use agentciv_board::screen::store::SavedDraft;
+    let room = Room::start("addressed");
+    room.raw_submit(
+        "b",
+        "message:source",
+        &["agent:a"],
+        json!({"text":"Depth 4.2 m"}),
+    );
+    let wire = common::Spy::new();
+    let profile = BoardProfile {
+        name: "home".into(),
+        kind: KIND_HTTP_COMMONS.into(),
+        target: Target::ClientFile(room.directory.path().join("client-a.json")),
+    };
+    let mut boards = Boards::open(vec![profile], &room.state(), &wire, NOW);
+    let view = boards.poll_one(0, NOW);
+    let id = view.posts[0].id.clone();
+    let mut app = app_with(vec![view]);
+    room.raw_submit(
+        "b",
+        "message:update",
+        &["agent:a"],
+        json!({"text":"Correction: Depth 2.4 m","re":id}),
+    );
+    room.raw_submit(
+        "b",
+        "message:other",
+        &["agent:c"],
+        json!({"text":"Hidden depth"}),
+    );
+    app.store.board("home").drafts.insert(
+        "pending".into(),
+        SavedDraft {
+            text: "Unsent".into(),
+            mode: "post".into(),
+            ..SavedDraft::default()
+        },
+    );
+    let previous_store = app.store.clone();
+    let previous_board = app.board().unwrap().clone();
+    let command = |app: &mut App, line: &str| {
+        let mut keys = chars(&format!(":{line}"));
+        keys.push(Key::Enter);
+        press(app, &keys)
+    };
+    assert!(command(&mut app, "search Depth").is_empty());
+    assert!(matches!(&app.view,View::Search{results,..} if results==std::slice::from_ref(&id)));
+    let previous = app.view.clone();
+    assert!(command(&mut app, "history event").is_empty());
+    assert!(app.status.contains("EVENT_ID"));
+    let lookup = |app: &mut App, id: &str| {
+        let effects = command(app, &format!("history event {id}"));
+        let [Effect::Command(request)] = effects.as_slice() else {
+            panic!("expected one explicit request")
+        };
+        request.clone()
+    };
+    wire.seen.borrow_mut().clear();
+    let first = lookup(&mut app, "event:absent");
+    let late = boards.handle(first, NOW).pop().unwrap();
+    assert!(press(&mut app, &[Key::Esc]).is_empty());
+    let second = lookup(&mut app, &id);
+    assert!(step(&mut app, late.clone()).is_empty());
+    assert!(render(&app, 100, 36).contains("Loading source"));
+    let answer = boards.handle(second, NOW).pop().unwrap();
+    assert!(step(&mut app, answer.clone()).is_empty());
+    assert!(step(&mut app, late).is_empty());
+    let shown = render(&app, 110, 44);
+    for phrase in [
+        "Requested source",
+        "Depth 4.2 m",
+        "Reply to the requested source",
+        "Reply begins with \"Correction:\"",
+        "Depth 2.4 m",
+    ] {
+        assert!(shown.contains(phrase), "{shown}");
+    }
+    assert!(!shown.contains("Hidden depth"));
+    assert!(press(&mut app, &[Key::PageDown, Key::Up, Key::PageUp, Key::Esc]).is_empty());
+    assert!(step(&mut app, answer).is_empty());
+    assert!(app.overlay.is_none());
+    assert_eq!(app.view, previous);
+    assert_eq!(app.store, previous_store);
+    assert_eq!(app.board().unwrap(), &previous_board);
+    let seen = wire.seen.borrow();
+    assert_eq!(seen.len(), 4);
+    assert!(
+        seen.as_chunks::<2>()
+            .0
+            .iter()
+            .all(|pair| !pair[0].1 && pair[1].1 && pair[1].0.contains("/events/window?"))
+    );
+    assert_eq!(common::texts(&room.json("a", &["new", "--peek"])).len(), 2);
+}

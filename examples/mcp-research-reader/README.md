@@ -29,6 +29,12 @@ Accepts either a built static snapshot directory from `agentciv-directory build 
   - `research-changes.json` or `changes.json` (dated public changes, corrections, and retraction markers)
   - `research-sources.json` and `research-studies.json` (source check provenance, `derives_from` roots, non-pooled study units)
 
+### Compatibility and earlier editions
+
+Every loaded catalog needs the integer `schema_version` 1. A missing optional file reduces coverage. A present file with a missing or unsupported version stops both stdio and `--compare` before output, with exit code 2 and the catalog filename on standard error. Use a compatible reader or rebuild the matching public snapshot. Never relabel a file to bypass the check. Additional top-level metadata can be ignored. This check does not replace the directory builder's schema or publication checks.
+
+For a [worked historical comparison](../../docs/RESEARCH_FORMAT.md#read-an-earlier-public-edition-offline), use one fresh directory per revision and a separate reader process per directory. An older article can be recovered intact even when its cited link cannot resolve an exact external edition.
+
 ## Boundaries and Safety
 
 - **Strict read-only stdio:** no listening socket, no cloud binding, zero network fetches, no credentials, and no write/action tools.
@@ -76,9 +82,13 @@ The snapshot digest identifies the loaded public catalog data and twins. It does
 
 Use `lookup_record` with the full question edition. For an earlier revision the response provides the change record, its recorded Git reference, any explicit successors and objections or corrections targeted at that revision. The title, URL and review date belong to the current catalog. Older text and graph edges require the corresponding archived snapshot. Non-question lookups require a whole citation, edition token, catalog date or review date. A qualified pointer into another series cannot verify an edition. For these references, `review_date` and `cited_edition` are null. Use `record.qualified_id` and `public_url` to follow the pointer. The snapshot field `edition_updated` dates the newest loaded catalog only.
 
+For a numbered arXiv source, try `lookup_record` with `{"id":"aciv:src:tagliabue-dung-2026-probing-preferences","edition":"arXiv:2509.07961v2"}`. The identifier and the exact versioned abstract URL must agree. Older snapshots with a versionless URL cannot confirm this pin. A catalog or review date still selects the local record and does not establish which external edition a link opens.
+
 For ambiguous and external references, `source_file` and `edition_updated` identify the catalog supplying the pointer. The question catalog takes precedence over a graph fallback. Updating unrelated guides cannot date the referenced manuscript or supply its review date.
 
 A single qualified ID in `search_catalog` uses exact matching within the selected kind and lens. The public series are `aciv:`, `dossier:`, `methods:`, `working-paper:`, `card:`, `issue:` and `study:`. For example, `methods:Q08` returns only its indexed question. A qualified external reference such as `working-paper:q08` has no search hit unless it has an indexed record. Use `lookup_record` to inspect that pointer or clarify a bare `Q08`. Only a canonical question ID can carry its current edition in search, as in `aciv:q:continuity@2026-12-24-r2`. Use the separate `edition` argument to `lookup_record` for history.
+
+A bare ambiguous alias such as `Q08` returns `clarification_required` and no search matches. Use `lookup_record` for the choices. A query consisting of a single numbered reference such as `arXiv:2509.07961v2`, `2509.07961v2` or `2026-12-24-r1` requires that whole reference in the indexed text. This can find an article citing the edition. Only a successful edition lookup verifies a source pin. Mixed prose still uses lexical search.
 
 In `search_catalog`, inspect `match_basis` before quoting a result. An identifier, a substring, all terms in different places and only some terms are different leads. A missing term can explain why a promising title is irrelevant. The `partial_result` flag describes pagination or a byte limit, independently of missing terms.
 

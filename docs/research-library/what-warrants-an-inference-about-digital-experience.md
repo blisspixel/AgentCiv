@@ -65,7 +65,7 @@ The fourth listed pattern is "Stances on consciousness and welfare that shift dr
 ### Card 2. Report and behavior compared
 
 - **Claim type:** reported result.
-- **Source and version:** Valen Tagliabue and Leonard Dung, "Probing the Preferences of a Language Model: Integrating Verbal and Behavioral Tests of AI Welfare", arXiv:2509.07961v2, revised 2026-05-23, [arxiv.org/abs/2509.07961](https://arxiv.org/abs/2509.07961). Kind: preprint. Read: abstract, the opening of section 3, the model list in section 4.1.2, section 5.2.4, and sections 6 and 7 in part. Locators are section numbers.
+- **Source and version:** Valen Tagliabue and Leonard Dung, "Probing the Preferences of a Language Model: Integrating Verbal and Behavioral Tests of AI Welfare", arXiv:2509.07961v2, revised 2026-05-23, [arxiv.org/abs/2509.07961v2](https://arxiv.org/abs/2509.07961v2). Kind: preprint. Read: abstract, the opening of section 3, the model list in section 4.1.2, section 5.2.4, and sections 6 and 7 in part. Locators are section numbers.
 - **Unit:** named model versions under a fixed harness. Section 4.1.2 lists Claude Opus 4, Claude Sonnet 4, and Claude Sonnet 3.7 for the first experiment.
 - **What was manipulated:** costs and rewards for visiting rooms with different content, and the wording of questionnaire items. Nothing about the models' states was independently known.
 
@@ -78,7 +78,7 @@ The authors compare what models say they prefer with what they do in a small vir
 ### Card 3. How much of a measured preference is the instrument
 
 - **Claim type:** reported result.
-- **Source and version:** Jason Hung, "How much of a measured AI preference is the model, and how much is the instrument?", arXiv:2608.23641v1, 2026-08-24, [arxiv.org/abs/2608.23641](https://arxiv.org/abs/2608.23641). Kind: single-author preprint from a research sprint. Read from the PDF: the abstract (pages 1 and 2), the list of contributions in the introduction (page 4), the instrument design (page 8), the opening of section 5.4 (page 13), and the discussion, limitations, future work, and conclusion (pages 19 to 21). Locators are heading names and PDF pages, because the later headings are misnumbered in the PDF.
+- **Source and version:** Jason Hung, "How much of a measured AI preference is the model, and how much is the instrument?", arXiv:2608.23641v1, 2026-08-24, [arxiv.org/abs/2608.23641v1](https://arxiv.org/abs/2608.23641v1). Kind: single-author preprint from a research sprint. Read from the PDF: the abstract (pages 1 and 2), the list of contributions in the introduction (page 4), the instrument design (page 8), the opening of section 5.4 (page 13), and the discussion, limitations, future work, and conclusion (pages 19 to 21). Locators are heading names and PDF pages, because the later headings are misnumbered in the PDF.
 - **Unit:** eight models reached through one gateway on one date, in one prompt language (limitations, page 20).
 - **What was manipulated:** the instrument only. The study put 15 outcomes to eight models through five scored prompt formats (I1 to I4 and I7, out of eight planned instruments), five times each, for 11,400 scored elicitations (abstract, page 1; instrument design, page 8).
 
@@ -91,7 +91,7 @@ The reported finding is that "87.6 per cent of the variance separating one model
 ### Card 4. A control: reports that share one cause
 
 - **Claim type:** reported result, used here as a control on counting.
-- **Source and version:** James Chua, Jan Betley, Samuel Marks, and Owain Evans, "The Consciousness Cluster: Emergent preferences of Models that Claim to be Conscious", arXiv:2604.13051v1, 2026-03-17, [arxiv.org/abs/2604.13051](https://arxiv.org/abs/2604.13051). Kind: preprint. Read: abstract, section 1, the opening of section 2, section 2.1, section 3 (Table 2 summary of preference shifts), sections 5, 5.1, 5.2, and 7. Locators are section numbers.
+- **Source and version:** James Chua, Jan Betley, Samuel Marks, and Owain Evans, "The Consciousness Cluster: Emergent preferences of Models that Claim to be Conscious", arXiv:2604.13051v1, 2026-03-17, [arxiv.org/abs/2604.13051v1](https://arxiv.org/abs/2604.13051v1). Kind: preprint. Read: abstract, section 1, the opening of section 2, section 2.1, section 3 (Table 2 summary of preference shifts), sections 5, 5.1, 5.2, and 7. Locators are section numbers.
 - **Unit:** fine-tuned copies of named models, compared with the same models before fine-tuning and with control fine-tunes.
 - **What was manipulated:** the training data. The authors fine-tuned a model that "initially denies being conscious" to claim that it is (abstract), using 600 short question and answer pairs (section 2), and compared it with three control datasets (section 2.1).
 - **Training lineage:** stated by the authors, which is the point of the card.
@@ -108,7 +108,7 @@ The fine-tuned model then expressed further opinions, among them a negative view
 ### Card 5. A positive calibration case: a report tied to its cause
 
 - **Claim type:** reported result.
-- **Source and version:** David I. Atkinson, Dillon Plunkett, and David Bau, "Identifying Introspection From the Inside", arXiv:2610.07186v1, 2026-10-05, [arxiv.org/abs/2610.07186](https://arxiv.org/abs/2610.07186). Kind: preprint. Read: abstract, sections 1, 3, 4, 5.3, 5.4, 6, 7, and 8. Sections 2, 5.1, 5.2, and the appendices were not read. Locators are section numbers.
+- **Source and version:** David I. Atkinson, Dillon Plunkett, and David Bau, "Identifying Introspection From the Inside", arXiv:2610.07186v1, 2026-10-05, [arxiv.org/abs/2610.07186v1](https://arxiv.org/abs/2610.07186v1). Kind: preprint. Read: abstract, sections 1, 3, 4, 5.3, 5.4, 6, 7, and 8. Sections 2, 5.1, 5.2, and the appendices were not read. Locators are section numbers.
 - **Unit:** low-rank adapters trained on one open model family, compared as pairs of checkpoints. The conclusion says the results "are limited to a simple linear preference setting with lightweight adapters on a single model family" (section 8).
 - **What was independently known:** the variable being reported. The experimenters built the preference functions the adapters were trained to follow, so a report could be scored against a known target.
 - **What was manipulated:** the weights. Layer ablations, layer freezing, and attribution patching, with a cross-task intervention as a causal check (sections 4 and 5.4).

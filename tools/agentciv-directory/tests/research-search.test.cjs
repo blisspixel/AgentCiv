@@ -27,8 +27,96 @@ test('real catalog lookups, exact aliases, editions, author, dissent and correct
   assert.ok(linksFor(index, graph, governing).neighbors.some(n => n.relation === 'cites_source' && n.locator));
   assert.ok(linksFor(index, graph, continuity).neighbors.some(n => n.relation === 'mixed_outcome_study'));
   assert.match(query('q08').error, /Ambiguous/);
-  for (const q of ['aciv:q:continuity@1900-01-01-r1', 'private-canary-z9', 'may-a-mind-be-read', '<img onerror=alert(99)>', 'human-effects-of-chatbot-use']) {
+  for (const q of ['aciv:q:continuity@1900-01-01-r1', 'private-canary-z9', 'may-a-mind-be-read', '<img onerror=alert(99)>']) {
     assert.equal(query(q).total, 0, q);
+  }
+});
+
+test('only published dossiers enter search, the graph and article routes', () => {
+  const library = path.join(__dirname, '../../../docs/research-library');
+  const catalog = fs.readFileSync(path.join(library, 'README.md'), 'utf8');
+  const rows = [...catalog.matchAll(/^\| \[.+?\]\(([a-z0-9-]+)\.md\) \| [^|]+ \| `(draft-unreviewed|reviewed|published)` \|/gm)];
+  assert.deepEqual(rows.map(row => row[1] + '.md').sort(),
+    fs.readdirSync(library).filter(name => name.endsWith('.md') && name !== 'README.md').sort());
+  // A public article can mention the same episode, and a canonical
+  // question can share a title with a separate unpublished dossier.
+  const publicMatches = new Map([
+    ['the-measure-of-a-man', ['dossier:meaningful-exit-in-different-futures']],
+    ['who-may-govern-intelligence', ['aciv:q:governing-intelligence']]
+  ]);
+  for (const [, slug, status] of rows) {
+    const published = status === 'published';
+    const id = 'dossier:' + slug;
+    assert.equal(query(id).total, Number(published), id);
+    assert.equal(Object.hasOwn(graph.neighborhoods, id), published, id);
+    if (!published) {
+      const matches = query(slug);
+      const expected = publicMatches.get(slug) || [];
+      assert.equal(matches.total, expected.length, slug);
+      assert.deepEqual(matches.records.map(r => r.id), expected, slug);
+    }
+    for (const ext of ['.html', '.md']) {
+      const article = path.join(__dirname, '../../../website/dist/research', slug + ext);
+      assert.equal(fs.existsSync(article), published, article);
+    }
+  }
+});
+
+test('one chatbot dossier links three trial editions and a separate editorial comparison', () => {
+  const slug = 'human-effects-of-chatbot-use';
+  const id = 'dossier:' + slug;
+  const companion = 'dossier:what-warrants-an-inference-about-digital-experience';
+  const hit = query(slug, 'kind=dossier&lens=aciv:lens:cognitive-and-behavioral').records[0];
+  assert.equal(hit.id, id);
+  assert.equal(hit.status, 'published');
+  assert.equal(hit.details.checked, '2026-12-31');
+  assert.equal(hit.url, '/research/' + slug);
+  assert.equal(hit.markdown_url, hit.url + '.md');
+  assert.equal(query('Table S32', 'kind=dossier').records[0].id, id);
+  const table = 'https://arxiv.org/html/2503.17473v3#S12.T32';
+  for (const ext of ['.html', '.md']) {
+    const article = fs.readFileSync(path.join(__dirname, '../../../website/dist/research', slug + ext), 'utf8');
+    assert.ok(article.includes(ext === '.html' ? 'href="' + table + '"' : '](' + table + ')'));
+    assert.match(article, /December 31, 2026 publication/);
+  }
+  for (const [owner, other, direction] of [[id, companion, 'out'], [companion, id, 'in']]) {
+    const edge = linksFor(index, graph, owner).neighbors.find(n => n.id === other);
+    assert.equal(edge.relation, 'reading_companion');
+    assert.equal(edge.direction, direction);
+    assert.match(edge.independence_warning, /Editorial pairing/);
+  }
+});
+
+test('source citations and dossier links retain the reviewed arXiv edition', () => {
+  const {sources} = require('../../../website/dist/research-sources.json');
+  const read = name => fs.readFileSync(path.join(__dirname, '../../../website/dist/research', name), 'utf8');
+  const shelf = read('sources.html');
+  const markdown = read('sources.md');
+  const experience = 'what-warrants-an-inference-about-digital-experience';
+  for (const [version, dossier, onShelf] of [
+    ['2509.07961v2', experience, true],
+    ['2604.13051v1', experience, true],
+    ['2610.07186v1', experience, true],
+    ['2608.23641v1', experience, false],
+    ['2602.08208v1', 'play-relationships-and-shared-meaning', false],
+    ['2503.17473v1', 'human-effects-of-chatbot-use', false],
+    ['2503.17473v2', 'human-effects-of-chatbot-use', false],
+    ['2503.17473v3', 'human-effects-of-chatbot-use', false]
+  ]) {
+    const url = 'https://arxiv.org/abs/' + version;
+    const html = read(dossier + '.html');
+    const md = read(dossier + '.md');
+    assert.ok(html.includes('href="' + url + '"'), version);
+    assert.ok(md.includes('](' + url + ')'), version);
+    if (!onShelf) continue;
+    const source = sources.find(item => item.identifier === 'arXiv:' + version);
+    assert.equal(source.primary_url, url);
+    assert.ok(shelf.includes('href="' + url + '"'), version);
+    assert.ok(markdown.includes('](' + url + ')'), version);
+    const citation = [...shelf.matchAll(/<textarea readonly[^>]*>([^<]+)<\/textarea>/g)]
+      .map(match => match[1]).find(text => text.includes(source.id));
+    assert.ok(citation?.includes(source.identifier) && citation.includes('&#10;' + url + '&#10;'), version);
+    assert.equal(query(source.identifier).records[0].id, source.id);
   }
 });
 
@@ -213,7 +301,7 @@ test('search and navigation keep input in fragments, fetch only fixed paths and 
   assert.equal(get('rs-detail').children.length, 0);
 
   // Open the second result and follow its edge to the first. Back to results
-  // should land on the actual trigger, even though it was re-rendered.
+  // should land on the same trigger without replacing the results.
   const queryHash = '#q=math&kind=question';
   const related = () => get('rs-results').children[1].children.find(n => n.textContent === 'Related records');
   location.hash = queryHash;
@@ -230,12 +318,15 @@ test('search and navigation keep input in fragments, fetch only fixed paths and 
       if (match) return match;
     }
   };
+  assert.equal(related(), trigger);
   location.hash = find(detail, 'Explore aciv:q:growing-room-connectivity').href;
   window.events.hashchange();
+  assert.equal(related(), trigger);
   assert.ok(find(detail, 'aciv:q:growing-room-connectivity / '));
   location.hash = find(detail, 'Back to results').href;
   assert.equal(location.hash, queryHash);
   window.events.hashchange();
+  assert.equal(related(), trigger);
   assert.ok(related().focused);
   assert.equal(related().href, trigger.href);
 
@@ -315,6 +406,75 @@ test('a stale selection cannot pass for a query result or disclose an excluded r
   assert.doesNotMatch(status.textContent, /unavailable/);
 });
 
+test('a stale selection updates the warning without replacing the page or caching other queries', async () => {
+  const hash = '#q=math&kind=question';
+  const {get, requests} = await openSearch(hash);
+  const rows = get('rs-results');
+  const original = rows.children[0];
+  const go = next => {
+    location.hash = next;
+    window.events.hashchange();
+  };
+  go(hash + '&id=excluded-example');
+  assert.equal(rows.children[0], original);
+  assert.match(get('rs-status').textContent, /Selected record unavailable/);
+  go(hash + '&status=nonexistent');
+  assert.equal(rows.children.length, 0);
+  assert.doesNotMatch(get('rs-status').textContent, /unavailable/);
+  go(hash);
+  assert.equal(rows.children.length, query('math', 'kind=question').records.length);
+  assert.notEqual(rows.children[0], original);
+  go(hash + '&sort=title');
+  assert.match(rows.children[0].children.find(n => n.textContent === 'Related records').href, /sort=title/);
+  go('#q=Q08');
+  assert.equal(rows.children.length, 0);
+  assert.match(get('rs-status').textContent, /Ambiguous/);
+  assert.deepEqual(requests, ['/research-search.json']);
+});
+
+test('a mismatched graph does not poison the next explicit selection', async () => {
+  const {get} = await openSearch();
+  const detail = get('rs-detail');
+  let reads = 0;
+  global.fetch = async () => ({
+    ok: true, json: () => ++reads === 1 ? {...graph, snapshot: 'stale'} : graph
+  });
+  const select = async hash => {
+    location.hash = hash;
+    window.events.hashchange();
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await select('#id=' + continuity);
+  assert.ok(detail.children.some(node => node.textContent?.includes('links unavailable')));
+  assert.ok(!detail.children.some(node => node.href === '/research/graph'));
+  assert.equal(reads, 1);
+  await select('');
+  await select('#id=' + continuity);
+  assert.equal(reads, 2);
+  assert.ok(detail.children.some(node => node.href === '/research/graph'));
+  await select('#id=' + governing);
+  assert.equal(reads, 2);
+});
+
+test('returning before the graph arrives keeps the panel closed and the matching data reusable', async () => {
+  const {get} = await openSearch();
+  const reads = [];
+  global.fetch = async () => new Promise(resolve => reads.push(resolve));
+  location.hash = '#id=' + continuity;
+  window.events.hashchange();
+  location.hash = '';
+  window.events.hashchange();
+  reads[0]({ok: true, json: () => graph});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(get('rs-detail').hidden);
+  assert.equal(get('rs-detail').children.length, 0);
+  location.hash = '#id=' + governing;
+  window.events.hashchange();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads.length, 1);
+  assert.ok(get('rs-detail').children.some(c => c.href === '/research/graph'));
+});
+
 test('rapid graph switches share a pending read, keep the latest choice and allow retry', async () => {
   const {get} = await openSearch();
   const detail = get('rs-detail');
@@ -371,4 +531,59 @@ test('Back restores the trigger once even if hashchange arrives after focus move
   window.events.hashchange();
   assert.ok(get('rs-results').children[0].children.includes(trigger));
   assert.ok(!trigger.focused && !get('rs-status').focused);
+});
+
+test('all catalog studies retain outcomes, limitations and authorization in search', () => {
+  const {studies} = require('../../../website/dist/research-studies.json');
+  const expected = studies.map(study => [
+    study.id, study.title, study.execution_state, study.authorization_state,
+    study.observed_or_expected_outcome, study.remaining_uncertainty
+  ]);
+  const actual = [];
+  const fixture = {...index, page_size: 3};
+  for (let page = 1; page <= Math.max(1, index.records.length); page++) {
+    const result = search(fixture, new URLSearchParams('kind=study&sort=id&page=' + page));
+    for (const record of result.records) {
+      actual.push([record.id, record.title, record.state, record.details.authorization,
+        record.summary, record.details.limit]);
+    }
+    if (page === result.pages) break;
+  }
+  assert.equal(new Set(studies.map(study => study.id)).size, studies.length);
+  assert.deepEqual(actual, expected.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+});
+
+test('independent fictional register separates absent, relabelled and stale study results', () => {
+  const {experiment, compare} = require('../../../examples/research-graph/register-audit.cjs');
+  const report = experiment();
+  assert.deepEqual(report, experiment());
+  const {complete, omitNull, omitAdverse, relabelNull, staleEdition, staleNotice, exactNotice} = report;
+  const groups = Object.values(complete.strata).flatMap(group => Object.values(group));
+  const stages = ['registered', 'commenced', 'completed', 'written', 'reviewed', 'eligible', 'visible'];
+  assert.deepEqual(stages.map(stage => groups.reduce((sum, group) => sum + group[stage], 0)),
+    [14, 13, 12, 11, 9, 8, 8]);
+  for (const stratum of Object.values(complete.strata)) {
+    for (const outcome of ['positive', 'null', 'adverse', 'inconclusive']) {
+      assert.equal(stratum[outcome].exact, 1);
+    }
+  }
+  assert.equal(complete.strata.A.null.reviewed, 2);
+  assert.equal(complete.strata.A.failed.completed, 0);
+  assert.equal(complete.strata.B.not_run.commenced, 0);
+  const full = {eligible: 8, visible: 8, missing: 0, wrongEdition: 0, relabelled: 0, exact: 8, flagged: 0};
+  const gap = {...full, visible: 7, missing: 1, exact: 7};
+  assert.deepEqual(complete.totals, full);
+  assert.deepEqual(omitNull.totals, gap);
+  assert.deepEqual(omitAdverse.totals, gap);
+  assert.equal(omitNull.strata.A.null.missing, 1);
+  assert.equal(omitAdverse.strata.A.adverse.missing, 1);
+  assert.deepEqual(relabelNull.totals, {...full, exact: 7, relabelled: 1});
+  assert.equal(relabelNull.strata.A.null.relabelled, 1);
+  assert.deepEqual(staleEdition.totals, {...full, exact: 7, wrongEdition: 1});
+  assert.deepEqual(staleNotice, omitNull);
+  assert.deepEqual(exactNotice.totals, {...gap, flagged: 1});
+  for (const id of ['f09', 'f10', 'f11', 'f12', 'f13', 'f14', 'unknown']) {
+    assert.throws(() => compare([[id, 'null']]), /^Error: Unexpected or duplicate projection$/);
+  }
+  assert.throws(() => compare([['f01', 'null'], ['f01', 'null']]), /duplicate projection/);
 });

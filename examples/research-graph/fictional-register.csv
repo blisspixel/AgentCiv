@@ -1,0 +1,15 @@
+id,quality,outcome,through,disposition
+f01,A,positive,reviewed,eligible
+f02,A,null,reviewed,eligible
+f03,A,adverse,reviewed,eligible
+f04,A,inconclusive,reviewed,eligible
+f05,B,positive,reviewed,eligible
+f06,B,null,reviewed,eligible
+f07,B,adverse,reviewed,eligible
+f08,B,inconclusive,reviewed,eligible
+f09,A,null,reviewed,private
+f10,B,adverse,written,withdrawn
+f11,A,failed,commenced,failed_gate
+f12,B,not_run,registered,ineligible
+f13,A,positive,completed,awaiting_writeup
+f14,B,null,written,awaiting_review

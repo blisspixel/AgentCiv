@@ -204,7 +204,7 @@ class ResearchGraphParityTests(unittest.TestCase):
         summary = rg.verify_graph(graph, REPO / "website" / "research-library.json")
         self.assertTrue(summary["ok"])
         self.assertEqual(summary["counts"]["questions"], 4)
-        self.assertEqual(summary["counts"]["dossiers"], 5)
+        self.assertEqual(summary["counts"]["dossiers"], 6)
         self.assertEqual(summary["counts"]["sources"], 5)
         self.assertEqual(summary["counts"]["studies"], 11)
         self.assertEqual(summary["counts"]["lenses"], 6)

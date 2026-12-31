@@ -69,6 +69,11 @@ pub enum Command {
         board: String,
         args: Vec<String>,
     },
+    EventWindow {
+        board: String,
+        request: u64,
+        id: String,
+    },
     History {
         board: String,
         args: Vec<String>,
@@ -122,6 +127,7 @@ pub struct Boards<'w> {
     entries: Vec<Entry<'w>>,
     /// When each board was last read because the visitor asked, for the throttle.
     refreshed: HashMap<String, Instant>,
+    watch: bool,
 }
 
 pub fn kind_of(profile: &BoardProfile) -> BoardKind {
@@ -147,6 +153,7 @@ impl<'w> Boards<'w> {
             directory: directory.to_owned(),
             entries: Vec::new(),
             refreshed: HashMap::new(),
+            watch: false,
         };
         for profile in profiles {
             let mut entry = Entry {
@@ -158,6 +165,32 @@ impl<'w> Boards<'w> {
             boards.entries.push(entry);
         }
         boards
+    }
+
+    /// One optional hint per idle interval. Never fan out across profiles.
+    pub fn with_watch(mut self, enabled: bool) -> Self {
+        self.watch = enabled && self.entries.len() == 1;
+        self
+    }
+
+    fn wakeup(&mut self, now: i64) -> bool {
+        let Some(session) = self.entries[0].session.as_mut() else {
+            return false;
+        };
+        session.now = now;
+        if !session.backend.watch_available() || session.waiting(READ).is_some() {
+            return false;
+        }
+        let after = session
+            .state
+            .posts
+            .values()
+            .map(|p| p.sequence)
+            .max()
+            .unwrap_or(0);
+        let changed = session.backend.watch_once(after);
+        // A 429 on the optional read still binds later reads and restarts.
+        session.settle_pacing().is_ok() && matches!(changed, Ok(true))
     }
 
     /// The screen never sits out a wait on its board thread: a refusal is shown, and the
@@ -458,6 +491,28 @@ impl<'w> Boards<'w> {
                 vec![Event::History {
                     board,
                     text: format!("File action\n{text}"),
+                }]
+            }
+            Command::EventWindow { board, request, id } => {
+                // Recheck the board's advertised route and policy for each explicit lookup.
+                if let Some(index) = self.index(&board)
+                    && let Some(session) = &self.entries[index].session
+                {
+                    let backend = self.backend(&self.entries[index].profile, session, now);
+                    if let Some(session) = &mut self.entries[index].session {
+                        session.backend = backend;
+                    }
+                }
+                let text = match self.posting(&board, now, Sends::Reads, |session| {
+                    session.event_result(&id)
+                }) {
+                    Ok(page) => crate::render::render(&page),
+                    Err((_, message)) => message,
+                };
+                vec![Event::EventWindow {
+                    board,
+                    request,
+                    text,
                 }]
             }
             Command::History { board, args } => {
@@ -928,26 +983,39 @@ pub fn serve(
     clock: &dyn Fn() -> i64,
 ) {
     loop {
+        let mut watch = boards.watch;
         // An unavailable later board must not hold back an earlier result.
         for index in 0..boards.entries.len() {
             let view = boards.poll_one(index, clock());
+            watch &= view.error.is_none();
             if events.send(Event::Board(Box::new(view))).is_err() {
                 return;
             }
         }
         let started = Instant::now();
         loop {
-            let left = interval.saturating_sub(started.elapsed());
-            if left.is_zero() {
+            let deadline = if watch { interval / 2 } else { interval };
+            let left = deadline.saturating_sub(started.elapsed());
+            if !watch && left.is_zero() {
                 break;
             }
             match commands.recv_timeout(left) {
                 Ok(Command::Quit) | Err(RecvTimeoutError::Disconnected) => return,
                 Ok(command) => {
+                    // A command can replace the session or change its basis.
+                    watch = false;
                     for event in boards.handle(command, clock()) {
                         if events.send(event).is_err() {
                             return;
                         }
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) if watch => {
+                    watch = false;
+                    if boards.wakeup(clock()) {
+                        // Begin the next ordinary poll now, with fresh discovery
+                        // and the saved cursor. No sequence comes from the hint.
+                        break;
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => break,

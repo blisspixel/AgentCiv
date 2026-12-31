@@ -45,6 +45,10 @@ const APPROVED_DOSSIERS: &[(&str, &str)] = &[
         "what-survives-a-withdrawn-record.md",
         include_str!("../../../docs/research-library/what-survives-a-withdrawn-record.md"),
     ),
+    (
+        "human-effects-of-chatbot-use.md",
+        include_str!("../../../docs/research-library/human-effects-of-chatbot-use.md"),
+    ),
 ];
 
 /// Each subject links to one relevant section of a dossier in the current allowlist.
@@ -307,15 +311,15 @@ pub(crate) fn allowed_sources_set(library: &ResearchLibrary) -> BTreeSet<&str> {
 }
 
 /// Editorial connections, never evidence of independent agreement.
-struct Stop {
-    slug: &'static str,
+pub(super) struct Stop {
+    pub(super) slug: &'static str,
     section: &'static str,
     label: &'static str,
 }
 
-struct ReadingPath {
-    question: &'static str,
-    stops: [Stop; 2],
+pub(super) struct ReadingPath {
+    pub(super) question: &'static str,
+    pub(super) stops: [Stop; 2],
 }
 
 const EXPERIENCE: &str = "what-warrants-an-inference-about-digital-experience";
@@ -400,9 +404,24 @@ const READING_PATHS: &[ReadingPath] = &[
             },
         ],
     },
+    ReadingPath {
+        question: "What can a human judgment tell us about digital experience?",
+        stops: [
+            Stop {
+                slug: "human-effects-of-chatbot-use",
+                section: "does-attributing-experience-predict-following-advice",
+                label: "Check the advice-taking counterexample",
+            },
+            Stop {
+                slug: EXPERIENCE,
+                section: "short-synthesis",
+                label: "Compare the limits of three evidence methods",
+            },
+        ],
+    },
 ];
 
-fn reading_paths<'a>(
+pub(super) fn reading_paths<'a>(
     allowed: &'a BTreeSet<&str>,
 ) -> impl Iterator<Item = &'static ReadingPath> + 'a {
     READING_PATHS.iter().filter(move |path| {
@@ -531,8 +550,14 @@ pub(crate) fn render_research_page(
         "<section class=\"connection-step\" id=\"library\" aria-labelledby=\"library-title\"><div class=\"section-heading\"><h2 id=\"library-title\">04 / Research library</h2><a class=\"small-link\" href=\"/research-library.json\">Allowlist JSON</a></div><p>Source-pinned question dossiers reviewed inside the repository and explicitly added to the site build allowlist. Each dossier states what was observed, what named sources argue on more than one side, what was not verified, and what would change the assessment. Unlisted drafts stay in <a href=\"https://github.com/blisspixel/AgentCiv/blob/main/docs/research-library/README.md\">docs/research-library/</a> and are not built into this site.</p>{map}{topics}<div class=\"guide-grid\">{cards}</div></section>"
     );
     let questions_section = crate::questions::render_questions_section(questions);
+    // Keep the landing page within the bounded entry reader's budget.
+    // Strip only template indentation before inserting any generated content.
+    let template = RESEARCH_TEMPLATE
+        .split_inclusive('\n')
+        .map(|line| line.trim_start_matches(' '))
+        .collect::<String>();
     let rendered = pages::fill(
-        RESEARCH_TEMPLATE,
+        &template,
         &[
             ("DISCOVERY", discovery),
             ("RESEARCH_LIBRARY", &shelf),
@@ -1300,7 +1325,7 @@ mod tests {
         let raw = include_bytes!("../../../website/research-library.json");
         let library = parse_research_library(raw).unwrap();
         verify_compiled_allowlist(&library).unwrap();
-        assert_eq!(library.entries.len(), 5);
+        assert_eq!(library.entries.len(), 6);
         let entry = &library.entries[0];
         let source = compiled_source(&entry.source).unwrap();
         let allowed = allowed_sources_set(&library);

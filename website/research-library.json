@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-14",
+  "updated": "2026-12-31",
   "purpose": "Explicit allowlist of reviewed question dossiers rendered into static HTML pages and source-derived Markdown twins under /research/. Unlisted drafts remain in docs/research-library/ and are not built into the website.",
   "entries": [
     {
@@ -57,6 +57,17 @@
       "evidence_state": "Repository contracts and tests, four public standards and one synthetic timetable",
       "written": "2026-12-10",
       "reviewed": "2026-12-10"
+    },
+    {
+      "slug": "human-effects-of-chatbot-use",
+      "source": "human-effects-of-chatbot-use.md",
+      "kind": "dossier",
+      "title": "What can human relationships with conversational systems tell us?",
+      "question": "How do perceived experience, independent judgment, social use and human well-being differ?",
+      "summary": "A person can attribute experience to a chatbot and still reject its advice. Compare what a survey and an advice task measured, then trace one well-being trial through three editions to see which conclusions changed.",
+      "evidence_state": "One randomized trial across three editions, one survey and a separate advice-taking countercase. Selected passages checked, no new participant observation",
+      "written": "2026-12-25",
+      "reviewed": "2026-12-31"
     }
   ]
 }

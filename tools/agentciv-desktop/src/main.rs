@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod board;
+mod event;
 mod files;
 mod message;
 mod seen;
@@ -297,7 +298,12 @@ impl Editor {
                     "confirm"
                 }
             ));
-            ui.text_edit_singleline(&mut self.typed);
+            ui.text_edit_singleline(&mut self.typed)
+                .accessible_name(if demo_active {
+                    "Local review code"
+                } else {
+                    "Send confirmation code"
+                });
             if ui
                 .add_enabled(
                     self.typed == p.code && !self.typed.is_empty(),
@@ -323,7 +329,8 @@ impl Editor {
                 egui::TextEdit::multiline(&mut self.draft.text)
                     .hint_text("Write a message")
                     .desired_width(f32::INFINITY),
-            );
+            )
+            .accessible_name("Write a message");
             ui.small(if demo_active {
                 "Practice drafts stay in memory only. Leaving the demo discards them."
             } else {
@@ -386,6 +393,8 @@ struct Visit {
     id: Option<Identity>,
     terms: Option<Terms>,
     board: Option<Box<BoardView>>,
+    watch_available: bool,
+    lookup: Option<event::Lookup>,
     seen: seen::Seen,
     current: Option<String>,
     filter: usize,
@@ -709,7 +718,14 @@ impl Desktop {
                     self.status = "Marked the displayed notes on this device. Nothing sent.".into();
                 }
             }
-            Ok(Update::Board(b, seen)) => {
+            Ok(Update::Event(result)) => {
+                if let Some(panel) = &mut self.visit.lookup {
+                    panel.result = Some(result);
+                }
+            }
+            Ok(Update::WatchStopped(message)) => self.status = message.into(),
+            Ok(Update::Board(b, seen, watch_available)) => {
+                self.visit.watch_available = watch_available;
                 self.visit.seen = seen;
                 if self.visit.current.as_ref().is_some_and(|key| {
                     !b.posts.iter().any(|p| &p.area == key)
@@ -1431,6 +1447,9 @@ impl Desktop {
             }
             return;
         }
+        if self.event_panel(ui) {
+            return;
+        }
         if self.visit.editor.is_some() {
             reading_pane(
                 ui,
@@ -1508,6 +1527,15 @@ impl Desktop {
                     }
                 },
             );
+            return;
+        }
+        if self.visit.watch_available
+            && !self.visit.demo_active
+            && let Some(board) = &self.visit.board
+            && ui.button("Wait 1 s for changes and show newest").clicked()
+        {
+            let after = board.posts.iter().map(|p| p.sequence).max().unwrap_or(0);
+            self.launch(Action::WatchOnce(after), ui.ctx());
             return;
         }
         if let Some(pos) = self.visit.board.as_ref().and_then(|b| b.history.as_ref()) {
@@ -1713,7 +1741,8 @@ impl Desktop {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.visit.find)
                                 .hint_text("Find in messages"),
-                        );
+                        )
+                        .accessible_name("Find in messages");
                         let q = self.visit.find.to_lowercase();
                         let mut listed = std::collections::BTreeSet::new();
                         let inbox = ScrollArea::vertical().id_salt("inbox");
@@ -2057,6 +2086,15 @@ impl Desktop {
                     ui.label("Page Up and Page Down scroll the page. Marks, practice drafts and appearance changes disappear when you leave.");
                     ui.label(agentciv_board::demo::DEMO_NEXT_STEPS);
                 }
+            }
+            // Reveal newly focused controls in the scrollable demo body.
+            // Let readers page away again without losing their place.
+            if let Some(id) = ui.memory(|m| m.focused())
+                && let Some(control) = ui.ctx().read_response(id)
+                && control.gained_focus()
+                && !control.interact_rect.contains_rect(control.rect)
+            {
+                control.scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
             }
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::PageDown)) {
                 ui.scroll_with_delta(egui::vec2(0., -step));

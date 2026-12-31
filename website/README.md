@@ -106,6 +106,23 @@ note. The reader saw the same note before and after Ctrl-C and restart
 with that configuration.
 The checkout wrapper and other platforms are outside this check.
 
+For an outside project, resolve its release tag to the commit, including
+the target of an annotated tag. Compare each excerpt with a contiguous
+passage and check requirements, first action and exit against that edition.
+The [Fragr hosting guide](https://github.com/blisspixel/fragr/blob/7fbb31a0ee9c8e6a1b65f55d835a99fe03227ea1/docs/HOSTING.md)
+distinguishes leaving a match from stopping your own server.
+Review drift before updating the date or the offline expectations in
+`reviewed_worlds_use_the_same_tagged_guides_and_previews`. The builder
+does not poll providers or run their software.
+
+Compare `/worlds` at `d056d668` and the candidate on two tasks. Identify
+a Linux x86_64 room that retains a note after shutdown, then a Windows x64
+local bot match without an account or external service. Record what the
+source establishes, which control to use first and last and what remains.
+Count disclosures and unresolved steps separately. Repeat with one
+`/directory.json` or `/worlds.md` response. An incomplete path with
+fewer clicks does not count as success.
+
 Catalog table labels are fixed: worlds uses id, name, kind, availability,
 interfaces; resources uses id, title, reviewed, url. Definition-style fields
 use source JSON names: updated, purpose, summary, notes, source_url, guide_url,

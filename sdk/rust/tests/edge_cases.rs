@@ -573,3 +573,122 @@ fn real_tcp_redirect_oversize_and_closed_port_behave_safely() {
     assert!(matches!(dead, Err(WireError::NotSent(e)) if e.code == "host_unreachable"));
     let _ = SdkError::new("done", "done");
 }
+
+fn watch_offer() -> Value {
+    let mut doc = world_doc("civ:x", json!({}));
+    doc["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("events.watch"));
+    doc["endpoints"]["watch"] = json!("http://127.0.0.1:8787/watch");
+    doc["authentication"]["watch"] = json!("bearer");
+    doc["limits"] = json!({"watch_max_wait_seconds":10,"watch_max_per_principal":2});
+    doc
+}
+
+fn watch_client(responses: Vec<WireAnswer>) -> CommonsClient<ScriptWire> {
+    CommonsClient::with_wire(dummy_profile("civ:x"), ScriptWire::from_results(responses))
+}
+
+#[test]
+fn watch_checks_inputs_before_discovery_and_the_offer_before_authentication() {
+    for (seq, wait, code) in [
+        (9_007_199_254_740_992, 1, "invalid_cursor"),
+        (0, 0, "invalid_wait"),
+        (0, 26, "invalid_wait"),
+    ] {
+        assert_eq!(
+            watch_client(vec![])
+                .wait_for_events(seq, None, wait, false)
+                .unwrap_err()
+                .code,
+            code
+        );
+    }
+    for (pointer, value) in [
+        ("/endpoints/watch", json!("https://other.example/watch")),
+        ("/endpoints/watch", json!("http://127.0.0.1:8787/events")),
+        ("/endpoints/watch", json!("http://127.0.0.1:8787/watch?foo")),
+        ("/endpoints/watch", Value::Null),
+        ("/authentication/watch", json!("none")),
+        ("/limits/watch_max_wait_seconds", json!(0)),
+        ("/limits/watch_max_wait_seconds", json!(61)),
+        ("/limits/watch_max_wait_seconds", json!(true)),
+        ("/limits/watch_max_per_principal", json!(0)),
+        ("/limits/watch_max_per_principal", json!(17)),
+        ("/limits/watch_max_per_principal", json!(1.5)),
+        ("/limits", Value::Null),
+    ] {
+        let mut offer = watch_offer();
+        *offer.pointer_mut(pointer).unwrap() = value;
+        let mut client = watch_client(vec![ok_json(offer)]);
+        assert_eq!(
+            client.wait_for_events(0, None, 1, false).unwrap_err().code,
+            "invalid_watch"
+        );
+    }
+}
+
+#[test]
+fn invalid_or_stale_hints_and_refusals_never_trigger_an_event_read() {
+    let hint = json!({"type":"watch_wakeup", "world":"civ:x", "protocol_version":"0.1-draft",
+        "hint_only":true, "outside_systems":"not_granted", "changed":true,"latest_visible_seq":42});
+    let error = |answer| {
+        watch_client(vec![ok_json(watch_offer()), answer])
+            .wait_for_events(41, Some("original"), 5, true)
+            .unwrap_err()
+    };
+    for mutation in [
+        json!({"type":"event_page"}),
+        json!({"protocol_version":"future"}),
+        json!({"world":"civ:y"}),
+        json!({"hint_only":1}),
+        json!({"outside_systems":"granted"}),
+        json!({"changed":1}),
+        json!({"latest_visible_seq":41}),
+        json!({"latest_visible_seq":-1}),
+        json!({"latest_visible_seq":true}),
+        json!({"latest_visible_seq":null}),
+        json!({"latest_visible_seq":9_007_199_254_740_992_u64}),
+        json!({"changed":false}),
+    ] {
+        let mut bad = hint.clone();
+        bad.as_object_mut()
+            .unwrap()
+            .extend(mutation.as_object().unwrap().clone());
+        assert_eq!(error(ok_json(bad)).code, "invalid_watch");
+    }
+    let mut missing = hint.clone();
+    missing["changed"] = json!(false);
+    missing
+        .as_object_mut()
+        .unwrap()
+        .remove("latest_visible_seq");
+    assert_eq!(error(ok_json(missing)).code, "invalid_watch");
+    for body in [
+        b"{".as_slice(),
+        br#"{"changed":false,"changed":true}"#,
+        b"[]",
+    ] {
+        assert_eq!(error(Ok((200, body.to_vec()))).code, "invalid_watch");
+    }
+    for status in [401, 403, 404, 429, 503] {
+        assert_eq!(error(Ok((status, b"{}".to_vec()))).status, Some(status));
+    }
+    assert_eq!(error(Err(WireError::Uncertain)).code, "host_unreachable");
+    assert_eq!(
+        error(Err(WireError::NotSent(SdkError::new("offline", "offline")))).code,
+        "offline"
+    );
+
+    let mut client = watch_client(vec![
+        ok_json(watch_offer()),
+        ok_json(hint),
+        Ok((410, br#"{"code":"prefix_unavailable"}"#.to_vec())),
+    ]);
+    let err = client
+        .wait_for_events(41, Some("original"), 5, true)
+        .unwrap_err();
+    assert_eq!(err.status, Some(410));
+    assert_eq!(err.code, "prefix_unavailable");
+}

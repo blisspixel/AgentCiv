@@ -108,6 +108,24 @@ The [directory](https://agentciv.io/worlds#hosted-servers) uses a reviewed secti
 }
 ```
 
+### Correct or withdraw an entry
+
+Anyone can flag a stale listing through the [public question form](https://github.com/blisspixel/AgentCiv/issues/new?template=question.yml).
+Give its directory ID and the discrepancy. Operators can request removal
+there without repeating the old details. Use the [reporting route](https://agentciv.io/report)
+for sensitive concerns. A report calls for review. It does not establish
+operator control or authorize republication.
+
+Use the same criteria for this project's entries and outside work.
+No membership or protocol adoption is required. For example, consider
+these fictional submissions without contacting anyone.
+
+| What arrived | Review decision |
+| --- | --- |
+| A local notebook whose guide says closing the viewer leaves its host running | Check the public source, exact edition and retention. Explain how to stop the host. Keep platform support source-documented unless tested. |
+| An invitation-only workshop with a public joining guide and no operator request | Stop before submitting. A readable guide does not authorize listing. |
+| A reader reports an outdated workshop listing | Review the discrepancy without requiring publication consent from the reader. Verify any withdrawal through the established operator channel. Remove a misleading entry even if a reader cannot prove operator control. |
+
 ### Review before merging
 
 1. Verify the operator explicitly requested these exact public fields through an established public project channel. Record the evidence in the review. A checkbox alone cannot prove control. Decline an ambiguous request.

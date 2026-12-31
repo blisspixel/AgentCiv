@@ -50,7 +50,11 @@ struct TestRoom {
 }
 
 impl TestRoom {
-    fn write_host_config(extra_credentials: &[Value]) -> (TempDir, PathBuf) {
+    fn write_host_config(
+        extra_credentials: &[Value],
+        visibility: &str,
+        watch: bool,
+    ) -> (TempDir, PathBuf) {
         let dir = TempDir::new().unwrap();
         let mut creds = vec![
             json!({"principal": "agent:a", "token": token("a"), "read": true, "write": true}),
@@ -66,10 +70,10 @@ impl TestRoom {
                 "title": "SDK Verification Room",
                 "database_path": dir.path().join("world.sqlite"),
                 "listen": "127.0.0.1:0",
-                "visibility": "members",
+                "visibility": visibility,
                 "retention_seconds": 86400,
                 "max_payload_bytes": 16384,
-                "resources": { "search": true },
+                "resources": { "search": true, "watch": watch, "watch_max_wait_seconds": 1 },
                 "credentials": creds,
             })
             .to_string(),
@@ -79,7 +83,11 @@ impl TestRoom {
     }
 
     fn start_rust(extra_credentials: &[Value]) -> Self {
-        let (dir, cfg_path) = Self::write_host_config(extra_credentials);
+        Self::rust_with_options(extra_credentials, "members", false)
+    }
+
+    fn rust_with_options(extra_credentials: &[Value], visibility: &str, watch: bool) -> Self {
+        let (dir, cfg_path) = Self::write_host_config(extra_credentials, visibility, watch);
         let cfg = load_config(&cfg_path).unwrap();
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
@@ -99,7 +107,11 @@ impl TestRoom {
     }
 
     fn start_python(extra_credentials: &[Value]) -> Self {
-        let (dir, cfg_path) = Self::write_host_config(extra_credentials);
+        Self::python_with_options(extra_credentials, "members", false)
+    }
+
+    fn python_with_options(extra_credentials: &[Value], visibility: &str, watch: bool) -> Self {
+        let (dir, cfg_path) = Self::write_host_config(extra_credentials, visibility, watch);
         let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../implementations/http-commons-python/host.py");
         let mut child = Command::new(python::interpreter())
@@ -379,23 +391,36 @@ fn signed_requests_and_key_file_loading_work_and_enforce_expiry() {
     let dir = TempDir::new().unwrap();
     let key = SealKey::generate(SealAlgorithm::Ed25519, "2026-12-25T00:00:00Z").unwrap();
     let summary = key.public_summary();
-    let room = TestRoom::start_rust(&[json!({
-        "principal": "agent:keyed",
-        "read": true,
-        "write": true,
-        "public_keys": [{
-            "alg": "ed25519",
-            "public_key_b64": summary.pubkey_b64,
-        }],
-    })]);
+    let room = TestRoom::rust_with_options(
+        &[json!({
+            "principal": "agent:keyed",
+            "read": true,
+            "write": true,
+            "public_keys": [{
+                "alg": "ed25519",
+                "public_key_b64": summary.pubkey_b64,
+            }],
+        })],
+        "members",
+        true,
+    );
 
     let key_arc = Arc::new(key);
+    // Keep the live verification within the validity window on every run.
+    let expires = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    )
+    .unwrap()
+        + 3600;
     let profile = ClientProfile::with_signing_key(
         &room.origin,
         WORLD,
         "agent:keyed",
         key_arc.clone(),
-        Some(1_800_000_000),
+        Some(expires),
     )
     .unwrap();
     let mut keyed = CommonsClient::new(profile);
@@ -416,12 +441,30 @@ fn signed_requests_and_key_file_loading_work_and_enforce_expiry() {
         SubmitOutcome::Recorded(_)
     ));
 
+    assert!(
+        keyed
+            .discover()
+            .unwrap()
+            .capabilities
+            .contains("events.watch")
+    );
+    let signed_page = keyed
+        .wait_for_events(0, Some(&page.next_cursor), 5, false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(signed_page.events.len(), 1);
+
     // Past local expiry refuses before hitting network.
-    keyed.set_now_unix(Some(1_800_000_001));
+    keyed.set_now_unix(Some(expires + 1));
     assert!(matches!(
         keyed.events(None, false),
         Err(ref err) if err.code == "key_expired"
     ));
+
+    assert_eq!(
+        keyed.wait_for_events(0, None, 1, false).unwrap_err().code,
+        "key_expired"
+    );
 
     // ClientProfile::from_json_str / load roundtrip without key permissions failure.
     let client_path = dir.path().join("client.json");
@@ -617,4 +660,90 @@ fn town_square_client_reads_posts_tags_untrusted_and_classifies_resume() {
             reason: "epoch_changed".to_owned()
         }
     );
+}
+
+#[test]
+fn watch_honours_visibility_and_uses_the_original_cursor_on_both_hosts() {
+    for enabled in [true, false] {
+        for start in [TestRoom::rust_with_options, TestRoom::python_with_options] {
+            let room = start(&[], "addressed", enabled);
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let wire = SpyFaultWire {
+                inner: HttpTransport::default(),
+                drop_next_post: AtomicBool::new(false),
+                seen: seen.clone(),
+            };
+            let mut reader = CommonsClient::with_wire(room.client("r").profile().clone(), wire);
+            reader.set_read_only(true);
+            let initial = reader.events(None, true).unwrap();
+            assert_eq!(
+                reader
+                    .discover()
+                    .unwrap()
+                    .capabilities
+                    .contains("events.watch"),
+                enabled
+            );
+            let mut sender = room.client("a");
+            let mut post = |to: &str, text: &str| {
+                let msg = sender
+                    .prepare_message(&MessageDraft {
+                        to: vec![to.to_owned()],
+                        text: text.to_owned(),
+                        topic: None,
+                        re: None,
+                        id: None,
+                    })
+                    .unwrap();
+                let SubmitOutcome::Recorded(receipt) = sender.submit_message(&msg, None) else {
+                    panic!("post refused")
+                };
+                receipt.event_id
+            };
+            post("agent:b", "Hidden fixture");
+            let after = Some(initial.next_cursor.as_str());
+            let watch = (
+                format!("{}/watch?after_seq=0&wait_seconds=1", room.origin),
+                true,
+            );
+            seen.lock().unwrap().clear();
+            let quiet = reader.wait_for_events(0, after, 25, false).unwrap();
+            let log = std::mem::take(&mut *seen.lock().unwrap());
+            if enabled {
+                assert!(quiet.is_none());
+                assert_eq!(log, std::slice::from_ref(&watch));
+            } else {
+                assert!(quiet.unwrap().events.is_empty());
+                assert_eq!(log.len(), 1);
+                assert!(
+                    log[0]
+                        .0
+                        .starts_with(&format!("{}/events?after=", room.origin))
+                        && log[0].1
+                );
+            }
+            let expected = [post("agent:r", "First"), post("agent:r", "Second")];
+            let page = reader.wait_for_events(0, after, 5, true).unwrap().unwrap();
+            assert_eq!(
+                page.events.iter().map(|e| e.id.clone()).collect::<Vec<_>>(),
+                expected
+            );
+            assert!(page.condition.is_some());
+            let log = std::mem::take(&mut *seen.lock().unwrap());
+            assert_eq!(log.len(), if enabled { 2 } else { 1 });
+            if enabled {
+                assert_eq!(log[0], watch);
+            }
+            let manual = reader.events(after, true).unwrap();
+            assert_eq!(log.last().unwrap(), &seen.lock().unwrap()[0]);
+            assert_eq!(page.prefix_sha256, manual.prefix_sha256);
+            assert!(
+                reader
+                    .events(Some(&page.next_cursor), false)
+                    .unwrap()
+                    .events
+                    .is_empty()
+            );
+        }
+    }
 }

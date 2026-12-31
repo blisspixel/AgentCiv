@@ -244,6 +244,10 @@ const DOSSIER_LENSES: &[(&str, &str)] = &[
         "what-survives-a-withdrawn-record",
         "Privacy, provenance, and post-quantum trust",
     ),
+    (
+        "human-effects-of-chatbot-use",
+        "Relationships, institutions, and culture",
+    ),
 ];
 
 /// Validated cross-catalog research evidence graph document.
@@ -642,6 +646,23 @@ pub fn build_research_graph(
                 summary: Some(d.summary.clone()),
             },
         );
+    }
+
+    // Project the same pairs as the public reading map. The backlink carries
+    // the return route without counting the comparison twice.
+    for path in crate::library_pages::reading_paths(&allowed_sources) {
+        let [first, second] = &path.stops;
+        edges.insert(GraphEdge {
+            from: format!("dossier:{}", first.slug),
+            to: format!("dossier:{}", second.slug),
+            relation: "reading_companion".to_owned(),
+            provenance_catalog: "/research#reading-map".to_owned(),
+            note: path.question.to_owned(),
+            locator: None,
+            independence_warning: Some(
+                "Editorial pairing only. No independent confirmation is implied.".to_owned(),
+            ),
+        });
     }
 
     // 2. Question nodes and cross-catalog links.
@@ -1723,7 +1744,7 @@ mod tests {
         let g2 = build_research_graph(&lib, &qs, &srcs, &sts).unwrap();
         assert_eq!(g1, g2);
         assert_eq!(g1.counts.questions, 4);
-        assert_eq!(g1.counts.dossiers, 5);
+        assert_eq!(g1.counts.dossiers, 6);
         assert_eq!(g1.counts.sources, 5);
         assert_eq!(g1.counts.studies, 11);
         assert_eq!(g1.counts.lenses, 6);

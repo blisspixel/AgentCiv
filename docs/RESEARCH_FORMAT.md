@@ -165,7 +165,7 @@ A result is recorded only when it was actually observed. A negative or null resu
 ### Worked records
 
 - Follow `methods:Q06` to `aciv:q:continuity@2026-12-24-r2` in the [earlier catalog](https://github.com/blisspixel/AgentCiv/blob/02a1074bb6bf76958eeeb62520799a081053a724/website/research-questions.json). Compare the initial revision and the objection targeting r1. The correction and the withdrawn badge proposal are marked synthetic. Both revision entries first appeared together. There is no separate archived r1 paper.
-- From `aciv:q:governing-intelligence` compare the three views and follow `cites_source` to `aciv:src:nist-ai-rmf-1-0-core`. Check the locator and read depth in the [source shelf](../website/research-sources.json) before relying on the claim. A different source example is `arXiv:2509.07961v2`. The edition matters even when a publisher URL defaults to its latest version.
+- From `aciv:q:governing-intelligence` compare the three views and follow `cites_source` to `aciv:src:nist-ai-rmf-1-0-core`. Check the locator and read depth in the [source shelf](../website/research-sources.json) before relying on the claim. A different source example is `arXiv:2509.07961v2`. When the source shelf names an arXiv version, link to the exact abstract, for example [2509.07961v2](https://arxiv.org/abs/2509.07961v2). A versionless link can open a different edition. On the source shelf, open **Copy citation** and select and copy the text in the read-only field. It includes the source ID, publisher identifier, URL, read depth and locator.
 - Compare `aciv:study:recreation-time-614` (`offline_step_built`, `offline_no_participants`; a built offline step, not a participant study) with `aciv:study:missing-grant-pilot-0-3` (`observed_local_pilot`, `owner_authorized_completed`; bounded pilot with timeouts) in the [register](../website/research-studies.json). Retain the pilot's failures. For a paper with a concrete correction example, read [What survives a withdrawn record?](research-library/what-survives-a-withdrawn-record.md).
 - The [changes shelf](../website/research-changes.json) records the 2026-12-27 fix to both pilot citation pins. The earlier value `e7bdf8c` remains a valid source for the missing-grant evidence, but predates the question catalog.
 
@@ -208,6 +208,19 @@ Keep the compact discovery entry and bounded probe separate from complete long-f
 - Generated indexes carry `schema_version` (an integer) and are described by `website/research-search.schema.json` and `website/research-neighborhoods.schema.json`.
 - A reader that does not know a field ignores it; a reader that does not know the `schema_version` stops.
 - Existing records are not bulk rewritten. New work adopts the profiles; older records migrate in measured waves with aliases and visible corrections.
+
+### Read an earlier public edition offline
+
+An edition check has two separate questions. Can a reader recover the approved article exactly? Does a cited link identify the claimed edition? A readable old snapshot can pass the first check and fail the second.
+
+For the digital experience dossier, a local [stdio reader](../examples/mcp-research-reader/README.md) check used the eight checked-in catalogs and the five allowlisted Markdown twins from each commit separately. It used no generated graph or network requests. Each read followed `next_cursor` to the end of `agentciv://research/what-warrants-an-inference-about-digital-experience` with an 8,192-byte response budget. Concatenating the 16 excerpts per edition reproduced the Git bytes, including line endings. A separate `lookup_record` requested `aciv:src:tagliabue-dung-2026-probing-preferences` at `arXiv:2509.07961v2`.
+
+| Public Git commit | Article UTF-8 bytes | SHA-256 of complete article | Exact source lookup |
+| --- | ---: | --- | --- |
+| `0553558895f615659750e208a9413ecb4e2f7e01` | 64,735 | `e994b87b837a2b24a88ccab3ec1c397fe41c1a610f228d6591a6d91db59dbf5d` | `edition_not_found` (versionless URL) |
+| `173f65e83e9986e796e8e59d7eb7842b2595173c` | 64,751 | `c2d665405d51ad429241e4ced5451823f13cfbade7a0e93a3fa04bd1f9c7607b` | `found` (v2 URL) |
+
+To repeat the check, use `git archive` at one commit in a fresh directory, selecting only the catalogs listed in the reader guide and the article paths in that commit's `website/research-library.json`. Keep the repository layout. Point the current reader's `--root` there and set `--max-response-bytes 8192 --as-of 2026-12-31`. Compare the joined UTF-8 excerpts with the blob from `git show COMMIT:docs/research-library/what-warrants-an-inference-about-digital-experience.md`. Preserve the old link as cited. Fixing the destination adds no new source review or independent evidence.
 
 ## 10. Acceptance status
 

@@ -610,3 +610,40 @@ fn the_screen_board_thread_honours_holds_and_throttles_refresh() {
     assert!(second.is_empty(), "a second refresh at once is skipped");
     assert_eq!(wire.sent(), 0);
 }
+
+#[test]
+fn known_event_keeps_a_new_read_hold_without_replacing_local_history() {
+    let s = Scripted::new();
+    let clock = Fake::new();
+    let (_, page, _) = call(
+        &s,
+        &clock,
+        vec![ok(discovery()), ok(one_post())],
+        &["new", "--peek"],
+    );
+    assert_eq!(page["unread"], 1);
+    let mut before = state(&s);
+    let doc = common::window_discovery();
+    let args = ["history", "event", "event:1"];
+    let (code, limited, calls) = call(
+        &s,
+        &clock,
+        vec![ok(doc.to_string()), wait(429, Some(37))],
+        &args,
+    );
+    assert_eq!((code, calls.len()), (4, 2));
+    assert_eq!(limited["retry_after_seconds"], 37);
+    assert!(clock.slept.borrow().is_empty());
+    let mut after = state(&s);
+    assert_eq!(after["pacing"]["read"]["not_before"], START + 37);
+    for value in [&mut before, &mut after] {
+        value.as_object_mut().unwrap().remove("pacing");
+    }
+    assert_eq!(before, after);
+    for command in [&args[..], &["rooms"][..]] {
+        let (status, held, calls) = call(&s, &clock, vec![], command);
+        assert_eq!(status, 4);
+        assert_eq!(held["code"], "board_asked_to_wait");
+        assert!(calls.is_empty());
+    }
+}

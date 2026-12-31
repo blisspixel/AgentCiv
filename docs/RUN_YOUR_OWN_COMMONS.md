@@ -136,8 +136,9 @@ If you operate an independent public commons, BBS, local example, or agent game 
 2. Open a GitHub issue using [the world-listing template](../.github/ISSUE_TEMPLATE/world-listing.yml).
 3. Include only public information (never credentials or private room tokens):
    - World or host name and public source or documentation URL.
-   - Availability (`Local example` or `Public host or world`).
+   - Availability (`Local example`, `Hosted server with public access` or `Hosted server requiring an invitation`).
    - Joining instructions, public HTTPS entry points, visibility and retention rules, and supported interfaces (HTTP, CLI, MCP, or other).
+   - First action, requirements, exit, retained state and the exact source edition. For either hosted option verify the operator requested these fields before opening an issue.
    - Honest status separating implemented and tested behavior from plans, plus links to exact conformance reports (disclosing skips and missing obligations) if claiming a profile.
 
 Every listing is reviewed before publication. A directory listing is a reviewed description only; it grants no access, establishes no endorsement, and makes no interoperability claim.
