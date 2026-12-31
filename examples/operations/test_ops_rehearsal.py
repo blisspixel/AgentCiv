@@ -115,6 +115,50 @@ class OperationalReadinessTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ops_rehearsal._extract_bundle_tar(tampered, key, work / "out-tamper")
 
+    def test_backup_refuses_before_body_reads_or_encryption(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            key_path = root / "operator.key"
+            archive = root / "archive"
+            key = ops_rehearsal.generate_backup_key(key_path, archive)
+            snapshot = root / "snapshot"
+            snapshot.mkdir()
+            manifest = snapshot / "manifest.json"
+            objects = snapshot / "objects"
+            objects.mkdir()
+            payload = objects / ("a" * 99)
+            payload.write_bytes(b"x" * 513)
+            manifest.write_text(json.dumps({"snapshot_id": "one", "world_id": "civ:test"}), encoding="utf-8")
+            first = ops_rehearsal.encrypted_backup_and_rotate(snapshot, archive, key_path, 200_000)
+            prior = Path(first["archive_file"])
+            original = prior.read_bytes()
+            manifest.write_text(json.dumps({"snapshot_id": "two", "world_id": "civ:test"}), encoding="utf-8")
+            exact = len(original) + first["peak_projected_bytes"]
+
+            with patch("tarfile.TarFile.addfile", side_effect=AssertionError("read snapshot body")), patch.object(
+                ops_rehearsal, "AESGCM", side_effect=AssertionError("started encryption")
+            ):
+                with self.assertRaisesRegex(RuntimeError, "backup_budget_exceeded"):
+                    ops_rehearsal.encrypted_backup_and_rotate(snapshot, archive, key_path, exact - 1)
+                with payload.open("wb") as f:
+                    f.truncate(ops_rehearsal.MAX_REHEARSAL_TAR_BYTES)
+                with self.assertRaisesRegex(RuntimeError, "backup_demo_limit"):
+                    ops_rehearsal.encrypted_backup_and_rotate(snapshot, archive, key_path, 2**34)
+                header = manifest.read_bytes()
+                manifest.write_bytes(header + b" " * ops_rehearsal.MAX_MANIFEST_BYTES)
+                with self.assertRaisesRegex(RuntimeError, "backup_demo_limit: manifest"):
+                    ops_rehearsal.encrypted_backup_and_rotate(snapshot, archive, key_path, 2**34)
+                manifest.write_bytes(header)
+
+            self.assertEqual(list(archive.iterdir()), [prior])
+            self.assertEqual(prior.read_bytes(), original)
+            restored = ops_rehearsal._extract_bundle_tar(prior, key, root / "restored")
+            self.assertEqual((restored / "objects" / payload.name).read_bytes(), b"x" * 513)
+            payload.write_bytes(b"x" * 513)
+            second = ops_rehearsal.encrypted_backup_and_rotate(snapshot, archive, key_path, exact)
+            self.assertEqual(second["peak_projected_bytes"], exact)
+            self.assertEqual(second["pruned_backups"], [prior.name])
+
     def test_audio_fixture_decoder_player_and_failure_guards(self) -> None:
         wav_bytes, moments = ops_rehearsal.make_timed_pcm_wav()
         wav_sha = hashlib.sha256(wav_bytes).hexdigest()
