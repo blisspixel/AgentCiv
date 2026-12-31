@@ -69,6 +69,11 @@ pub enum Command {
         board: String,
         args: Vec<String>,
     },
+    EventWindow {
+        board: String,
+        request: u64,
+        id: String,
+    },
     History {
         board: String,
         args: Vec<String>,
@@ -486,6 +491,28 @@ impl<'w> Boards<'w> {
                 vec![Event::History {
                     board,
                     text: format!("File action\n{text}"),
+                }]
+            }
+            Command::EventWindow { board, request, id } => {
+                // Recheck the board's advertised route and policy for each explicit lookup.
+                if let Some(index) = self.index(&board)
+                    && let Some(session) = &self.entries[index].session
+                {
+                    let backend = self.backend(&self.entries[index].profile, session, now);
+                    if let Some(session) = &mut self.entries[index].session {
+                        session.backend = backend;
+                    }
+                }
+                let text = match self.posting(&board, now, Sends::Reads, |session| {
+                    session.event_result(&id)
+                }) {
+                    Ok(page) => crate::render::render(&page),
+                    Err((_, message)) => message,
+                };
+                vec![Event::EventWindow {
+                    board,
+                    request,
+                    text,
                 }]
             }
             Command::History { board, args } => {

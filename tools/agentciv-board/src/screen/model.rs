@@ -558,6 +558,12 @@ pub enum Overlay {
         text: String,
         scroll: usize,
     },
+    EventWindow {
+        board: String,
+        request: u64,
+        text: String,
+        scroll: usize,
+    },
     History {
         board: String,
         text: String,
@@ -626,6 +632,11 @@ pub enum Event {
         board: String,
         text: String,
     },
+    EventWindow {
+        board: String,
+        request: u64,
+        text: String,
+    },
     History {
         board: String,
         text: String,
@@ -658,6 +669,8 @@ pub struct App {
     pub current: usize,
     pub view: View,
     pub overlay: Option<Overlay>,
+    /// A late answer cannot replace another lookup after Esc, even on the same board.
+    window_request: u64,
     pub keymap: KeyMap,
     pub themes: Vec<Theme>,
     /// The theme under the cursor in the theme chooser, shown before it is applied.
@@ -701,6 +714,7 @@ impl App {
             current: 0,
             view: View::Overview { selected: 0 },
             overlay: None,
+            window_request: 0,
             keymap,
             themes,
             previewing: None,
@@ -986,6 +1000,25 @@ pub fn step(app: &mut App, event: Event) -> Vec<Effect> {
                         app.status = "Kept the existing draft. No file added.".into();
                     }
                 }
+            }
+        }
+        Event::EventWindow {
+            board,
+            request,
+            text,
+        } => {
+            if app.board().is_some_and(|b| b.name == board)
+                && let Some(Overlay::EventWindow {
+                    board: name,
+                    request: pending,
+                    text: body,
+                    scroll,
+                }) = &mut app.overlay
+                && *name == board
+                && *pending == request
+            {
+                *body = text;
+                *scroll = 0;
             }
         }
         Event::History { board, text } => {
@@ -2213,8 +2246,29 @@ pub fn run_command(app: &mut App, line: &str, effects: &mut Vec<Effect>) {
                 return;
             };
             let args: Vec<_> = rest.split_whitespace().map(str::to_owned).collect();
+            if args.first().is_some_and(|word| word == "event") {
+                if args.len() != 2 {
+                    app.status = "Use :history event EVENT_ID.".into();
+                    return;
+                }
+                app.window_request = app.window_request.wrapping_add(1);
+                let request = app.window_request;
+                app.overlay = Some(Overlay::EventWindow {
+                    board: board.clone(),
+                    request,
+                    text: "Loading source...".into(),
+                    scroll: 0,
+                });
+                effects.push(Effect::Command(Command::EventWindow {
+                    board,
+                    request,
+                    id: args[1].clone(),
+                }));
+                return;
+            }
             if args.len() > 3 {
-                app.status = "Use :history newest, oldest, earlier, later or resume.".into();
+                app.status =
+                    "Use :history newest, oldest, earlier, later, resume or event EVENT_ID.".into();
                 return;
             }
             app.overlay = Some(Overlay::History {
@@ -2476,8 +2530,12 @@ fn overlay_key(app: &mut App, key: Key, effects: &mut Vec<Effect>) {
             )),
             _ => Some(Overlay::Question(index)),
         },
-        mut sheet @ (Overlay::History { .. } | Overlay::Drafts { .. }) => {
-            let (Overlay::History { scroll, .. } | Overlay::Drafts { scroll, .. }) = &mut sheet
+        mut sheet @ (Overlay::History { .. }
+        | Overlay::EventWindow { .. }
+        | Overlay::Drafts { .. }) => {
+            let (Overlay::History { scroll, .. }
+            | Overlay::EventWindow { scroll, .. }
+            | Overlay::Drafts { scroll, .. }) = &mut sheet
             else {
                 unreachable!()
             };

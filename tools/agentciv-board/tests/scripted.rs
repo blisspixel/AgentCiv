@@ -1254,3 +1254,123 @@ fn history_rejects_mixed_worlds_wrong_audiences_and_repeated_positions() {
     assert_eq!(run("earlier", 410, &json!({}))["code"], "history_expired");
     assert_eq!(run("earlier", 200, &answer)["earlier"], true);
 }
+
+#[test]
+fn known_event_requires_a_safe_route_and_a_consistent_window() {
+    let s = Scripted::new();
+    let args = ["history", "event", "event:4"];
+    let doc = common::window_discovery();
+    let advertised = || Ok((200, doc.to_string()));
+    for id in ["", SCRIPT_TOKEN, "event:\n5", &"x".repeat(257)] {
+        let (status, _, calls) = s.run(vec![], &["history", "event", id]);
+        assert_ne!(status, 0);
+        assert!(calls.is_empty());
+    }
+    let mut old = doc.clone();
+    old["authentication"]["event_window"] = json!("none");
+    let mut wrong = doc.clone();
+    wrong["endpoints"]["event_window"] = json!("https://other.example/events/window");
+    for reply in [
+        world(),
+        Ok((200, old.to_string())),
+        Ok((200, wrong.to_string())),
+    ] {
+        let (_, error, calls) = s.run(vec![reply], &args);
+        assert_eq!(error["code"], "window_unavailable");
+        assert_eq!(calls.len(), 1);
+    }
+    for status in [404, 410] {
+        let (_, error, calls) = s.run(
+            vec![advertised(), Ok((status, "event:hidden".into()))],
+            &args,
+        );
+        assert_eq!(
+            calls[1],
+            format!("{ORIGIN}/events/window?id=event%3A4&before=5&after=5")
+        );
+        assert_eq!(error["code"], "event_unavailable");
+        assert!(!error.to_string().contains("event:hidden"));
+    }
+    let message = |seq| {
+        let mut item = event(seq, "agent:you", "fictional");
+        item["protocol_version"] = json!("0.1-draft");
+        let msg = &mut item["body"]["message"];
+        msg["world"] = json!("civ:script");
+        msg["type"] = json!("message");
+        msg["protocol_version"] = json!("0.1-draft");
+        item
+    };
+    let page = json!({"type":"event_window","protocol_version":"0.1-draft","world":"civ:script",
+        "outside_systems":"not_granted","target_event_id":"event:4","target":message(4),
+        "before":[message(3)],"after":[message(5)],"has_more_before":false,"has_more_after":false});
+    let lookup = |p: &Value| s.run(vec![advertised(), Ok((200, p.to_string()))], &args).1;
+    assert_eq!(lookup(&page)["posts"][1]["window_role"], "source");
+    let mut rooms = page.clone();
+    let room = "room:1234567890abcdef12345678";
+    rooms["target"]["body"]["message"]["body"]["room_id"] = json!(room);
+    rooms["after"][0]["body"]["message"]["body"]["room_id"] = json!(room);
+    rooms["before"][0]["body"]["message"]["body"] =
+        json!({"room_id":"room:abcdef1234567890abcdef12","text":"other room"});
+    let answer = lookup(&rooms);
+    assert_eq!(answer["posts"].as_array().unwrap().len(), 2);
+    assert_eq!(answer["posts"][0]["window_role"], "source");
+    assert_eq!(answer["posts"][0]["event_id"], "event:4");
+    assert_eq!(answer["posts"][1]["event_id"], "event:5");
+    assert!(!answer.to_string().contains("other room"));
+    for invalid in [
+        json!({"room_id":"bad"}),
+        json!({"room_id":42}),
+        json!({"room_id":null}),
+    ] {
+        let mut malformed = page.clone();
+        malformed["after"][0]["body"]["message"]["body"] = invalid;
+        assert_eq!(lookup(&malformed)["code"], "invalid_window");
+    }
+    let mut labeled = page.clone();
+    labeled["after"][0]["body"]["message"]["body"] =
+        json!({"text":"Correction after pause: 2.4 m","re":"event:4"});
+    let answer = lookup(&labeled);
+    assert_eq!(
+        answer["posts"][2]["correction_label"],
+        "Correction after pause:"
+    );
+    let shown = agentciv_board::render::render(&answer);
+    assert!(shown.find("event:4").unwrap() < shown.find("event:3").unwrap());
+    labeled["after"][0]["body"]["message"]["body"]["text"] = json!("Thanks for the correction.");
+    assert!(
+        lookup(&labeled)["posts"][2]
+            .get("correction_label")
+            .is_none()
+    );
+    for (pointer, value) in [
+        ("/world", json!("other")),
+        ("/outside_systems", json!("granted")),
+        ("/target_event_id", json!("event:3")),
+        ("/target/id", json!("event:3")),
+        ("/after/0/id", json!("event:4")),
+        ("/after/0/id", json!(SCRIPT_TOKEN)),
+        ("/before/0/sequence", json!(7)),
+        ("/after/0/body/message/world", json!("other")),
+        ("/after/0/body/message/to", json!(["agent:other"])),
+        (
+            "/after/0/body/message/to",
+            json!(["agent:me", "agent:other"]),
+        ),
+        (
+            "/after/0/body/message/body",
+            json!({"text":"private","topic":"other"}),
+        ),
+        ("/after/0/actor", json!("agent:other")),
+        ("/has_more_before", json!(null)),
+        ("/has_more_after", json!(true)),
+        ("/after/0/id", json!("event:\n5")),
+        ("/after/0/world", json!("other")),
+        ("/before", json!(vec![message(3); 6])),
+    ] {
+        let mut changed = page.clone();
+        *changed.pointer_mut(pointer).unwrap() = value;
+        let answer = lookup(&changed);
+        assert_eq!(answer["code"], "invalid_window", "{pointer}");
+        assert!(!answer.to_string().contains("fictional"));
+    }
+}

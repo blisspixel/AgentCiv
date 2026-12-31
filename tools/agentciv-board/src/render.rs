@@ -1044,7 +1044,21 @@ pub fn render(result: &Value) -> String {
                 );
             }
             para(&mut lines, text(&result["notice"]));
-            for entry in result["posts"].as_array().into_iter().flatten() {
+            let mut rows: Vec<_> = result["posts"].as_array().into_iter().flatten().collect();
+            if result["target_event_id"].is_string() {
+                // Keep the requested message above long neighbors in the terminal.
+                rows.sort_by_key(|entry| entry["window_role"] != "source");
+            }
+            for entry in rows {
+                match entry["window_role"].as_str() {
+                    Some("source") => para(&mut lines, "Requested source"),
+                    Some("reply_to_source") => para(&mut lines, "Reply to the requested source"),
+                    Some("neighbor") => para(&mut lines, "Nearby message"),
+                    _ => {}
+                }
+                if let Some(label) = entry["correction_label"].as_str() {
+                    para(&mut lines, &format!("Reply begins with \"{label}\""));
+                }
                 post_block(&mut lines, entry)
             }
             if result["command"] == "history" && result["next"].is_array() {

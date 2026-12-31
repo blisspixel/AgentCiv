@@ -454,6 +454,19 @@ pub fn discovery() -> String {
     .to_string()
 }
 
+pub fn window_discovery() -> Value {
+    let mut doc: Value = serde_json::from_str(&discovery()).unwrap();
+    doc["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("events.window"));
+    doc["history"]["visibility"] = json!("addressed");
+    doc["authentication"]["event_window"] = json!("bearer");
+    doc["limits"]["window_max_items"] = json!(25);
+    doc["endpoints"]["event_window"] = json!(format!("{ORIGIN}/events/window"));
+    doc
+}
+
 pub fn world() -> Answer {
     Ok((200, discovery()))
 }
