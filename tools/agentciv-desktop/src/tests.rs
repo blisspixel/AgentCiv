@@ -72,6 +72,9 @@ struct Room {
     payload_limit: Option<i64>,
     watch: Cell<Option<bool>>,
     watch_count: Cell<u32>,
+    windows: Cell<u32>,
+    window_status: Cell<u16>,
+    discovery_fails: Cell<bool>,
     watch_fails: Cell<bool>,
     shelf: bool,
     history: bool,
@@ -80,6 +83,10 @@ struct Room {
     lost: Cell<bool>,
 }
 impl Wire for Room {
+    fn retry_after(&self) -> Option<u64> {
+        (self.window_status.get() == 429).then_some(60)
+    }
+
     fn request(
         &self,
         method: Method,
@@ -99,6 +106,9 @@ impl Wire for Room {
             page["next_after_change_seq"] = json!(0);
         } else if url.ends_with("/.well-known/agentciv") {
             assert!(token.is_none());
+            if self.discovery_fails.get() {
+                return Err(WireError::Uncertain);
+            }
             page = json!({"protocol_version":"0.1-draft","type":"world","profile":"http-commons/0.1-draft","id":"civ:test","title":"Garden",
         "capabilities":["events.read","messages.submit"],"endpoints":{"events":"https://board.example/events","submit":"https://board.example/submit"},
         "history":{"visibility":"addressed","retention_seconds":1200},"limits":{}});
@@ -120,6 +130,15 @@ impl Wire for Room {
                     .unwrap()
                     .push(json!("attachments.v1"));
                 page["attachments"] = json!({"max_file_bytes":262144});
+            }
+            if self.window_status.get() != 0 {
+                page["capabilities"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!("events.window"));
+                page["authentication"]["event_window"] = json!("bearer");
+                page["limits"]["window_max_items"] = json!(25);
+                page["endpoints"]["event_window"] = json!("https://board.example/events/window");
             }
             if self.history {
                 page["capabilities"]
@@ -144,6 +163,32 @@ impl Wire for Room {
             page = json!({"protocol_version":"0.1-draft","world":"civ:test","type":"watch_wakeup",
                 "changed":changed,"latest_visible_seq":changed.then_some(99),"hint_only":true,
                 "outside_systems":"not_granted"});
+        } else if url.contains("/events/window?") {
+            assert_eq!(method, Method::Get);
+            assert_eq!(token, Some("synthetic-credential"));
+            assert!(body.is_none());
+            assert_eq!(
+                url,
+                "https://board.example/events/window?id=event%3A4&before=5&after=5"
+            );
+            self.windows.set(self.windows.get() + 1);
+            if self.window_status.get() != 200 {
+                return Ok((self.window_status.get(), b"untrusted error".to_vec()));
+            }
+            let item = |seq: i64, body: serde_json::Value| {
+                json!({
+                    "protocol_version":"0.1-draft","type":"event","id":format!("event:{seq}"),"world":"civ:test",
+                    "sequence":seq,"timestamp":"2026-12-19T00:00:00Z","kind":"message.recorded","actor":"agent:b",
+                    "body":{"message":{"type":"message","protocol_version":"0.1-draft","world":"civ:test",
+                        "id":format!("message:{seq}"),"from":"agent:b","to":["agent:a","agent:b"],"body":body}}
+                })
+            };
+            page = json!({"type":"event_window","protocol_version":"0.1-draft","world":"civ:test",
+                "outside_systems":"not_granted","target_event_id":"event:4",
+                "target":item(4,json!({"text":"East","re":"event:missing"})),
+                "before":[item(3,json!({"text":"Earlier"}))],
+                "after":[item(5,json!({"text":"Correction: West","re":"event:4"}))],
+                "has_more_before":false,"has_more_after":false});
         } else if self.history && url.contains("/events") {
             assert_eq!(token, Some("synthetic-credential"));
             assert_eq!(method, Method::Get);
@@ -3157,4 +3202,123 @@ fn desktop_watch_is_one_explicit_wait_and_only_reads_records_on_a_hint() {
         assert_eq!(wire.watch_count.get(), 3);
         assert_eq!(wire.posts.get(), 0);
     }
+}
+
+#[test]
+fn exact_event_unavailable_keeps_the_visit_but_policy_changes_require_review() {
+    let (d, mut app, id) = fixture();
+    let wire = Room::default();
+    app.finish(board::run(d.path(), &id, None, Action::Check, &wire));
+    let terms = app.visit.terms.clone().unwrap();
+    let run = |action| board::run(d.path(), &id, Some(&terms), action, &wire);
+    app.finish(run(Action::Read));
+    let area = app.visit.board.as_ref().unwrap().posts[0].area.clone();
+    app.visit.current = Some(area.clone());
+    app.visit.find = "Morning".into();
+    app.begin_event();
+    let open = || Action::Event("event:4".into());
+    let changed = Room {
+        history: true,
+        window_status: Cell::new(200),
+        ..Default::default()
+    };
+    assert!(board::run(d.path(), &id, Some(&terms), open(), &changed).is_err());
+    assert_eq!(changed.windows.get(), 0);
+    wire.discovery_fails.set(true);
+    app.finish(run(open()));
+    let reason = |app: &Desktop| {
+        app.visit
+            .lookup
+            .as_ref()
+            .unwrap()
+            .result
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap_err()
+            .to_string()
+    };
+    assert!(reason(&app).contains("Policy unavailable"));
+    wire.discovery_fails.set(false);
+    wire.window_status.set(429);
+    app.finish(run(open()));
+    assert_eq!(wire.windows.get(), 1);
+    wire.discovery_fails.set(true);
+    app.finish(run(open()));
+    assert!(reason(&app).contains("asked this reader to wait"));
+    assert_eq!(wire.windows.get(), 1);
+    app.back_from_event();
+    assert!(app.visit.board.is_some());
+    assert_eq!(app.visit.current, Some(area));
+    assert_eq!(app.visit.find, "Morning");
+}
+
+#[test]
+fn exact_event_returns_to_earlier_page_and_unsent_reply() {
+    let (d, mut app, id) = fixture();
+    let wire = Room {
+        history: true,
+        ..Default::default()
+    };
+    app.finish(board::run(d.path(), &id, None, Action::Check, &wire));
+    let terms = app.visit.terms.clone().unwrap();
+    let run = |action| board::run(d.path(), &id, Some(&terms), action, &wire);
+    app.finish(run(Action::Read));
+    app.finish(run(Action::History(Request::first("earlier", "", ""))));
+    let first = &app.visit.board.as_ref().unwrap().posts[0];
+    let area = first.area.clone();
+    let mut editor = Editor::reply(first, &id.account).unwrap();
+    editor.draft.text = "Before".into();
+    let draft = editor.draft.clone();
+    app.visit.editor = Some(editor);
+    app.visit.find = "Morning".into();
+    app.visit.current = Some(area.clone());
+    app.visit.filter = 2;
+    app.status = "Earlier".into();
+    let reads = wire.reads.get();
+    app.begin_event();
+    frame(&mut app, 460.);
+    let open = |app: &mut Desktop, status| {
+        wire.window_status.set(status);
+        app.finish(run(Action::Event("event:4".into())));
+        frame(app, 460.);
+        app.visit.lookup.as_ref().unwrap().result.clone().unwrap()
+    };
+    assert!(open(&mut app, 0).unwrap_err().contains("browse manually"));
+    assert_eq!(wire.windows.get(), 0);
+    let page = open(&mut app, 200).unwrap();
+    assert_eq!(page["marked_read"], false);
+    let posts = &page["posts"];
+    assert!(
+        posts
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p.get("unread").is_none())
+    );
+    assert_eq!(posts[0]["window_role"], "neighbor");
+    assert_eq!(posts[1]["window_role"], "source");
+    assert_eq!(posts[1]["parent"]["in_window"], false);
+    assert_eq!(posts[2]["window_role"], "reply_to_source");
+    assert_eq!(posts[2]["correction_label"], "Correction:");
+    assert_eq!(posts[2]["parent"]["in_window"], true);
+    for status in [404, 410] {
+        assert_eq!(
+            open(&mut app, status).unwrap_err(),
+            "Event unavailable in this view."
+        );
+    }
+    app.back_from_event();
+    assert!(app.visit.lookup.is_none());
+    assert_eq!(app.status, "Earlier");
+    assert_eq!(app.visit.find, "Morning");
+    assert_eq!(app.visit.filter, 2);
+    assert_eq!(app.visit.current, Some(area));
+    assert_eq!(app.visit.editor.as_ref().unwrap().draft, draft);
+    assert_eq!(app.visit.board.as_ref().unwrap().posts[0].id, "event:1");
+    assert_eq!(wire.reads.get(), reads);
+    assert_eq!(wire.windows.get(), 3);
+    assert_eq!(wire.posts.get(), 0);
+    app.finish(run(Action::History(Request::first("resume", "", ""))));
+    assert_eq!(app.visit.board.as_ref().unwrap().posts[0].id, "event:1");
 }

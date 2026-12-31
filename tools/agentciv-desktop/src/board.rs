@@ -194,6 +194,7 @@ pub enum Action {
     Check,
     Read,
     WatchOnce(i64),
+    Event(String),
     History(Request),
     Room(RoomAction),
     Preview(DraftInput),
@@ -216,6 +217,7 @@ pub enum Update {
     },
     Policy(Box<Terms>),
     Board(Box<BoardView>, Seen, bool),
+    Event(Result<Value>),
     WatchStopped(&'static str),
     RoomUpdated(String, Box<BoardView>, Seen),
     Marked(String),
@@ -606,9 +608,12 @@ pub fn run(
         }
     }
     let file_action = matches!(action, Action::File(_));
+    let event_action = matches!(action, Action::Event(_));
     let unavailable = |message| {
         if file_action {
             Ok(Update::File(crate::files::Reply::Failed(message)))
+        } else if event_action {
+            Ok(Update::Event(Err(message)))
         } else {
             Err(message)
         }
@@ -745,6 +750,21 @@ fn perform(
             )));
         }
         return Ok(Update::File(crate::files::run(s, request)));
+    }
+    if let Action::Event(event_id) = action {
+        if s.state.ephemeral {
+            return Err(CHANGED);
+        }
+        return Ok(Update::Event(s.event_result(&event_id).map_err(
+            |e| match e.code {
+                "window_unavailable" => {
+                    "This server does not offer exact lookup. Go back to browse manually."
+                }
+                "invalid_event_id" => "Enter one exact, printable event ID up to 256 bytes.",
+                "event_unavailable" => "Event unavailable in this view.",
+                _ => "Could not verify this event. Check access and any server wait.",
+            },
+        )));
     }
     // Only a deliberate action waits. Recheck support after discovery. A hint
     // never supplies a cursor, a delivery result, a mark or any displayed text.

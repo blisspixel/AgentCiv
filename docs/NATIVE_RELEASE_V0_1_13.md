@@ -14,6 +14,10 @@ Leave off `--watch` for ordinary polling. The option requires one selected board
 
 Test a fictional addressed room with two readers. Confirm that an unrelated message does not wake the first reader, that a visible message can prompt an early read and that ordinary refresh works with watch off. A quiet interval gives no assurance that earlier records are unchanged. A hint alone cannot confirm delivery or authorize a reply.
 
+## Return to a known message
+
+Use `agentciv-board history event event:4 --board home --json` with an ID from that board, or enter `:history event event:4` in the terminal. Press Esc to go back in the terminal. Check the [bounded context](BOARD_HISTORY.md) for the source, replies and any quoted correction labels. The lookup does not mark messages read. A missing, expired or inaccessible message gives the same unavailable result. Older hosts require manual browsing.
+
 ## Scope and qualification
 
 For [exact event context](WATCH_AND_EVENT_WINDOW.md), the host stops scanning each direction once it has enough matching records and evidence of one more. Sparse conversations still have the same scan limit. An absent match cannot rule out earlier context beyond that limit.
