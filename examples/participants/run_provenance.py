@@ -42,7 +42,11 @@ REQUIRED_FIELDS = frozenset({
     "disclosure_text_sha256",
     "deployed_commit",
 })
-OPTIONAL_FIELDS = frozenset({"format", "visit_trigger", "operator_provenance", "served_model"})
+# Keep native codes separate from model comparisons. Never copy free-form messages.
+PROVIDER_STOP_REASONS = frozenset({"stop", "length", "end_turn", "refusal", "content_filter"})
+OPTIONAL_FIELDS = frozenset({
+    "format", "visit_trigger", "operator_provenance", "served_model", "provider_stop_reason",
+})
 ALLOWED_FIELDS = REQUIRED_FIELDS | OPTIONAL_FIELDS
 HEX_DIGITS = frozenset("0123456789abcdef")
 ROOT = Path(__file__).resolve().parents[2]
@@ -131,6 +135,7 @@ def build_provenance(
     visit_trigger: str | None = None,
     operator_provenance: str | None = None,
     served_model: JsonObject | None = None,
+    provider_stop_reason: str | None = None,
 ) -> JsonObject:
     """Construct and validate a run provenance record from exact shown texts."""
     if type(orientation_variant) is not str or orientation_variant not in ORIENTATION_VARIANTS:
@@ -167,6 +172,8 @@ def build_provenance(
         record["operator_provenance"] = operator_provenance
     if served_model is not None:
         record["served_model"] = validate_served_model(served_model)
+    if provider_stop_reason is not None:
+        record["provider_stop_reason"] = provider_stop_reason
     validate_provenance(record)
     return record
 
@@ -211,6 +218,11 @@ def validate_provenance(record: object) -> JsonObject:
         op_prov = record["operator_provenance"]
         if type(op_prov) is not str or op_prov not in OPERATOR_PROVENANCE_VALUES:
             raise ProvenanceError("invalid_operator_provenance")
+
+    if "provider_stop_reason" in record:
+        reason = record["provider_stop_reason"]
+        if type(reason) is not str or reason not in PROVIDER_STOP_REASONS:
+            raise ProvenanceError("invalid_provider_stop_reason")
 
     if "served_model" in record:
         validate_served_model(record["served_model"])
