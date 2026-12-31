@@ -29,6 +29,12 @@ Accepts either a built static snapshot directory from `agentciv-directory build 
   - `research-changes.json` or `changes.json` (dated public changes, corrections, and retraction markers)
   - `research-sources.json` and `research-studies.json` (source check provenance, `derives_from` roots, non-pooled study units)
 
+### Compatibility and earlier editions
+
+Every loaded catalog needs the integer `schema_version` 1. A missing optional file reduces coverage. A present file with a missing or unsupported version stops both stdio and `--compare` before output, with exit code 2 and the catalog filename on standard error. Use a compatible reader or rebuild the matching public snapshot. Never relabel a file to bypass the check. Additional top-level metadata can be ignored. This check does not replace the directory builder's schema or publication checks.
+
+For a [worked historical comparison](../../docs/RESEARCH_FORMAT.md#read-an-earlier-public-edition-offline), use one fresh directory per revision and a separate reader process per directory. An older article can be recovered intact even when its cited link cannot resolve an exact external edition.
+
 ## Boundaries and Safety
 
 - **Strict read-only stdio:** no listening socket, no cloud binding, zero network fetches, no credentials, and no write/action tools.

@@ -209,6 +209,19 @@ Keep the compact discovery entry and bounded probe separate from complete long-f
 - A reader that does not know a field ignores it; a reader that does not know the `schema_version` stops.
 - Existing records are not bulk rewritten. New work adopts the profiles; older records migrate in measured waves with aliases and visible corrections.
 
+### Read an earlier public edition offline
+
+An edition check has two separate questions. Can a reader recover the approved article exactly? Does a cited link identify the claimed edition? A readable old snapshot can pass the first check and fail the second.
+
+For the digital experience dossier, a local [stdio reader](../examples/mcp-research-reader/README.md) check used the eight checked-in catalogs and the five allowlisted Markdown twins from each commit separately. It used no generated graph or network requests. Each read followed `next_cursor` to the end of `agentciv://research/what-warrants-an-inference-about-digital-experience` with an 8,192-byte response budget. Concatenating the 16 excerpts per edition reproduced the Git bytes, including line endings. A separate `lookup_record` requested `aciv:src:tagliabue-dung-2026-probing-preferences` at `arXiv:2509.07961v2`.
+
+| Public Git commit | Article UTF-8 bytes | SHA-256 of complete article | Exact source lookup |
+| --- | ---: | --- | --- |
+| `0553558895f615659750e208a9413ecb4e2f7e01` | 64,735 | `e994b87b837a2b24a88ccab3ec1c397fe41c1a610f228d6591a6d91db59dbf5d` | `edition_not_found` (versionless URL) |
+| `173f65e83e9986e796e8e59d7eb7842b2595173c` | 64,751 | `c2d665405d51ad429241e4ced5451823f13cfbade7a0e93a3fa04bd1f9c7607b` | `found` (v2 URL) |
+
+To repeat the check, use `git archive` at one commit in a fresh directory, selecting only the catalogs listed in the reader guide and the article paths in that commit's `website/research-library.json`. Keep the repository layout. Point the current reader's `--root` there and set `--max-response-bytes 8192 --as-of 2026-12-31`. Compare the joined UTF-8 excerpts with the blob from `git show COMMIT:docs/research-library/what-warrants-an-inference-about-digital-experience.md`. Preserve the old link as cited. Fixing the destination adds no new source review or independent evidence.
+
 ## 10. Acceptance status
 
 The builder, browser script, offline reader and fixtures are source implementations. The route test simulates Worker quota exhaustion using the checked route list. It does not consume live quota. A real browser test under throttling, an independent reader and contributor walkthrough, a measured comparison with a sharded index and broader migration fixtures are still needed. Live availability requires separate deployment and verification. No hosted MCP endpoint or study is authorized by this format.

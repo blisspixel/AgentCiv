@@ -95,6 +95,10 @@ _SEARCHABLE_KINDS = frozenset(
 )
 
 
+class UnsupportedCatalogVersion(ValueError):
+    """The reader cannot safely interpret a present catalog."""
+
+
 class ParamsError(ValueError):
     """Signals JSON-RPC -32602 Invalid params."""
 
@@ -266,6 +270,11 @@ def _read_safe_json_file(
     parsed: object = json.loads(text, object_pairs_hook=_unique_json_pairs)
     if not isinstance(parsed, dict):
         raise ValueError(f"{label} must contain a JSON object")
+    # Apply the same version gate to every loaded file before interpreting records.
+    # JSON true and 1.0 compare equal to 1 in Python.
+    version = parsed.get("schema_version")
+    if type(version) is not int or version != 1:
+        raise UnsupportedCatalogVersion(f"{label}: unsupported schema_version (expected integer 1)")
     return parsed
 
 
@@ -567,7 +576,6 @@ def _graph_node_id(item: CatalogItem) -> str:
 
 def _validate_graph_doc(graph: dict[str, Any], allowed_dossier_ids: set[str]) -> None:
     required = (
-        "schema_version",
         "updated",
         "purpose",
         "id_policy",
@@ -582,8 +590,6 @@ def _validate_graph_doc(graph: dict[str, Any], allowed_dossier_ids: set[str]) ->
     for key in required:
         if key not in graph:
             raise ValueError(f"research-graph.json missing required key {key!r}")
-    if graph.get("schema_version") != 1:
-        raise ValueError("research-graph.json schema_version must be 1")
     _parse_iso_date(graph.get("updated"), field="research-graph.updated")
 
     nodes = graph.get("nodes")
@@ -3965,4 +3971,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except UnsupportedCatalogVersion as error:
+        print(error, file=sys.stderr)
+        raise SystemExit(2) from None

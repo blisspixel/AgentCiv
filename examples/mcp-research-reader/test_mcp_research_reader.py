@@ -1591,6 +1591,62 @@ class FaultAndBoundaryTests(unittest.TestCase):
             self.assertEqual(cmp_report["mcp_stdio"]["citation_complete_hits"], 1)
 
 
+class CatalogVersionTests(unittest.TestCase):
+    """Migration checks for both supported layouts and the older changes filename."""
+
+    def test_compatible_additions_and_incompatible_versions(self) -> None:
+        for repo, changes in ((True, "research-changes.json"), (False, "changes.json")):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                catalogs, _ = _write_minimal_snapshot(
+                    root, with_repo_layout=repo, include_changes_name=changes,
+                    include_questions=True, include_studies=True, include_sources=True,
+                    include_graph=True, include_invitations=True,
+                )
+                baseline = reader.CatalogSnapshot.load(root)
+                self.assertEqual(len(baseline.loaded_catalogs), 9)
+                for name in baseline.loaded_catalogs:
+                    path = catalogs / name
+                    doc = json.loads(path.read_bytes())
+                    doc["future_note"] = {"instruction": "fictional metadata"}
+                    path.write_text(json.dumps(doc), encoding="utf-8")
+                    compatible = reader.CatalogSnapshot.load(root)
+                    self.assertEqual(set(compatible.by_uri), set(baseline.by_uri))
+                    version: object
+                    for version in (None, False, True, "1", 1.0, 0, 2, [], {"key": "value"}):
+                        with self.subTest(repo=repo, catalog=name, version=version):
+                            path.write_text(json.dumps(dict(doc, schema_version=version)), encoding="utf-8")
+                            with self.assertRaisesRegex(ValueError, "unsupported schema_version") as exc:
+                                reader.CatalogSnapshot.load(root)
+                            self.assertIn(name, str(exc.exception))
+                    missing = {k: v for k, v in doc.items() if k != "schema_version"}
+                    path.write_text(json.dumps(missing), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "unsupported schema_version"):
+                        reader.CatalogSnapshot.load(root)
+                    path.write_text(json.dumps(doc), encoding="utf-8")
+
+    def test_version_mismatch_stops_before_stdio_or_comparison_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_snapshot(root)
+            # Optional when absent. A present incompatible catalog cannot silently disappear.
+            (root / "research-studies.json").write_text(
+                '{"schema_version":"never echo this field"}', encoding="utf-8",
+            )
+            for flags in ([], ["--compare", "sample"]):
+                result = subprocess.run(
+                    [sys.executable, "-IB", str(SCRIPT_PATH), "--root", str(root), *flags],
+                    input=b'{"jsonrpc":"2.0","id":1,"method":"resources/list"}\n',
+                    capture_output=True, timeout=20, check=False,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, b"")
+                self.assertEqual(
+                    result.stderr.strip(),
+                    b"research-studies.json: unsupported schema_version (expected integer 1)",
+                )
+
+
 class MissingOptionalCatalogTests(unittest.TestCase):
     """Graceful degradation when optional catalogs are absent from a snapshot."""
 
