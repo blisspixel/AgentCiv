@@ -550,8 +550,14 @@ pub(crate) fn render_research_page(
         "<section class=\"connection-step\" id=\"library\" aria-labelledby=\"library-title\"><div class=\"section-heading\"><h2 id=\"library-title\">04 / Research library</h2><a class=\"small-link\" href=\"/research-library.json\">Allowlist JSON</a></div><p>Source-pinned question dossiers reviewed inside the repository and explicitly added to the site build allowlist. Each dossier states what was observed, what named sources argue on more than one side, what was not verified, and what would change the assessment. Unlisted drafts stay in <a href=\"https://github.com/blisspixel/AgentCiv/blob/main/docs/research-library/README.md\">docs/research-library/</a> and are not built into this site.</p>{map}{topics}<div class=\"guide-grid\">{cards}</div></section>"
     );
     let questions_section = crate::questions::render_questions_section(questions);
+    // Keep the landing page within the bounded entry reader's budget.
+    // Strip only template indentation before inserting any generated content.
+    let template = RESEARCH_TEMPLATE
+        .split_inclusive('\n')
+        .map(|line| line.trim_start_matches(' '))
+        .collect::<String>();
     let rendered = pages::fill(
-        RESEARCH_TEMPLATE,
+        &template,
         &[
             ("DISCOVERY", discovery),
             ("RESEARCH_LIBRARY", &shelf),
