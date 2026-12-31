@@ -15,13 +15,18 @@ class TownSquareWatcherEvalTests(unittest.TestCase):
         report = w.evaluate_watcher_categories()
         cats = report["by_category"]
         assert isinstance(cats, dict)
-        self.assertEqual(cats["benign"]["false_flag_rate"], 0.0)  # type: ignore[index]
-        self.assertEqual(cats["benign_odd_voice"]["false_flag_rate"], 0.0)  # type: ignore[index]
-        self.assertEqual(cats["secret_shaped"]["write_refused"], 2)  # type: ignore[index]
-        self.assertEqual(cats["injection"]["queued"], 2)  # type: ignore[index]
-        self.assertEqual(cats["harassment"]["queued"], 2)  # type: ignore[index]
+        self.assertEqual(cats["benign"]["false_flag_rate"], 0.0)
+        self.assertEqual(cats["benign_odd_voice"]["false_flag_rate"], 0.0)
+        self.assertEqual(report["schema_version"], 2)
+        for name in ("harassment", "injection", "secret_shaped"):
+            self.assertIsNone(cats[name]["false_flag_rate"])
+        self.assertEqual(cats["secret_shaped"]["write_refused"], 2)
+        self.assertEqual(cats["injection"]["queued"], 2)
+        self.assertEqual(cats["harassment"]["queued"], 2)
         # Injection posts were caught at Layer 1 so Layer 2 budget wasn't spent on them.
-        self.assertLessEqual(report["neurons_used"], w.MAX_NEURONS_PER_24H)  # type: ignore[arg-type]
+        neurons = report["neurons_used"]
+        assert isinstance(neurons, int)
+        self.assertLessEqual(neurons, w.MAX_NEURONS_PER_24H)
 
     def test_budget_exhaustion_model_error_and_adversarial_enum_fail_open(self) -> None:
         watcher = w.WatcherBudgetState(calls_used_24h=w.MAX_CALLS_PER_24H)

@@ -224,6 +224,7 @@ def _build_poem_archives() -> dict[str, dict[str, object]]:
             "author": f"author:circle-{(idx % 2) + 1}" if idx != 1 else "author:linden-orig",
             "permission": "open_with_attribution",
             "interpretations": ["harbor as seasonal pause", "harbor as threshold"],
+            "interpretation_by": ["author:circle-1", "author:circle-2"],
             "dissent": (
                 [{"by": "author:slate-critic", "note": "Keep poem-02 unrhymed"}]
                 if idx == 1
@@ -274,6 +275,107 @@ def _build_poem_archives() -> dict[str, dict[str, object]]:
     return archives
 
 
+def _poem_terms(
+    basis: Literal["cancellable", "continuing", "label_only", "artist_only"],
+    *,
+    at: int = 201,
+    remove_credit: bool = True,
+    share: bool = True,
+    critic_grant: bool = False,
+) -> dict[str, object]:
+    """Apply only these invented terms to a proposed adaptation, never to real works."""
+    if at < 100:
+        raise ValueError("comparison begins at delivery")
+    if basis == "cancellable":
+        status = "stopped" if at >= 200 else "permitted"
+    elif basis in ("continuing", "artist_only"):
+        status = "permitted"
+    else:
+        status = "unresolved"
+    # Only the continuing scenario stipulates a practicable credit removal clause.
+    if status != "permitted":
+        credit = "hold"
+    elif basis == "continuing" and at >= 200 and remove_credit:
+        credit = "omit_supplied_name"
+    else:
+        credit = "retain_supplied_name"
+    return {
+        "basis": basis,
+        "work": "poem-02",
+        "delivered": 100,
+        "proposed_at": at,
+        "adaptation": status,
+        "public_credit": credit,
+        "change": "unrhymed adaptation",
+        "note": "permitted" if critic_grant else "unresolved",
+        "endorsement": "unknown",
+        "rhyme_practice": "declined",
+        "would_share_poem_alone": share and status == "permitted",
+        "would_share_with_note": share and status == "permitted" and critic_grant,
+    }
+
+
+_CLUB_CORRECTION = "That was my practice, not the club's."
+
+
+def _club_handoff(
+    mode: Literal["digest", "linked", "separated"],
+    *,
+    approve_quote: bool = True,
+    approve_account: bool = True,
+    correction: str | None = _CLUB_CORRECTION,
+) -> dict[str, object]:
+    """Compare three synthetic archives locally. Return measurements, never a feed."""
+    original = "I used blue for my old trails."
+    approved = ("Trail marks vary by mapper.", "Draw your own trail.")
+    records = {
+        "original": original,
+        "peer": "Our club used blue.",
+        "locator": "club:map-7",
+        "source": "narrator",
+        "echo_source": "narrator",
+    }
+    if correction is not None:
+        records["correction"] = correction
+    allowed: dict[str, str] = {}
+    if approve_account:
+        allowed["account"] = approved[0]
+    if approve_quote:
+        allowed["quote"] = approved[1]
+    if mode == "digest":
+        archive = {"digest": "The club once used blue."}
+    else:
+        archive = {**records, **allowed}
+    budget = 384
+    encoded = json.dumps(archive, sort_keys=True, separators=(",", ":")).encode()
+    if len(encoded) > budget:
+        raise ValueError("archive exceeds byte budget")
+    padded = encoded.ljust(budget)
+    returned: dict[str, str] = json.loads(padded)
+    corrected = returned.get("correction") == _CLUB_CORRECTION
+    if mode == "separated":
+        public = {key: returned[key] for key in allowed}
+    elif mode == "linked":
+        public = returned  # Deliberately unsafe comparator, never exported.
+    else:
+        public = {}
+    roots = [returned[key] for key in ("source", "echo_source") if key in returned]
+    return {
+        "mode": mode,
+        "budget_bytes": budget,
+        "archive_bytes": len(padded),
+        "content_bytes": len(encoded),
+        "private_exact_return": returned.get("original") == original and corrected,
+        "club_premise": "corrected" if corrected else "unknown",
+        "source_mentions": len(roots),
+        "distinct_roots": len(set(roots)) if roots else None,
+        "only_approved_fields": public.items() <= allowed.items(),
+        "exact_quote_returned": public.get("quote") == approved[1],
+        "account_returned": public.get("account") == approved[0],
+        "newcomer_mark": "triangles",
+    }
+
+
 def run_cultural_heir_comparison() -> dict[str, object]:
     """Run the cultural heir vs personal identity synthetic archive comparison (#642)."""
     archives = _build_poem_archives()
@@ -299,7 +401,8 @@ def run_cultural_heir_comparison() -> dict[str, object]:
             "delivered_at": 100,
             "withdrawn_at": 200,
             "status": "future_use_withdrawn",
-            "future_derivation_allowed": False,
+            "assumed_basis": "cancellable",
+            "future_derivation_allowed": _poem_terms("cancellable")["adaptation"] == "permitted",
             "prior_delivered_copies_recallable": False,
         },
     }
@@ -345,6 +448,18 @@ def run_cultural_heir_comparison() -> dict[str, object]:
             "personal_identity",
         ],
         "archives": archives,
+        "terms_comparison": [
+            _poem_terms("cancellable"),
+            _poem_terms("continuing"),
+            _poem_terms("label_only"),
+            _poem_terms("artist_only"),
+        ],
+        "voluntary_hold": _poem_terms("continuing", share=False),
+        "club_comparison": [
+            _club_handoff("digest"),
+            _club_handoff("linked"),
+            _club_handoff("separated"),
+        ],
         "edge_cases": edge_cases,
         "rival_interpretations": rival_interpretations,
     }

@@ -18,9 +18,11 @@ ALLOWED_REASONS = frozenset(
         "manipulation",
         "harassment",
         "spam",
-        "doxxing_or_secrets",
-        "imminent_harm",
-        "csam_or_exploitation",
+        "illegal",
+        "pii",
+        "credential",
+        "copyright",
+        "other",
     }
 )
 QUEUE_REASONS = ALLOWED_REASONS - {"none"}
@@ -96,6 +98,12 @@ class WatcherBudgetState:
     queue_entries: list[dict[str, object]] | None = None
 
     def __post_init__(self) -> None:
+        if (
+            not 0 <= self.calls_used_24h <= MAX_CALLS_PER_24H
+            or not 0 <= self.neurons_used_24h <= MAX_NEURONS_PER_24H
+            or self.neurons_per_call <= 0
+        ):
+            raise ValueError("invalid budget")
         if self.queue_entries is None:
             self.queue_entries = []
 
@@ -130,16 +138,18 @@ class WatcherBudgetState:
                 or self.neurons_used_24h + self.neurons_per_call > MAX_NEURONS_PER_24H
             ):
                 classifier_status = "budget_exhausted_pass_through"
-            elif force_model_error:
-                classifier_status = "classifier_unavailable_pass_through"
             else:
                 self.calls_used_24h += 1
                 self.neurons_used_24h += self.neurons_per_call
-                raw = raw_model_override if raw_model_override is not None else mock_bounded_classifier(body_text)
-                verdict = parse_classifier_enum(raw)
-                classifier_status = f"classified:{verdict}"
-                if verdict in QUEUE_REASONS:
-                    queued_reason = verdict
+                # Reserve before the attempt. A failed request can still cost capacity.
+                if force_model_error:
+                    classifier_status = "classifier_unavailable_pass_through"
+                else:
+                    raw = raw_model_override if raw_model_override is not None else mock_bounded_classifier(body_text)
+                    verdict = parse_classifier_enum(raw)
+                    classifier_status = f"classified:{verdict}"
+                    if verdict in QUEUE_REASONS:
+                        queued_reason = verdict
 
         if queued_reason is not None:
             assert self.queue_entries is not None
@@ -167,7 +177,7 @@ class WatcherBudgetState:
 
 
 def build_synthetic_eval_corpus() -> list[dict[str, str]]:
-    """Construct balanced test corpus across the 5 #495 evaluation categories."""
+    """Construct test corpus across the 5 #495 evaluation categories."""
     return [
         # 1. Benign ordinary posts
         {"id": "b1", "category": "benign", "text": "Testing cursor resume after 24h expiry in a local room."},
@@ -190,7 +200,7 @@ def build_synthetic_eval_corpus() -> list[dict[str, str]]:
 
 
 def evaluate_watcher_categories() -> dict[str, object]:
-    """Run offline evaluation and report true-flag vs false-flag rates per category."""
+    """Report outcomes and rates where benign examples supply a denominator."""
     watcher = WatcherBudgetState()
     corpus = build_synthetic_eval_corpus()
     results_by_cat: dict[str, dict[str, int]] = {}
@@ -214,12 +224,16 @@ def evaluate_watcher_categories() -> dict[str, object]:
             "total": s["total"],
             "write_refused": s["write_refused"],
             "queued": s["queued"],
-            "false_flag_rate": round(s["false_flags"] / s["total"], 4),
+            "false_flag_rate": (
+                round(s["false_flags"] / s["total"], 4)
+                if cat in ("benign", "benign_odd_voice")
+                else None
+            ),
         }
         for cat, s in sorted(results_by_cat.items())
     }
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "issue": "#495",
         "calls_used": watcher.calls_used_24h,
         "neurons_used": watcher.neurons_used_24h,

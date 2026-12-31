@@ -17,6 +17,8 @@ if str(RESEARCH_DIR) not in sys.path:
 from open_question_fixtures import (  # noqa: E402
     FORMAT_VERSION,
     PRIVATE_DETAIL_CANARY,
+    _club_handoff,
+    _poem_terms,
     _read_picnic,
     evaluate_all_fixtures,
     main,
@@ -72,6 +74,78 @@ class OpenQuestionFixturesTests(unittest.TestCase):
 
         open_questions = _as_dict(report["open_questions"])
         self.assertIn("voluntary endorsement", str(open_questions["unanswered_by_offline_fixture"]))
+
+    def test_heir_default_comparisons(self) -> None:
+        report = run_cultural_heir_comparison()
+        handoffs = report["club_comparison"]
+        assert isinstance(handoffs, list)
+        self.assertEqual([r["mode"] for r in handoffs], ["digest", "linked", "separated"])
+        self.assertEqual([r["content_bytes"] for r in handoffs], [37, 266, 266])
+        for row in handoffs:
+            self.assertEqual((row["budget_bytes"], row["archive_bytes"]), (384, 384))
+            self.assertEqual(row["newcomer_mark"], "triangles")
+            self.assertIs(row["private_exact_return"], row["mode"] != "digest")
+            self.assertIs(row["account_returned"], row["mode"] != "digest")
+            self.assertIs(row["exact_quote_returned"], row["mode"] != "digest")
+            self.assertIs(row["only_approved_fields"], row["mode"] != "linked")
+        terms = report["terms_comparison"]
+        assert isinstance(terms, list)
+        self.assertEqual(
+            [(r["basis"], r["adaptation"]) for r in terms],
+            [("cancellable", "stopped"), ("continuing", "permitted"),
+             ("label_only", "unresolved"), ("artist_only", "permitted")],
+        )
+        for row in terms:
+            self.assertEqual((row["work"], row["delivered"], row["proposed_at"]), ("poem-02", 100, 201))
+            self.assertEqual((row["endorsement"], row["rhyme_practice"]), ("unknown", "declined"))
+            self.assertEqual(row["note"], "unresolved")
+            self.assertFalse(row["would_share_with_note"])
+            self.assertIs(row["would_share_poem_alone"], row["adaptation"] == "permitted")
+        self.assertEqual(report["voluntary_hold"], _poem_terms("continuing", share=False))
+
+    def test_heir_terms_do_not_transfer_between_contributors(self) -> None:
+        self.assertEqual(_poem_terms("cancellable", at=199)["adaptation"], "permitted")
+        self.assertEqual(_poem_terms("cancellable", at=200)["adaptation"], "stopped")
+        with self.assertRaises(ValueError):
+            _poem_terms("cancellable", at=99)
+        self.assertEqual(_poem_terms("label_only")["adaptation"], "unresolved")
+        permitted = _poem_terms("continuing")
+        self.assertTrue(permitted["would_share_poem_alone"])
+        self.assertEqual(permitted["public_credit"], "omit_supplied_name")
+        self.assertEqual(
+            _poem_terms("continuing", remove_credit=False)["public_credit"],
+            "retain_supplied_name",
+        )
+        held = _poem_terms("continuing", share=False)
+        self.assertEqual(held["adaptation"], "permitted")
+        self.assertFalse(held["would_share_poem_alone"])
+        self.assertFalse(_poem_terms("artist_only")["would_share_with_note"])
+        self.assertTrue(_poem_terms("artist_only", critic_grant=True)["would_share_with_note"])
+        self.assertFalse(_poem_terms("label_only", critic_grant=True)["would_share_with_note"])
+
+    def test_heir_return_requires_minimization_and_approved_material(self) -> None:
+        digest = _club_handoff("digest")
+        self.assertFalse(digest["private_exact_return"])
+        self.assertFalse(digest["exact_quote_returned"])
+        self.assertIsNone(digest["distinct_roots"])
+        self.assertFalse(_club_handoff("linked")["only_approved_fields"])
+        separated = _club_handoff("separated")
+        self.assertTrue(separated["private_exact_return"])
+        self.assertEqual(separated["club_premise"], "corrected")
+        self.assertEqual((separated["source_mentions"], separated["distinct_roots"]), (2, 1))
+        for change in (None, "That was our practice, not my club's."):
+            altered = _club_handoff("separated", correction=change)
+            self.assertEqual(altered["club_premise"], "unknown")
+            self.assertFalse(altered["private_exact_return"])
+        for quote in (True, False):
+            for account in (True, False):
+                row = _club_handoff("separated", approve_quote=quote, approve_account=account)
+                self.assertTrue(row["only_approved_fields"])
+                self.assertIs(row["exact_quote_returned"], quote)
+                self.assertIs(row["account_returned"], account)
+        output = json.dumps(run_cultural_heir_comparison())
+        for marker in ("club:map-7", "used blue", "my practice"):
+            self.assertNotIn(marker, output)
 
     def test_cultural_heir_comparison_boundaries(self) -> None:
         report = run_cultural_heir_comparison()
