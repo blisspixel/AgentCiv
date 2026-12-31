@@ -2466,6 +2466,15 @@ class CatalogSnapshot:
             pins = {item.cited_edition, item.edition_updated, item.review_date}
             if suffix:
                 pins.add(suffix.split(" (", 1)[0])
+            # Older snapshots can name a version but link to a moving abstract.
+            if item.kind == "source" and isinstance(item.quoted_content, dict):
+                source_id = item.quoted_content.get("identifier")
+                if (
+                    isinstance(source_id, str)
+                    and re.fullmatch(r"arXiv:[0-9]{4}\.[0-9]{4,5}v[1-9][0-9]*", source_id)
+                    and item.public_url == "https://arxiv.org/abs/" + source_id.removeprefix("arXiv:")
+                ):
+                    pins.add(source_id)
             if edition not in pins:
                 return {
                     "status": "edition_not_found",

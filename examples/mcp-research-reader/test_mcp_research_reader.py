@@ -946,6 +946,29 @@ class McpResearchReaderTests(unittest.TestCase):
         assert isinstance(parsed, dict)
         return parsed
 
+    def test_source_edition_requires_an_exact_identifier_and_matching_link(self) -> None:
+        edition = "arXiv:2601.00001v1"
+        for suffix in ("v1", "", "v2", "v10"):
+            with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _write_minimal_snapshot(root, include_sources=True)
+                path = root / "research-sources.json"
+                doc = json.loads(path.read_text())
+                doc["sources"][0]["primary_url"] = "https://arxiv.org/abs/2601.00001" + suffix
+                path.write_text(json.dumps(doc))
+                snapshot = reader.CatalogSnapshot.load(root)
+                for pin in (edition, "arXiv:2601.00001", "arXiv:2601.00001v2", "v1", "2601.00001v1"):
+                    result = snapshot.lookup_record(
+                        "aciv:src:root-paper", edition=pin, edge_limit=5, cursor=None,
+                        as_of=date(2026, 12, 27), stale_after_days=90,
+                    )
+                    if pin == edition and suffix == "v1":
+                        self.assertEqual(result["status"], "found")
+                        self.assertEqual(result["public_url"], "https://arxiv.org/abs/2601.00001v1")
+                    else:
+                        self.assertEqual(result["status"], "edition_not_found")
+                        self.assertNotIn("quoted_content", result)
+
     def test_alias_provenance_survives_unrelated_catalog_updates(self) -> None:
         for questions in (True, False):
             with self.subTest(questions=questions), tempfile.TemporaryDirectory() as tmp:
