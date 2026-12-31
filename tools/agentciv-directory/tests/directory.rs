@@ -2379,6 +2379,64 @@ fn reviewed_worlds_use_the_same_tagged_guides_and_previews() {
 }
 
 #[test]
+fn previews_require_the_reviewed_guide_and_exact_edition() {
+    let mut base: Value =
+        serde_json::from_slice(include_bytes!("../../../website/directory.json")).unwrap();
+    let entry = &mut base["entries"][1];
+    entry["source_url"] = json!("https://github.com/example/project");
+    let guide = "https://github.com/example/project/blob/abc1234/README.md";
+    entry["guide_url"] = json!(guide);
+    let facts = &mut entry["first_experience"];
+    facts["source_revision"] = json!("v1.0-rc.10 (commit abc1234)");
+    facts["preview"]["source_url"] = json!(guide);
+    facts["preview"]["source_version"] = json!("v1.0-rc.10");
+    assert!(parse_value(&base).is_ok());
+
+    for url in [
+        "https://github.com/example/project/blob/main/README.md",
+        "https://github.com/example/project/blob/abc1234/OTHER.md",
+        "https://github.com/other/project/blob/abc1234/README.md",
+    ] {
+        let mut drift = base.clone();
+        drift["entries"][1]["first_experience"]["preview"]["source_url"] = json!(url);
+        assert!(
+            parse_value(&drift)
+                .unwrap_err()
+                .contains("preview.source_url")
+        );
+    }
+    for url in [
+        "https://github.com/example/project-other/blob/abc1234/README.md",
+        "https://github.com:8443/example/project/blob/abc1234/README.md",
+        "https://github.com/example/project/blob/abc1234/setup.exe",
+    ] {
+        let mut drift = base.clone();
+        drift["entries"][1]["guide_url"] = json!(url);
+        drift["entries"][1]["first_experience"]["preview"]["source_url"] = json!(url);
+        assert!(
+            parse_value(&drift)
+                .unwrap_err()
+                .contains("preview.source_url")
+        );
+    }
+    for revision in [
+        "v1.0-rc.1",
+        "v1.0-rc.10 (commit )",
+        "v1.0-rc.10 (commit unknown)",
+    ] {
+        let mut drift = base.clone();
+        drift["entries"][1]["first_experience"]["source_revision"] = json!(revision);
+        assert!(
+            parse_value(&drift)
+                .unwrap_err()
+                .contains("preview.source_version")
+        );
+    }
+    base["entries"][1]["first_experience"]["source_revision"] = json!("v1.0-rc.10");
+    assert!(parse_value(&base).is_ok());
+}
+
+#[test]
 fn directory_first_experience_and_invitations_shelf_keep_parity_and_fail_closed() {
     let base: serde_json::Value =
         serde_json::from_slice(include_bytes!("../../../website/directory.json")).unwrap();
