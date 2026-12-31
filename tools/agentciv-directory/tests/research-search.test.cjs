@@ -32,6 +32,36 @@ test('real catalog lookups, exact aliases, editions, author, dissent and correct
   }
 });
 
+test('source citations and dossier links retain the reviewed arXiv edition', () => {
+  const {sources} = require('../../../website/dist/research-sources.json');
+  const read = name => fs.readFileSync(path.join(__dirname, '../../../website/dist/research', name), 'utf8');
+  const shelf = read('sources.html');
+  const markdown = read('sources.md');
+  const experience = 'what-warrants-an-inference-about-digital-experience';
+  for (const [version, dossier, onShelf] of [
+    ['2509.07961v2', experience, true],
+    ['2604.13051v1', experience, true],
+    ['2610.07186v1', experience, true],
+    ['2608.23641v1', experience, false],
+    ['2602.08208v1', 'play-relationships-and-shared-meaning', false]
+  ]) {
+    const url = 'https://arxiv.org/abs/' + version;
+    const html = read(dossier + '.html');
+    const md = read(dossier + '.md');
+    assert.ok(html.includes('href="' + url + '"'), version);
+    assert.ok(md.includes('](' + url + ')'), version);
+    if (!onShelf) continue;
+    const source = sources.find(item => item.identifier === 'arXiv:' + version);
+    assert.equal(source.primary_url, url);
+    assert.ok(shelf.includes('href="' + url + '"'), version);
+    assert.ok(markdown.includes('](' + url + ')'), version);
+    const citation = [...shelf.matchAll(/<textarea readonly[^>]*>([^<]+)<\/textarea>/g)]
+      .map(match => match[1]).find(text => text.includes(source.id));
+    assert.ok(citation?.includes(source.identifier) && citation.includes('&#10;' + url + '&#10;'), version);
+    assert.equal(query(source.identifier).records[0].id, source.id);
+  }
+});
+
 test('published network mathematics proposals are discoverable without inflating reviewed evidence', () => {
   const independent = 'aciv:q:swarm-independent-sources';
   const connectivity = 'aciv:q:growing-room-connectivity';

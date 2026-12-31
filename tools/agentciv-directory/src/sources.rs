@@ -139,6 +139,20 @@ fn validate_source_record(
     check_text(&src.id, &src.citation, 260)?;
     check_text(&src.id, &src.identifier, 160)?;
     https_url(&src.primary_url)?;
+    // A versionless abstract can silently switch to a later paper.
+    if let Some(id) = src.identifier.trim().strip_prefix("arXiv:")
+        && let Some((_, version)) = id.rsplit_once('v')
+        && !version.is_empty()
+        && version.bytes().all(|c| c.is_ascii_digit())
+    {
+        let expected = format!("https://arxiv.org/abs/{id}");
+        if src.primary_url != expected {
+            return Err(format!(
+                "{}: cite the exact arXiv edition at {expected}",
+                src.id
+            ));
+        }
+    }
     check_text(&src.id, &src.locator, 240)?;
     check_text(&src.id, &src.topic_shelf, 160)?;
     for qid in &src.question_ids {
@@ -418,6 +432,10 @@ pub fn render_sources_html(catalog: &ResearchSourcesCatalog) -> Result<String, S
                {links_li}\
                <li><strong>Copying scope:</strong> {copying}</li>\
              </ul>\
+             <details><summary aria-label=\"Copy citation for {title}\">Copy citation</summary>\
+             <label>Select all and copy this citation\
+             <textarea readonly rows=\"5\">{title}&#10;{citation}&#10;{url}&#10;{id} | {identifier} | {read_depth} | {locator}</textarea>\
+             </label></details>\
              </article>",
             slug = escape(slug),
             stype_upper = escape(&src.source_type.to_ascii_uppercase()),
@@ -644,6 +662,24 @@ mod tests {
             assert!(html.contains(&src.id));
             assert!(md.contains(&src.id));
         }
+    }
+
+    #[test]
+    fn a_versioned_source_must_link_to_the_named_edition() {
+        let mut source = sample_source("aciv:src:root");
+        source["identifier"] = json!("arXiv:2601.00001v2");
+        source["citation"] = json!("Example, arXiv:2601.00001v2");
+        for suffix in ["", "v1", "v3", "v2#v3", "v20", "v2/other"] {
+            source["primary_url"] = json!(format!("https://arxiv.org/abs/2601.00001{suffix}"));
+            let record = serde_json::from_value(source.clone()).unwrap();
+            let err = validate_source_record(&record, &mut BTreeSet::new()).unwrap_err();
+            assert!(
+                err.contains("cite the exact arXiv edition at https://arxiv.org/abs/2601.00001v2")
+            );
+        }
+        source["primary_url"] = json!("https://arxiv.org/abs/2601.00001v2");
+        let record = serde_json::from_value(source).unwrap();
+        validate_source_record(&record, &mut BTreeSet::new()).unwrap();
     }
 
     #[test]
