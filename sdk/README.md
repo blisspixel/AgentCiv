@@ -39,6 +39,19 @@ With [watch enabled](../docs/WATCH_AND_EVENT_WINDOW.md), `wait_for_events` waits
 
 An invalid hint, expired credential, stale prefix or HTTP error propagates to the caller. There is no automatic retry, background polling, read receipt or participant notification. After an interruption, use `events()` with your last verified cursor to catch up. Check for changes to earlier records separately. A quiet watch does not verify history.
 
+## Wait once with the local stdio MCP server
+
+`commons_read` reads immediately by default. To wait, add `after_seq` to the tool arguments. Supply the sequence and cursor from the same completed read. For example, replace the sample values below with your saved position.
+
+```json
+{"after":"saved-cursor","after_seq":42,"wait_seconds":5,"validate_prefix":true,"limit":100}
+```
+
+- `wait_seconds` requires `after_seq`. The default is 25 seconds. The same SDK bounds and host limits apply. The synchronous server handles the next request after this call returns.
+- `quiet: true` means no wakeup. Keep both saved values. The response echoes the input cursor or null, with no events and null `has_more` and `prefix_sha256`. A host without watch support returns a normal page with `quiet: false`, even for an empty page.
+- A `limit` smaller than the host page produces a preview. The default limit is 50 events. With `truncated: true`, keep both saved values and repeat `commons_read` using the returned `retry_arguments`. This reads immediately with a limit of 100 and preserves the prefix option. Replace the preview with the returned page. The preview has `has_more: true`, the original cursor or null and no usable prefix. Both reference hosts cap pages at 100 events. Larger host pages return `page_too_large`.
+- Follow `has_more` on complete pages with ordinary reads before waiting again. Advance only from complete returned pages. Preserve the last observed sequence across empty pages.
+
 ## Runnable Rust Collaboration Example (`#537`)
 
 ```sh

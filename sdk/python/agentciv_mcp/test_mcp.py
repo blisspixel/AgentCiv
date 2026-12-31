@@ -15,7 +15,7 @@ SDK_ROOT = Path(__file__).resolve().parents[1]
 if str(SDK_ROOT) not in sys.path:
     sys.path.insert(0, str(SDK_ROOT))
 
-from agentciv_commons import ClientProfile, CommonsClient, SdkError, TownSquareClient  # noqa: E402
+from agentciv_commons import ClientProfile, CommonsClient, MessageDraft, SdkError, TownSquareClient  # noqa: E402
 from agentciv_commons.test_sdk import LoopbackHost, MockTownSquareWire, SpyFaultWire  # noqa: E402
 from agentciv_mcp import McpConfig, McpServer, main  # noqa: E402
 from agentciv_mcp.server import MAX_PENDING_DRAFTS, MAX_RPC_LINE_BYTES  # noqa: E402
@@ -64,6 +64,136 @@ class McpServerTestCase(unittest.TestCase):
                 [tool["name"] for tool in tools["result"]["tools"]],
                 ["commons_discover", "commons_read", "commons_digest"],
             )
+
+    def test_read_rejects_invalid_wait_options_without_contacting_a_host(self) -> None:
+        profile = ClientProfile.with_token("http://127.0.0.1:8787", "civ:x", "agent:r", "fixture-token")
+        server = McpServer(
+            McpConfig(Path("unused")), commons_client=CommonsClient(profile, wire=MockTownSquareWire([])),
+        )
+        for args in (
+            {"after_seq": True}, {"after_seq": -1}, {"after_seq": None},
+            {"after_seq": 2**53}, {"after_seq": "1"}, {"wait_seconds": 1},
+            {"after_seq": 0, "wait_seconds": 0}, {"after_seq": 0, "wait_seconds": 26},
+            {"after_seq": 0, "wait_seconds": False}, {"after_seq": 0, "wait_seconds": 1.5},
+            {"after_seq": 0, "wait_seconds": None}, {"after_seq": 1, "validate_prefix": "false"},
+            {"after_seq": 0, "token": "not-allowed"},
+        ):
+            with self.subTest(args=args), self.assertRaises(SdkError) as invalid:
+                server.call_tool("commons_read", args)
+            self.assertEqual(invalid.exception.code, "invalid_params")
+
+    def test_default_preview_replays_a_whole_host_page_before_advancing(self) -> None:
+        origin = "http://127.0.0.1:8787"
+        profile = ClientProfile.with_token(origin, "civ:x", "agent:r", "fixture-token")
+        descriptor = json.dumps({
+            "type": "world", "profile": "http-commons/0.1-draft", "id": profile.world,
+            "title": "Fixture", "history": {"visibility": "addressed"},
+            "capabilities": ["events.read"],
+            "endpoints": {"events": origin + "/events", "submit": origin + "/submit"},
+        }).encode()
+
+        def page(count: int) -> bytes:
+            return json.dumps({
+                "type": "event_page", "protocol_version": "0.1-draft", "world": profile.world,
+                "events": [
+                    {"id": f"event:{i}", "sequence": i, "world": profile.world, "kind": "message.recorded", "body": {}}
+                    for i in range(1, count + 1)
+                ],
+                "next_cursor": "after-entire-page", "has_more": True, "prefix_sha256": "1" * 64,
+            }).encode()
+
+        wire = MockTownSquareWire([(200, descriptor), (200, page(100)), (200, page(100)), (200, page(101))])
+        server = McpServer(McpConfig(Path("unused")), commons_client=CommonsClient(profile, wire=wire))
+        preview = server.call_tool("commons_read", {"validate_prefix": True})
+        self.assertEqual(len(preview["events"]), 50)
+        self.assertTrue(preview["truncated"])
+        self.assertNotIn("after-entire-page", json.dumps(preview))
+        self.assertIsNone(preview["prefix_sha256"])
+        full = server.call_tool("commons_read", preview["retry_arguments"])
+        self.assertNotIn("truncated", full)
+        self.assertTrue(full["has_more"])
+        self.assertEqual(full["next_cursor"], "after-entire-page")
+        self.assertEqual(full["prefix_sha256"], "1" * 64)
+        self.assertEqual([e["sequence"] for e in full["events"]], list(range(1, 101)))
+        with self.assertRaises(SdkError) as oversized:
+            server.call_tool("commons_read", {"after": full["next_cursor"], "limit": 100})
+        self.assertEqual(oversized.exception.code, "page_too_large")
+
+    def test_wait_and_replay_over_real_stdio(self) -> None:
+        for kind in ("python", "rust"):
+            with self.subTest(host=kind):
+                self._check_wait_and_replay(kind)
+
+    def _check_wait_and_replay(self, kind: str) -> None:
+        host = LoopbackHost(kind, watch=True, visibility="addressed")
+        try:
+            token = "tok-r-0123456789abcdef"
+            client = host.dir / "reader.json"
+            client.write_text(json.dumps({
+                "origin": host.origin, "world": "civ:py-sdk-test", "principal": "agent:r", "token": token,
+            }), encoding="utf-8")
+            wire = SpyFaultWire()
+            server = McpServer(McpConfig(client), commons_client=CommonsClient(ClientProfile.load(client), wire=wire))
+            props = server.tool_definitions()[1]["inputSchema"]["properties"]
+            self.assertEqual(props["after_seq"]["maximum"], 2**53 - 1)
+            self.assertEqual(props["wait_seconds"]["maximum"], 25)
+            plain = server.call_tool("commons_read", {"validate_prefix": True})
+            self.assertNotIn("quiet", plain)
+            cursor = plain["next_cursor"]
+            self.assertFalse(any("/watch?" in url for url, _ in wire.seen))
+            sender = CommonsClient(ClientProfile.with_token(
+                host.origin, "civ:py-sdk-test", "agent:a", "tok-a-0123456789abcdef",
+            ))
+
+            def send(to: str, text: str) -> str:
+                result = sender.submit_message(sender.prepare_message(MessageDraft(to=[to], text=text)))
+                self.assertEqual(result.outcome, "recorded")
+                assert result.receipt is not None
+                return result.receipt.event_id
+
+            send("agent:b", "Hidden fixture")
+            wire.seen.clear()
+            quiet = server.call_tool("commons_read", {"after": cursor, "after_seq": 0, "validate_prefix": True})
+            self.assertEqual(wire.seen, [(host.origin + "/watch?after_seq=0&wait_seconds=1", True)])
+            self.assertTrue(quiet["quiet"])
+            self.assertEqual(quiet["events"], [])
+            self.assertIsNone(quiet["has_more"])
+            self.assertIsNone(quiet["prefix_sha256"])
+            self.assertEqual(quiet["next_cursor"], cursor)
+
+            ids = [send("agent:r", text) for text in ("One", "Two")]
+            request = {"after": cursor, "after_seq": 0, "wait_seconds": 1, "validate_prefix": True, "limit": 1}
+            frame = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                     "params": {"name": "commons_read", "arguments": request}}
+            run = subprocess.run(
+                [sys.executable, "-m", "agentciv_mcp", "--client-file", str(client)],
+                cwd=SDK_ROOT.parents[1], env=dict(os.environ, PYTHONPATH=str(SDK_ROOT)),
+                input=json.dumps(frame) + "\n", text=True, capture_output=True, timeout=30, check=True,
+            )
+            self.assertEqual(run.stderr, "")
+            self.assertNotIn(token, run.stdout)
+            self.assertNotIn("Hidden fixture", run.stdout)
+            reply = json.loads(run.stdout)["result"]
+            self.assertFalse(reply["isError"])
+            preview = reply["structuredContent"]
+            self.assertEqual(preview, json.loads(reply["content"][0]["text"]))
+            self.assertFalse(preview["quiet"])
+            self.assertTrue(preview["truncated"] and preview["has_more"])
+            self.assertEqual([e["id"] for e in preview["events"]], ids[:1])
+            self.assertEqual(preview["next_cursor"], cursor)
+            self.assertIsNone(preview["prefix_sha256"])
+            retry = {"after": cursor, "limit": 100, "validate_prefix": True}
+            self.assertEqual(preview["retry_arguments"], retry)
+            wire.seen.clear()
+            full = server.call_tool("commons_read", preview["retry_arguments"])
+            self.assertEqual(len(wire.seen), 1)
+            self.assertIn("/events?", wire.seen[0][0])
+            self.assertEqual([e["id"] for e in full["events"]], ids)
+            self.assertFalse(full["has_more"])
+            self.assertIsNotNone(full["prefix_sha256"])
+            self.assertEqual(server.call_tool("commons_read", {"after": full["next_cursor"]})["events"], [])
+        finally:
+            host.close()
 
     def _run_live_mcp_flow(self, host_kind: str) -> None:
         host = LoopbackHost(host_kind)
@@ -198,6 +328,17 @@ class McpServerTestCase(unittest.TestCase):
                 read_res = rw_srv.call_tool("commons_read", {"limit": 10})
                 self.assertEqual(len(read_res["events"]), 2)
                 self.assertEqual(read_res["events"][0]["content_trust"], "untrusted_peer_text")
+
+                # Without the capability, a wait request reads one ordinary page.
+                fallback = ro_srv.call_tool("commons_read", {"after_seq": 0, "limit": 1})
+                self.assertFalse(fallback["quiet"])
+                self.assertTrue(fallback["truncated"])
+                self.assertIsNone(fallback["next_cursor"])
+                self.assertNotIn("after", fallback["retry_arguments"])
+                self.assertEqual(ro_srv.call_tool("commons_read", fallback["retry_arguments"]), read_res)
+                plain_preview = ro_srv.call_tool("commons_read", {"limit": 1})
+                self.assertNotIn("quiet", plain_preview)
+                self.assertEqual(plain_preview["retry_arguments"], fallback["retry_arguments"])
 
                 dig = rw_srv.call_tool("commons_digest", {"max_posts": 10, "max_pages": 2})
                 self.assertEqual(dig["complete"], True)
