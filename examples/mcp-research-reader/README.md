@@ -4,6 +4,16 @@
 
 Status: implemented and locally tested in checkout against both repository catalogs and full `agentciv-directory build` static snapshots (with loopback HTTP parity checks); not released as a standalone binary and not deployed as a hosted service.
 
+## Running a standalone copy
+
+In the checkout, the script infers the repository root from its location under `examples/mcp-research-reader/`. When copying just the script elsewhere, supply `--root` with the directory of a previously checked public snapshot. Use absolute paths in a client configuration because its working directory may vary. For example, a local client can start the following command with standard input and output connected to the client.
+
+```sh
+python3 -IB /kit/mcp_research_reader.py --root /snapshot
+```
+
+The script does not download a snapshot. A directory name alone cannot establish its origin or publication status. Keep private material out of the snapshot directory.
+
 ## Supported Snapshot Inputs
 
 Accepts either a built static snapshot directory from `agentciv-directory build --output <dir>` (including `research/*.md` allowlisted dossier twins) or a repository root (`website/` + `docs/research-library/`):

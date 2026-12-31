@@ -107,8 +107,11 @@ class MethodMissingError(Exception):
     """Signals JSON-RPC -32601 Method/tool not found."""
 
 
-def _default_repo_root() -> Path:
-    return Path(__file__).resolve().parents[2]
+def _default_repo_root() -> Path | None:
+    folder = Path(__file__).resolve().parent
+    if folder.name == "mcp-research-reader" and folder.parent.name == "examples":
+        return folder.parent.parent
+    return None
 
 
 def _parse_iso_date(raw: object, *, field: str) -> date:
@@ -3867,10 +3870,12 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Run local read-only MCP research catalog server over stdio (#607, #694)."
     )
+    checkout = _default_repo_root()
     parser.add_argument(
         "--root",
         type=Path,
-        default=_default_repo_root(),
+        default=checkout,
+        required=checkout is None,
         help="Repository root or built static snapshot root from agentciv-directory build.",
     )
     parser.add_argument(
