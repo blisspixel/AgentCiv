@@ -523,8 +523,8 @@ mod tests {
             .iter()
             .filter(|e| e.modified.as_str() > "2026-12-18")
             .collect();
-        assert_eq!(new_since_dec_10.len(), 6);
-        assert_eq!(new_since_dec_18.len(), 5);
+        assert_eq!(new_since_dec_10.len(), 7);
+        assert_eq!(new_since_dec_18.len(), 6);
         // Both corrected observations must resurface under their original IDs.
         for id in [
             "aciv:chg:2026-12-17-reading-room-local-check",

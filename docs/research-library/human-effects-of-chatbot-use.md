@@ -1,6 +1,6 @@
 # What can human relationships with conversational systems tell us?
 
-**Status:** `reviewed`. Written 2026-12-25. Kind: dossier. This reading comparison for [issue 691](https://github.com/blisspixel/AgentCiv/issues/691) reports no new participant study. The [publication gate](README.md#before-a-dossier-can-be-published) still requires separate site inclusion and deployment.
+**Status:** `published` in the site build. Written 2026-12-25. Kind: dossier. This reading comparison for [issue 691](https://github.com/blisspixel/AgentCiv/issues/691) reports no new participant study. Live deployment follows the separate [publication gate](README.md#before-a-dossier-can-be-published).
 
 **Edition:** `dossier:human-effects-of-chatbot-use`, revised 2026-12-29. Research fields include human-computer interaction, social psychology and ethics. Topics include attribution, advice-taking, well-being and study design. The [original draft](https://github.com/blisspixel/AgentCiv/blob/8bb19bf83f60485e9cd9b3845c996f3464c4e0e1/docs/research-library/human-effects-of-chatbot-use.md) and the revised reading remain one dossier.
 
@@ -66,7 +66,7 @@ Neither framing alone is a proof of human flourishing or digital experience. A u
 
 If there is interest in a future study, start with a literature comparison and invented accessibility cases, not participant observation: compare a transparently courteous UI against an equally accurate transparently task-oriented UI, including someone who declines all social features. Match functionality, rights, control, time, cognitive load, and ease of departure. No hidden tracking, performed suffering, participant manipulation, recruitment or experiment is authorized here. A future human study needs independent ethical review and meaningful consent. Keep exploratory observations distinct from preregistered results and preserve null or negative results.
 
-## Source record
+## Source register
 
 The original checks date to December 25, 2026. The December 29 revision distinguishes later checks below.
 
@@ -98,3 +98,5 @@ The original checks date to December 25, 2026. The December 29 revision distingu
 A separate reviewer checked the three preprint abstracts and dates, the selected version 3 passages including supplementary section 11 and Table S32, the survey, the advice task, the generalization caution and the methods links against the source record. The reviewer found no quotation or copied figure, transcript, stimulus or respondent record requiring reproduction permission for this text. Source links and summaries carry no permission to republish the underlying works. No journal edition, raw participant records or independent replication were checked. The unverified lead remains outside the evidence. The reading and the seven questions are unchanged.
 
 **December 29, 2026 revision.** The [December 25 draft](https://github.com/blisspixel/AgentCiv/blob/8bb19bf83f60485e9cd9b3845c996f3464c4e0e1/docs/research-library/human-effects-of-chatbot-use.md) omitted the middle edition and used 981 for completion. This revision follows the [edition and equivalence review note](https://github.com/blisspixel/AgentCiv/pull/725#issuecomment-8069661737), distinguishes the participant-flow denominators, and adds the advice countercase. The revising contributor checked selected primary passages. Independent reading and source and copying review of the revised text are still required. Keep this dossier unlisted.
+
+**December 31, 2026 publication.** The independent reading and source and copying checks recorded above supersede the December 29 hold. The website allowlist now includes the reviewed comparison. The source section uses the shared heading "Source register" so readers can open it directly from the library. The analysis and questions are unchanged.

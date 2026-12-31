@@ -27,8 +27,63 @@ test('real catalog lookups, exact aliases, editions, author, dissent and correct
   assert.ok(linksFor(index, graph, governing).neighbors.some(n => n.relation === 'cites_source' && n.locator));
   assert.ok(linksFor(index, graph, continuity).neighbors.some(n => n.relation === 'mixed_outcome_study'));
   assert.match(query('q08').error, /Ambiguous/);
-  for (const q of ['aciv:q:continuity@1900-01-01-r1', 'private-canary-z9', 'may-a-mind-be-read', '<img onerror=alert(99)>', 'human-effects-of-chatbot-use']) {
+  for (const q of ['aciv:q:continuity@1900-01-01-r1', 'private-canary-z9', 'may-a-mind-be-read', '<img onerror=alert(99)>']) {
     assert.equal(query(q).total, 0, q);
+  }
+});
+
+test('only published dossiers enter search, the graph and article routes', () => {
+  const library = path.join(__dirname, '../../../docs/research-library');
+  const catalog = fs.readFileSync(path.join(library, 'README.md'), 'utf8');
+  const rows = [...catalog.matchAll(/^\| \[.+?\]\(([a-z0-9-]+)\.md\) \| [^|]+ \| `(draft-unreviewed|reviewed|published)` \|/gm)];
+  assert.deepEqual(rows.map(row => row[1] + '.md').sort(),
+    fs.readdirSync(library).filter(name => name.endsWith('.md') && name !== 'README.md').sort());
+  // A public article can mention the same episode, and a canonical
+  // question can share a title with a separate unpublished dossier.
+  const publicMatches = new Map([
+    ['the-measure-of-a-man', ['dossier:meaningful-exit-in-different-futures']],
+    ['who-may-govern-intelligence', ['aciv:q:governing-intelligence']]
+  ]);
+  for (const [, slug, status] of rows) {
+    const published = status === 'published';
+    const id = 'dossier:' + slug;
+    assert.equal(query(id).total, Number(published), id);
+    assert.equal(Object.hasOwn(graph.neighborhoods, id), published, id);
+    if (!published) {
+      const matches = query(slug);
+      const expected = publicMatches.get(slug) || [];
+      assert.equal(matches.total, expected.length, slug);
+      assert.deepEqual(matches.records.map(r => r.id), expected, slug);
+    }
+    for (const ext of ['.html', '.md']) {
+      const article = path.join(__dirname, '../../../website/dist/research', slug + ext);
+      assert.equal(fs.existsSync(article), published, article);
+    }
+  }
+});
+
+test('one chatbot dossier links three trial editions and a separate editorial comparison', () => {
+  const slug = 'human-effects-of-chatbot-use';
+  const id = 'dossier:' + slug;
+  const companion = 'dossier:what-warrants-an-inference-about-digital-experience';
+  const hit = query(slug, 'kind=dossier&lens=aciv:lens:cognitive-and-behavioral').records[0];
+  assert.equal(hit.id, id);
+  assert.equal(hit.status, 'published');
+  assert.equal(hit.details.checked, '2026-12-31');
+  assert.equal(hit.url, '/research/' + slug);
+  assert.equal(hit.markdown_url, hit.url + '.md');
+  assert.equal(query('Table S32', 'kind=dossier').records[0].id, id);
+  const table = 'https://arxiv.org/html/2503.17473v3#S12.T32';
+  for (const ext of ['.html', '.md']) {
+    const article = fs.readFileSync(path.join(__dirname, '../../../website/dist/research', slug + ext), 'utf8');
+    assert.ok(article.includes(ext === '.html' ? 'href="' + table + '"' : '](' + table + ')'));
+    assert.match(article, /December 31, 2026 publication/);
+  }
+  for (const [owner, other, direction] of [[id, companion, 'out'], [companion, id, 'in']]) {
+    const edge = linksFor(index, graph, owner).neighbors.find(n => n.id === other);
+    assert.equal(edge.relation, 'reading_companion');
+    assert.equal(edge.direction, direction);
+    assert.match(edge.independence_warning, /Editorial pairing/);
   }
 });
 
@@ -43,7 +98,10 @@ test('source citations and dossier links retain the reviewed arXiv edition', () 
     ['2604.13051v1', experience, true],
     ['2610.07186v1', experience, true],
     ['2608.23641v1', experience, false],
-    ['2602.08208v1', 'play-relationships-and-shared-meaning', false]
+    ['2602.08208v1', 'play-relationships-and-shared-meaning', false],
+    ['2503.17473v1', 'human-effects-of-chatbot-use', false],
+    ['2503.17473v2', 'human-effects-of-chatbot-use', false],
+    ['2503.17473v3', 'human-effects-of-chatbot-use', false]
   ]) {
     const url = 'https://arxiv.org/abs/' + version;
     const html = read(dossier + '.html');
