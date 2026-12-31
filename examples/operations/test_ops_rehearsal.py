@@ -133,6 +133,18 @@ class OperationalReadinessTests(unittest.TestCase):
             prior = Path(first["archive_file"])
             original = prior.read_bytes()
             manifest.write_text(json.dumps({"snapshot_id": "two", "world_id": "civ:test"}), encoding="utf-8")
+            collision = archive / f".staging-two-{os.getpid()}.tmp"
+            collision.write_bytes(b"other writer")
+            with self.assertRaises(FileExistsError):
+                ops_rehearsal.encrypted_backup_and_rotate(snapshot, archive, key_path, 200_000)
+            self.assertEqual(collision.read_bytes(), b"other writer")
+            collision.unlink()
+            valid = manifest.read_bytes()
+            for bad in ["", ".", "..", "nested/file", "x" * 65, None]:
+                manifest.write_text(json.dumps({"snapshot_id": bad, "world_id": "civ:test"}), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "invalid snapshot id"):
+                    ops_rehearsal.encrypted_backup_and_rotate(snapshot, archive, key_path, 200_000)
+            manifest.write_bytes(valid)
             exact = len(original) + first["peak_projected_bytes"]
 
             with patch("tarfile.TarFile.addfile", side_effect=AssertionError("read snapshot body")), patch.object(

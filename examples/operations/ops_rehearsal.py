@@ -640,11 +640,19 @@ def _run_cmd(args: list[str]) -> JsonObject:
     return data
 
 
+def _snapshot_id(value: object) -> str:
+    # Match the native host before using this label as a path component.
+    if (not isinstance(value, str) or not 1 <= len(value) <= 64 or value == "." or ".." in value
+            or not value.isascii() or any(not (c.isalnum() or c in "-_.") for c in value)):
+        raise ValueError("invalid snapshot id")
+    return value
+
+
 def _extract_bundle_tar(bundle_path: Path, key: bytes, dest_dir: Path) -> Path:
     doc = json.loads(bundle_path.read_text(encoding="utf-8"))
     if doc.get("format") != BACKUP_FORMAT:
         raise ValueError("unexpected encrypted backup format")
-    snap_id = str(doc["snapshot_id"])
+    snap_id = _snapshot_id(doc["snapshot_id"])
     world_id = str(doc["world_id"])
     nonce = base64.b64decode(str(doc["nonce_b64"]), validate=True)
     ciphertext = base64.b64decode(str(doc["ciphertext_b64"]), validate=True)
@@ -716,7 +724,7 @@ def encrypted_backup_and_rotate(
     if len(header) > MAX_MANIFEST_BYTES:
         raise RuntimeError("backup_demo_limit: manifest exceeds the 64 KiB rehearsal limit")
     manifest = json.loads(header.decode("utf-8"))
-    snap_id = str(manifest["snapshot_id"])
+    snap_id = _snapshot_id(manifest["snapshot_id"])
     world_id = str(manifest["world_id"])
     dest_file = resolved_archive / f"{snap_id}.backup.json"
     if dest_file.exists():
@@ -777,17 +785,17 @@ def encrypted_backup_and_rotate(
         raise RuntimeError("backup envelope size differs from preflight")
 
     staging_file = resolved_archive / f".staging-{snap_id}-{os.getpid()}.tmp"
+    # A staging collision belongs to the other writer. Never unlink it.
+    fd = os.open(staging_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
     try:
-        fd = os.open(staging_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
-        try:
+        with os.fdopen(fd, "wb") as pending:
             half = len(envelope) // 2
-            os.write(fd, envelope[:half])
+            pending.write(envelope[:half])
             if interrupt_before_finalize:
                 raise RuntimeError("simulated backup interruption before finalize; prior backups retained")
-            os.write(fd, envelope[half:])
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+            pending.write(envelope[half:])
+            pending.flush()
+            os.fsync(pending.fileno())
         os.replace(staging_file, dest_file)
     except Exception:
         staging_file.unlink(missing_ok=True)
