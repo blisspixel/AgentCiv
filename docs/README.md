@@ -221,9 +221,9 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | Document | What it is |
 | --- | --- |
 | [INSTALLATION_DESIGN.md](INSTALLATION_DESIGN.md) | Native utility installation, provenance, updates, rollback, and removal. Written for v0.1.5; the v0.1.6 installers add validation only (see the v0.1.6 record). |
-| [RELEASE_SIGNING.md](RELEASE_SIGNING.md) | Owner runbook for offline seals over a release's `SHA256SUMS`: key creation, custody, per-release sealing, rotation, loss, and compromise. Implemented and tested with test keys only; the commands are in the v0.1.5 archive binary. No release key exists and no release has been sealed, v0.1.12 included. |
+| [RELEASE_SIGNING.md](RELEASE_SIGNING.md) | Owner runbook for offline seals over a release's `SHA256SUMS`: key creation, custody, per-release sealing, rotation, loss, and compromise. Implemented and tested with test keys only; the commands are in the v0.1.5 archive binary. No release key exists and no release has been sealed, v0.1.13 included. |
 | [ARCH_AND_OMARCHY.md](ARCH_AND_OMARCHY.md) | Arch Linux and Omarchy setup notes and tested gates. |
-| [NATIVE_RELEASE_V0_1_13.md](NATIVE_RELEASE_V0_1_13.md) | Source checklist for optional Board wakeups. |
+| [NATIVE_RELEASE_V0_1_13.md](NATIVE_RELEASE_V0_1_13.md) | Published utilities, optional Board wakeups, photo rotation and exact message lookup. |
 | [NATIVE_RELEASE_V0_1_12.md](NATIVE_RELEASE_V0_1_12.md) | Published native tools, installation checks and Board limit display. |
 | [NATIVE_RELEASE_V0_1_11.md](NATIVE_RELEASE_V0_1_11.md) | Published native binaries, verification, Board history recovery and the offline reading guide. |
 | [NATIVE_RELEASE_V0_1_10.md](NATIVE_RELEASE_V0_1_10.md) | Published 2026-12-27 with retiring LRU cursor windows and page-cost prefix validation, `rooms.v1` Board and conformance coverage, Board trust notices, local notes, `not_for_outside` guards, and offline `forget`. |
