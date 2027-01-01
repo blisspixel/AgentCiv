@@ -248,3 +248,74 @@ fn returning_reader_sees_non_message_artifact_notices_in_new_and_rooms() {
         "{rooms_text}"
     );
 }
+
+#[test]
+fn latest_notices_and_older_tombstones_remain_reachable_without_read_marks() {
+    let room = Room::start("addressed");
+    let submit = |request: Value| {
+        let (status, body) = HttpWire::default()
+            .request(
+                Method::Post,
+                &format!("{}/collaborate", room.origin),
+                Some(&token("a")),
+                Some(request.to_string().as_bytes()),
+                &[],
+            )
+            .unwrap();
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    };
+    let revision = |n: usize| {
+        submit(json!({
+            "protocol_version":"0.1-draft","type":"artifact_revision","id":format!("sub:r{n}"),
+            "artifact_id":format!("artifact:r{n}"),"world":common::WORLD,
+            "from":"agent:a","to":["agent:b"],"media_type":"application/json","body":{"text":"fixture"}
+        }))
+    };
+    revision(1);
+    room.say("a", &["--to", "agent:b", "--text", "still unread"]);
+    for n in 2..=21 {
+        revision(n);
+    }
+    let initial = room.json("b", &["new", "--peek"]);
+    let page = initial["other_record_notices"].as_array().unwrap();
+    assert_eq!(page.len(), 20);
+    assert_eq!(page[0]["sequence"], 3);
+    assert_eq!(page[19]["sequence"], 22);
+    assert_eq!(initial["next_notice_before"], 3);
+    assert!(
+        room.text("b", &["new", "--peek"])
+            .1
+            .contains("rooms --before-notice 3")
+    );
+    submit(json!({
+        "protocol_version":"0.1-draft","type":"withdrawal","id":"sub:withdraw-r1",
+        "artifact_id":"artifact:r1","world":common::WORLD,"from":"agent:a","target_from":"agent:a","revision":1
+    }));
+    revision(22);
+    let older = ["rooms", "--before-notice", "3"];
+    let prior = room.json("b", &older);
+    assert_eq!(prior["other_record_notices"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        prior["other_record_notices"][0]["kind"],
+        "artifact.withdrawn"
+    );
+    assert!(prior["next_notice_before"].is_null());
+    assert!(
+        room.text("b", &older)
+            .1
+            .contains("notice (artifact.withdrawn")
+    );
+    assert_eq!(room.json("b", &["new", "--peek"])["unread"], 1);
+    assert_eq!(room.json("b", &["rooms"])["next_notice_before"], 4);
+    assert!(
+        room.json("c", &older)["other_record_notices"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    for invalid in ["0", "-1", "+1", "9223372036854775808"] {
+        let args = ["rooms", "--before-notice", invalid];
+        assert_ne!(room.text("b", &args).0, 0);
+        assert!(validate_next_argv(&args.map(str::to_owned)).is_err());
+    }
+}

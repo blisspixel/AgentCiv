@@ -1335,10 +1335,23 @@ impl<'a> Session<'a> {
 
     /// Compact non-message notices (withdrawals, revisions, charter, oversight changes) (#521).
     pub fn other_record_notices(&self) -> Vec<Value> {
-        self.ordered()
+        self.notice_page(None).0
+    }
+
+    fn notice_page(&self, before: Option<i64>) -> (Vec<Value>, Option<i64>) {
+        let mut posts = self
+            .ordered()
             .into_iter()
-            .filter(|post| !post.is_message())
-            .take(20)
+            .rev()
+            .filter(|post| !post.is_message() && before.is_none_or(|end| post.sequence < end));
+        let page: Vec<_> = posts.by_ref().take(20).collect();
+        let older = posts
+            .next()
+            .and_then(|_| page.last())
+            .map(|post| post.sequence);
+        let notices = page
+            .into_iter()
+            .rev()
             .map(|post| {
                 let mut notice = json!({
                     "event_id": plain(&post.event_id, false),
@@ -1351,7 +1364,14 @@ impl<'a> Session<'a> {
                 }
                 notice
             })
-            .collect()
+            .collect();
+        (notices, older)
+    }
+
+    fn add_notices(&self, result: &mut Value, before: Option<i64>) {
+        let (notices, older) = self.notice_page(before);
+        result["other_record_notices"] = Value::Array(notices);
+        result["next_notice_before"] = json!(older);
     }
 
     /// Unread posts by others, oldest first, grouped by the view they are listed under.
@@ -1372,7 +1392,7 @@ impl<'a> Session<'a> {
         result["sync"] = sync;
         result["unread"] = json!(posts.len());
         result["groups"] = Value::Array(groups);
-        result["other_record_notices"] = json!(self.other_record_notices());
+        self.add_notices(&mut result, None);
         result["marked_read"] = json!(marked);
         Ok(result)
     }
@@ -1600,6 +1620,10 @@ impl<'a> Session<'a> {
 
     /// Every conversation in the view with post and unread counts.
     pub fn rooms(&mut self) -> Result<Value> {
+        self.rooms_before_notice(None)
+    }
+
+    pub(crate) fn rooms_before_notice(&mut self, before: Option<i64>) -> Result<Value> {
         let info = self.info()?;
         let sync = self.sync()?;
         let mut listed: Vec<(String, Value)> = Vec::new();
@@ -1718,7 +1742,7 @@ impl<'a> Session<'a> {
         result["rooms"] = json!(room_topics);
         result["conversations"] = json!(pick("other"));
         result["other_records"] = json!(other);
-        result["other_record_notices"] = json!(self.other_record_notices());
+        self.add_notices(&mut result, before);
         result["rooms_notice"] = json!(ROOMS_NOTICE);
         result["roster_known"] = json!(self.client.roster_known());
         result["next"] = json!(next_steps);
