@@ -1124,6 +1124,22 @@ fn wide_text_is_wrapped_by_columns_so_nothing_is_cut_off() {
 }
 
 #[test]
+fn group_labels_keep_the_first_reader_separate_from_the_area_kind() {
+    let profile = agentciv_board::profiles::BoardProfile::built_in_demo();
+    let mut session = agentciv_board::demo::synced_session().unwrap();
+    let info = session.info().unwrap();
+    let board = agentciv_board::screen::worker::describe(&profile, &session, Some(&info));
+    let mut app = app_with(vec![board]);
+    app.view = View::Areas { selected: 0 };
+    app.layout = 1;
+    for (width, height) in [(40, 24), (44, 18), (80, 24)] {
+        let screen = render(&app, width, height);
+        assert!(screen.contains("group agent:mira"), "{screen}");
+        assert!(screen.contains("note agent:mira"), "{screen}");
+    }
+}
+
+#[test]
 fn a_narrow_terminal_keeps_the_header_words_in_one_pane() {
     let mut app = app();
     press(&mut app, &[Key::Char('G')]);
@@ -2173,6 +2189,18 @@ fn rooms_v1_screen_renders_badges_banners_and_room_composer() {
     room_post.room_id = Some(steward_id.clone());
     room_post.to = strings(&["agent:a", "agent:b"]);
     board.posts.push(room_post);
+    let mut direct = post(
+        "e10",
+        "mail:agent:b",
+        "agent:b",
+        "12-19 10:16",
+        "Direct followup",
+        false,
+    );
+    direct.parent = Some("e9".into());
+    direct.parent_visible = true;
+    direct.to = strings(&["agent:a", "agent:b"]);
+    board.posts.push(direct);
 
     let mut app = app_with(vec![board]);
     let selected_area = |app: &App| -> Option<String> {
@@ -2214,6 +2242,15 @@ fn rooms_v1_screen_renders_badges_banners_and_room_composer() {
     let conv = render(&app, 120, 30);
     assert!(conv.contains("addressed_at_send_time"), "{conv}");
 
+    let mut thread = app_with(vec![app.board().unwrap().clone()]);
+    thread.view = app.view.clone();
+    press(&mut thread, &[Key::Char('t'), Key::Down, Key::Char('r')]);
+    let Some(Overlay::Composer(reply)) = &thread.overlay else {
+        panic!("expected direct reply")
+    };
+    assert_eq!(reply.re.as_deref(), Some("e10"));
+    assert_eq!(reply.room_id, None);
+
     // `c` inside persistent room opens composer pre-bound to `room_id`.
     press(&mut app, &[Key::Char('c')]);
     let Some(Overlay::Composer(c)) = &app.overlay else {
@@ -2223,6 +2260,34 @@ fn rooms_v1_screen_renders_badges_banners_and_room_composer() {
     let comp_frame = render(&app, 100, 30);
     assert!(comp_frame.contains(&steward_id), "{comp_frame}");
     press(&mut app, &[Key::Esc]);
+
+    press(&mut app, &[Key::Char('c')]);
+    press(&mut app, &chars("studio words"));
+    press(&mut app, &[Key::Esc]);
+    press(&mut app, &chars(":drafts"));
+    press(&mut app, &[Key::Enter]);
+    assert!(
+        matches!(&app.overlay, Some(Overlay::Drafts { text, .. }) if text.contains(&format!("Persistent room {steward_id}")))
+    );
+    press(&mut app, &[Key::Esc]);
+
+    let has_badge = |app: &App| {
+        render(app, 185, 30)
+            .lines()
+            .any(|line| line.contains("[steward]") && line.contains(" *"))
+    };
+    assert!(has_badge(&app));
+    // A legacy key for a literal topic can equal the persistent room key.
+    // Opening the room must never import those words into its composer.
+    let drafts = &mut app.store.board("home").drafts;
+    let saved = drafts.values_mut().next().unwrap();
+    saved.room = saved.room_id.take();
+    let before = drafts.clone();
+    assert!(!has_badge(&app));
+    press(&mut app, &[Key::Char('c')]);
+    assert!(app.overlay.is_none());
+    assert!(app.status.contains("Conflicting saved draft"));
+    assert_eq!(app.store.board("home").drafts, before);
 
     // Move to invited-only room: `c` refuses composing because agent:a has not joined yet.
     press(&mut app, &[Key::Esc]);
@@ -2722,4 +2787,126 @@ fn screen_retains_latest_reread_and_only_current_notices_per_board() {
     press(&mut app, &[Key::Enter]);
     assert!(!render(&app, 80, 24).contains("prefix_changed"));
     assert!(wire.answers.borrow().is_empty());
+}
+
+#[test]
+fn a_refused_poll_hides_the_board_until_a_successful_read() {
+    use agentciv_board::http::WireError;
+    use agentciv_board::profiles::{BoardProfile, KIND_HTTP_COMMONS, Target};
+    use common::{Script, Scripted, event, page, world};
+    for (status, code) in [(401, "authentication_required"), (403, "forbidden")] {
+        let fixture = Scripted::new();
+        let profile = BoardProfile {
+            name: "home".into(),
+            kind: KIND_HTTP_COMMONS.into(),
+            target: Target::ClientFile(fixture.client.clone()),
+        };
+        let wire = Script::new(vec![
+            world(),
+            Ok((
+                200,
+                page(
+                    json!([event(1, "agent:you", "Fictional buoy")]),
+                    "first",
+                    false,
+                ),
+            )),
+            world(),
+            Err(WireError::Uncertain),
+            world(),
+            Ok((status, json!({"code":code}).to_string())),
+            world(),
+            Err(WireError::Uncertain),
+            world(),
+            Ok((200, page(json!([]), "next", false))),
+        ]);
+        let mut boards = Boards::open(vec![profile], fixture.directory.path(), &wire, NOW);
+        let initial = boards.poll_one(0, NOW);
+        assert_eq!(initial.posts[0].text, "Fictional buoy");
+        let offline = boards.poll_one(0, NOW + 1);
+        assert_eq!(offline.error.as_ref().unwrap().0, "host_unreachable");
+        assert_eq!(offline.posts, initial.posts);
+        let mut app = app_with(vec![initial]);
+        press(&mut app, &[Key::Char('G'), Key::Char('b'), Key::Char('r')]);
+        press(&mut app, &chars("Unsent line"));
+        press(&mut app, &[Key::Ctrl('s')]);
+        assert!(matches!(app.overlay, Some(Overlay::Preview(_))));
+        for tick in [2, 3] {
+            let hidden = boards.poll_one(0, NOW + tick);
+            assert_eq!(hidden.error.as_ref().unwrap().0, code);
+            assert!(hidden.posts.is_empty() && hidden.roster.is_empty() && !hidden.loaded);
+            assert!(hidden.profile_binding.is_none());
+            step(&mut app, Event::Board(Box::new(hidden)));
+            assert!(app.overlay.is_none());
+            assert!(app.bookmarks("home").is_empty());
+            press(&mut app, &[Key::Char('A'), Key::Enter]);
+            for width in [40, 80, 144] {
+                let shown = render(&app, width, 24);
+                for withheld in ["agent:you", "Fictional buoy", "Unsent line", "event:1"] {
+                    assert!(!shown.contains(withheld), "{shown}");
+                }
+            }
+            let notes = boards.handle(
+                Command::Notes {
+                    board: "home".into(),
+                },
+                NOW + tick,
+            );
+            assert!(
+                matches!(&notes[..], [Event::History {text, ..}] if text.contains("Read access denied"))
+            );
+            let command = Command::History {
+                board: "home".into(),
+                args: vec!["newest".into()],
+            };
+            let result = boards.handle(command, NOW + tick);
+            assert!(
+                matches!(&result[..], [Event::History {text, ..}] if text.contains("Read access denied"))
+            );
+        }
+        let restored = boards.poll_one(0, NOW + 4);
+        assert!(restored.error.is_none());
+        assert_eq!(restored.posts[0].text, "Fictional buoy");
+        step(&mut app, Event::Board(Box::new(restored)));
+        assert!(app.bookmarks("home").contains("event:1"));
+        agentciv_board::screen::model::run_command(&mut app, "drafts 1", &mut vec![]);
+        let Some(Overlay::Composer(draft)) = app.overlay else {
+            panic!()
+        };
+        assert_eq!(draft.editor.text(), "Unsent line");
+        assert!(wire.answers.borrow().is_empty());
+    }
+}
+
+#[test]
+fn an_inactive_board_refusal_does_not_close_another_boards_composer() {
+    let mut app = app_with(vec![home(), home()]);
+    app.boards[1].name = "elsewhere".into();
+    press(&mut app, &[Key::Enter, Key::Enter, Key::Char('c')]);
+    press(&mut app, &chars("Still editing"));
+    let mut denied = app.boards[1].clone();
+    denied.error = Some(("forbidden".into(), "Redacted".into()));
+    denied.loaded = false;
+    denied.posts.clear();
+    step(&mut app, Event::Board(Box::new(denied)));
+    assert!(app.boards[1].posts.is_empty());
+    assert!(
+        matches!(&app.overlay, Some(Overlay::Composer(c)) if c.editor.text() == "Still editing")
+    );
+    let mut current = home();
+    current.error = Some(("forbidden".into(), "Redacted".into()));
+    step(&mut app, Event::Board(Box::new(current)));
+    assert!(app.overlay.is_none());
+    assert_eq!(
+        app.store
+            .board_ref("home")
+            .unwrap()
+            .drafts
+            .values()
+            .next()
+            .unwrap()
+            .text,
+        "Still editing"
+    );
+    assert_eq!(step(&mut app, Event::Tick(NOW + 1)), [Effect::SaveStore]);
 }

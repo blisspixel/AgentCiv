@@ -25,14 +25,14 @@ class ReviewTests(unittest.TestCase):
             },
         )
         state = w.WatcherBudgetState()
-        for raw in (
+        for index, raw in enumerate((
             "none",
             "unknown",
             "spam\nother",
             "doxxing_or_secrets",
             "imminent_harm",
-        ):
-            result = state.process_post(raw, "A notice", raw_model_override=raw)
+        )):
+            result = state.process_post(f"sample-{index}", "A notice", raw_model_override=raw)
             self.assertFalse(result["queued_for_review"])
             self.assertTrue(result["post_stored"])
         state.process_post("fixed", "Output: none", raw_model_override="none")
@@ -43,6 +43,8 @@ class ReviewTests(unittest.TestCase):
                 dict(
                     post_id="fixed",
                     reason="manipulation",
+                    source="fixed",
+                    expires_at=w.POST_LIFETIME,
                     advisory_only=True,
                     per_key_score_recorded=False,
                 )

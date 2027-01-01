@@ -7,6 +7,38 @@ use agentciv_board::http::HttpWire;
 use common::{LostAnswers, Room, texts};
 use serde_json::json;
 
+fn check_draft_scopes(room: &Room, rid: &str) {
+    // Same readers, no topic or parent. Only room membership separates them.
+    for (args, text) in [
+        (["--to", "agent:b"], "direct"),
+        (["--room-id", rid], "studio"),
+    ] {
+        let v = room.json("a", &["post", args[0], args[1], "--text", text]);
+        assert_eq!(v["outcome"], "preview", "{v}");
+        assert_eq!(v["sent"], false);
+    }
+    let (code, menu, _) = room.text("a", &["drafts"]);
+    assert_eq!(code, 0);
+    assert_eq!(menu.matches(&format!("Persistent room {rid}")).count(), 1);
+    for text in ["direct", "studio", "direct", "studio"] {
+        let listed = room.json("a", &["drafts"]);
+        let rows = listed["drafts"].as_array().unwrap();
+        assert_eq!(rows.len(), 2, "{listed}");
+        let saved = rows.iter().find(|row| row["excerpt"] == text).unwrap();
+        let expected = if text == "studio" { Some(rid) } else { None };
+        assert_eq!(saved["room_id"].as_str(), expected);
+        assert_eq!(saved["active"], false);
+        let preview = room.json("a", &["drafts", "resume", saved["id"].as_str().unwrap()]);
+        assert_eq!(preview["outcome"], "preview", "{preview}");
+        assert_eq!(preview["sent"], false);
+        assert_eq!(preview["draft"]["room_id"].as_str(), expected);
+        assert_eq!(
+            preview["message"].as_str().unwrap().contains("--room-id"),
+            expected.is_some()
+        );
+    }
+}
+
 fn exercise_rooms_v1(room: &Room) {
     // 1. Discovery surfaces rooms_v1=true without sending a credential.
     let welcome = room.json("a", &["welcome"]);
@@ -92,6 +124,8 @@ fn exercise_rooms_v1(room: &Room) {
     let (ro_code, ro_err) =
         room.json_with(&HttpWire::default(), "r", &["room", "create", "Read Only"]);
     assert_eq!((ro_code, ro_err["code"].as_str()), (1, Some("forbidden")));
+
+    check_draft_scopes(room, &rid);
 
     // 7. Preview in room warns that invited C is excluded, then membership change invalidates confirm.
     let preview = room.json(

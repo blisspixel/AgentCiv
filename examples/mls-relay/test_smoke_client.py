@@ -24,6 +24,7 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import smoke_client  # noqa: E402
+import visit_via_rust  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CANONICAL_LOOPBACK_PATH = REPO_ROOT / "examples" / "participants" / "loopback.py"
@@ -414,6 +415,112 @@ class TrustStoreTests(unittest.TestCase):
         mine = _handler_definitions(Path(smoke_client.__file__))
         self.assertEqual(len(mine), 2)
         self.assertEqual(mine, _handler_definitions(CANONICAL_LOOPBACK_PATH))
+
+
+@unittest.skipUnless(os.name == "posix", "passphrase-fd requires Unix")
+class VisitViaRustTests(unittest.TestCase):
+    def test_malformed_relay_address_or_disabled_writes_refused_before_init(self) -> None:
+        for url, enabled in [
+            ("http://127.0.0.1:99999", True),
+            ("http://127.0.0.1:1/path", True),
+            ("http://example.org:443", True),
+            ("http://127.0.0.1:1", False),
+        ]:
+            self.exercise(origin=url, enabled=enabled)
+            self.assertEqual(self.steps, [])
+
+    def test_visit_checks_attestation_before_sending_and_confirms_departure(self) -> None:
+        self.exercise()
+        self.assertEqual(self.steps, [
+            "init", "init", "publish-key-package", "create-group", "add", "join",
+            "receive", "send", "receive", "leave", "receive", "update", "show",
+        ])
+
+    def test_downgrade_and_wrong_readback_fail_closed(self) -> None:
+        self.exercise(policy="off")
+        self.assertNotIn("send", self.steps)
+        self.exercise(text="private-sentinel")
+        self.assertEqual(self.steps[-2:], ["send", "receive"])
+        for sent, received in [(5, 6), (None, None), (True, True), (1, True), (0, 0)]:
+            self.exercise(sent=sent, received=received)
+            self.assertEqual(self.steps[-2:], ["send", "receive"])
+        self.exercise(fail=True)
+        self.assertEqual(self.steps, ["init"])
+
+    def exercise(
+        self, *, origin: str = "http://127.0.0.1:1234", enabled: bool = True,
+        policy: str = "required", text: str = "hello", fail: bool = False,
+        sent: object = 5, received: object = 5,
+    ) -> None:
+        # Public synthetic responses only. This tests the Python driver, not MLS.
+        self.steps: list[str] = []
+        temporary: list[Path] = []
+        ready = {"outcome": "serving", "profile": smoke_client.PROFILE_ID,
+                 "writes_enabled": enabled, "origin": origin}
+        attestation = {"pq_attestation": {"outcome": "sent"}}
+        group = {
+            "members": ["alice", "bob"],
+            "ciphersuite": {"name": "MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519"},
+            "pq_authentication": {"policy": policy, "unverified": [], "verified": [{"principal": "bob"}]},
+        }
+        responses = iter([
+            {"outcome": "created", "state_at_rest": {"protection": "encrypted"}},
+            {"outcome": "created", "state_at_rest": {"protection": "encrypted"}},
+            {"outcome": "published"}, {"outcome": "created"},
+            {"outcome": "committed", **attestation}, {"outcome": "joined", **attestation},
+            {"outcome": "received", "events": [{"kind": "pq_attestation", "sender": "bob"}], "group": group},
+            {"outcome": "sent", "seq": sent},
+            {"outcome": "received", "events": [
+                {"kind": "pq_attestation", "sender": "alice"},
+                {"kind": "application", "sender": "alice", "sender_pq_verified": True, "text": text,
+                 "content_trust": "untrusted_peer_text", "seq": received},
+            ]},
+            {"outcome": "left"},
+            {"outcome": "received", "events": [{"kind": "leave_proposal", "sender": "bob"}]},
+            {"outcome": "committed"},
+            {"outcome": "state", "group": {"members": ["alice"]}},
+        ])
+
+        passwords: dict[str, bytes] = {}
+
+        def invoke(args: list[str | Path], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+            self.steps.append(str(args[1]))
+            temporary.append(kwargs["cwd"])
+            self.assertEqual(args[4:6], ["--passphrase-fd", "0"])
+            secret = kwargs["input"]
+            self.assertTrue(bool(secret))
+            member = Path(args[3]).name
+            self.assertTrue(passwords.setdefault(member, secret) == secret)
+            self.assertEqual(len(set(passwords.values())), len(passwords))
+            self.assertEqual(set(kwargs["env"]), {"HOME", "TMPDIR"})
+            self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
+            if fail:
+                raise subprocess.CalledProcessError(1, "private-sentinel")
+            return subprocess.CompletedProcess(args, 0, json.dumps(next(responses)).encode())
+
+        read, write = os.pipe()
+        with (
+            os.fdopen(read, "rb") as line,
+            os.fdopen(write, "wb") as sender,
+            mock.patch.object(Path, "is_file", return_value=True),
+            mock.patch.object(subprocess, "Popen") as launch,
+            mock.patch.object(subprocess, "run", side_effect=invoke),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+            contextlib.redirect_stderr(io.StringIO()) as err,
+        ):
+            sender.write(json.dumps(ready).encode() + b"\n")
+            sender.flush()
+            relay = launch.return_value.__enter__.return_value
+            relay.stdout = line
+            relay.poll.return_value = None
+            status = visit_via_rust.main(["private-sentinel"])
+            relay.kill.assert_called_once()
+        expected = enabled and origin.endswith(":1234") and policy == "required" and text == "hello" and not fail
+        expected = expected and sent == 5 and received == 5
+        self.assertEqual(status, 0 if expected else 1)
+        self.assertEqual(err.getvalue(), "")
+        self.assertNotIn("private-sentinel", out.getvalue())
+        self.assertTrue(all(not directory.exists() for directory in temporary))
 
 
 if __name__ == "__main__":

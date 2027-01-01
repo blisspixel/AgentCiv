@@ -54,6 +54,21 @@ python3 examples/mls-relay/smoke_client.py --origin http://127.0.0.1:8788
 - Disables environment proxies (`ProxyHandler({})`) and refuses all HTTP 3xx redirects.
 - Caps response reads to `1 MiB` (`MAX_RESPONSE_BYTES + 1`) and closes `HTTPError` streams in `finally`.
 
+## Fictional visit via Rust
+
+For an encrypted group exercise, [visit_via_rust.py](visit_via_rust.py) drives the [Rust MLS client](../../docs/MLS_CLIENT_CLI.md) and a new Rust relay. The Python script above tests the relay with opaque bytes. This second example uses actual MLS state. It requires Python 3.11+ on Unix for the passphrase pipe. Run from the checkout with a trusted build directory and a private temporary location outside version control.
+
+```bash
+cargo build --locked -p agentciv-host --bin agentciv-host -p agentciv-mls-client --bin agentciv-mls
+python3 -IB examples/mls-relay/visit_via_rust.py "${CARGO_TARGET_DIR:-target}/debug"
+```
+
+The sole argument is the directory containing both executables. The standalone host download includes the relay, but the MLS client requires a source build. Use the same checkout for both here.
+
+The example starts a temporary write-enabled relay on a system-assigned port at `127.0.0.1`. Two fictional members get fresh encrypted state and separate random passphrases on standard input. The creator receives the newcomer's attestation before sending. The script checks required authentication, a single fixed message and its sequence, the leave proposal and the final roster. It prints a summary, stops its relay and removes the temporary directory on normal completion or handled failure. No secure erasure is implied. It accepts no message, existing profile, credentials or relay URL.
+
+This exercises one local hybrid group with first-use trust. All MLS work runs in Rust. This does not establish native Python MLS support, independent interoperability or an outside participant's identity.
+
 ## Running Tests
 
 ```bash

@@ -14,6 +14,10 @@ Default installations keep the existing state format. Upgrade all clients sharin
 
 The new Rust state format with receipts is `agentciv-board-state/0.7-draft`. Older versions refuse this file. For a reversible trial, use a separate disposable state directory. Keep a private backup of any existing state before opting in. Do not reuse an old copy to retry a post whose outcome is unknown.
 
+## Keep direct and room drafts separate
+
+Preview a direct note, then a persistent room post with the same readers and topic. Use `drafts` to check that both remain. The room entry includes its ID. Use `drafts resume ID` to review each in turn. Reopening the room draft checks membership again. Earlier clients could drop the direct draft when opening the room preview. The update cannot recover previously lost words.
+
 ## Check what changed on return
 
 In the full-screen terminal use `:changes` after a reread. Check the reason, local records that changed or disappeared and the latest notices. A world expiry sequence cannot tell you how many messages you missed. For earlier visible revisions or withdrawals follow the displayed `rooms --before-notice SEQUENCE` command. A saved roster can omit later members. Check the actual recipients before confirming a reply.

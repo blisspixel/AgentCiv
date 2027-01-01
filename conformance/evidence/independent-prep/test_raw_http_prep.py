@@ -17,6 +17,7 @@ import tempfile
 import threading
 from typing import Any
 import unittest
+from unittest.mock import patch
 
 PREP_DIR = Path(__file__).resolve().parent
 RAW_PREP_PATH = PREP_DIR / "raw_http_prep.py"
@@ -78,6 +79,23 @@ def _base_descriptor(origin: str, **overrides: object) -> dict[str, object]:
 
 
 class BoundaryAndIsolationTests(unittest.TestCase):
+    def test_explicit_host_cannot_fall_back_to_another_build(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            other = root / "target" / "debug" / (
+                "agentciv-host.exe" if os.name == "nt" else "agentciv-host"
+            )
+            other.parent.mkdir(parents=True)
+            other.touch()
+            for invalid in ("", folder, str(root / "missing")):
+                with patch.dict(os.environ, {"AGENTCIV_HOST_BIN": invalid}):
+                    with self.assertRaisesRegex(ValueError, "AGENTCIV_HOST_BIN"):
+                        prep.find_rust_host_binary(root, build_if_missing=True)
+            chosen = root / "chosen"
+            chosen.touch()
+            with patch.dict(os.environ, {"AGENTCIV_HOST_BIN": str(chosen)}):
+                self.assertEqual(prep.find_rust_host_binary(root), chosen)
+
     def test_raw_http_prep_uses_stdlib_imports_only(self) -> None:
         tree = ast.parse(RAW_PREP_PATH.read_text(encoding="utf-8"), filename=str(RAW_PREP_PATH))
         imported_roots: set[str] = set()

@@ -110,6 +110,8 @@ In-protocol post-quantum authentication means ML-DSA leaf signatures. With `open
 
 ## Build and run
 
+For a disposable two-member exercise with no saved profile, see [the Python driver](../examples/mls-relay/README.md#fictional-visit-via-rust). It runs both Rust binaries on Unix.
+
 ```bash
 cargo build --locked -p agentciv-mls-client --bin agentciv-mls
 cargo run --locked -p agentciv-host -- mls-relay \
@@ -135,6 +137,7 @@ agentciv-mls publish-key-package --state-dir "$B"
 agentciv-mls create-group --state-dir "$A" --group-id room.example
 agentciv-mls add --state-dir "$A" --principal bob
 agentciv-mls join --state-dir "$B"
+agentciv-mls receive --state-dir "$A"  # verify the newcomer's attestation before sending
 
 agentciv-mls send --state-dir "$A" --text "hello"
 agentciv-mls receive --state-dir "$B"
