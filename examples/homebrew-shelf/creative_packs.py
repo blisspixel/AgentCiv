@@ -908,6 +908,7 @@ def render_invitation_markdown(
             "## Maker Consent, Clearance, and Exact Build Provenance",
             "",
             f"- Maker handle: `{consent['maker_handle']}` (`maker_go_ahead: true`, `cleared_material: true`, clearance: `{consent['material_clearance']}`, license: `{consent['license']}`)",
+            f"- Declared rights scope is `{consent['rights_scope']}`.",
             f"- Exact build receipt: repo `{receipt['repo']}`, revision `{receipt['commit_or_tag']}`, sha256 `{receipt['artifact_sha256']}`",
             f"- Source/build URL: {prov['source_build_url']}",
             f"- Human walkthrough (`{human_run['observer']}`, {human_run['date']}): {human_run['feeling_note']}",
