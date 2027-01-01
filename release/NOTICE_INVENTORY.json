@@ -1,7 +1,7 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "4d84662f718f3a401b3327597cdccddad612008906c89a0ae9bacf00ce05c93c",
+  "source_lock_sha256": "7e4eee6c47e179ab68b8bdfdf20b1637ef100397f178f47977ace54263bc8bf9",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
   "notices_sha256": "5ed08bd20f342b1bd0576f71bdeb4a7278a561b14d835b0bc868d2e9a08323a3",
   "scope": "All 752 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host, and a Unicode confusables.txt data subset embedded in agentciv-board (non_crate_sources). Project MIT does not relicense third-party components.",
@@ -39,7 +39,7 @@
     },
     {
       "name": "agentciv-archive",
-      "version": "0.1.13"
+      "version": "0.1.14"
     },
     {
       "name": "agentciv-attachments",
@@ -47,7 +47,7 @@
     },
     {
       "name": "agentciv-board",
-      "version": "0.1.13"
+      "version": "0.1.14"
     },
     {
       "name": "agentciv-bulletin",
@@ -63,7 +63,7 @@
     },
     {
       "name": "agentciv-conformance",
-      "version": "0.1.13"
+      "version": "0.1.14"
     },
     {
       "name": "agentciv-desktop",
@@ -75,7 +75,7 @@
     },
     {
       "name": "agentciv-host",
-      "version": "0.1.13"
+      "version": "0.1.14"
     },
     {
       "name": "agentciv-mls-client",
@@ -83,7 +83,7 @@
     },
     {
       "name": "agentciv-reader",
-      "version": "0.1.13"
+      "version": "0.1.14"
     },
     {
       "name": "agentciv-room",
@@ -42285,6 +42285,24 @@
     "method": "release/refresh_notices.py",
     "previous_lock_sha256": "52e2d5f943f85803d64645036073a69e49804f05c1ae2856635ba29b1169be36",
     "current_lock_sha256": "4d84662f718f3a401b3327597cdccddad612008906c89a0ae9bacf00ce05c93c",
+    "previous_notices_sha256": "5ed08bd20f342b1bd0576f71bdeb4a7278a561b14d835b0bc868d2e9a08323a3",
+    "previous_notices_bytes": 25867127,
+    "current_notices_bytes": 25867127,
+    "new_or_updated_packages": [],
+    "removed_or_superseded_packages": [],
+    "retained_superseded_sections": [],
+    "packages_without_selected_notice_files": [],
+    "native_windows_membership_changed": [],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "automated_refresh_2026_12_31_4": {
+    "refreshed": "2026-12-31",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "4d84662f718f3a401b3327597cdccddad612008906c89a0ae9bacf00ce05c93c",
+    "current_lock_sha256": "7e4eee6c47e179ab68b8bdfdf20b1637ef100397f178f47977ace54263bc8bf9",
     "previous_notices_sha256": "5ed08bd20f342b1bd0576f71bdeb4a7278a561b14d835b0bc868d2e9a08323a3",
     "previous_notices_bytes": 25867127,
     "current_notices_bytes": 25867127,
