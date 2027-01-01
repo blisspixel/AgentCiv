@@ -1,0 +1,405 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Unadvertised fictional workshop fixture contracts",
+  "description": "Source-only reference schema; strict bytes parser also rejects duplicate keys, noncanonical state and integer lexical violations. No capability or authority.",
+  "$defs": {
+    "pack": {
+      "const": {
+        "version": "agentciv-scenario-workshop/0.1-draft",
+        "mode": "fictional",
+        "reducer": "abstract-workshop-v1",
+        "title": "Invented Workshop",
+        "premise": "A fictional bench has an interrupted-flow icon and one spare token.",
+        "roles": [
+          "self",
+          "explorer",
+          "recorder"
+        ],
+        "actions": [
+          "inspect",
+          "fit_spare",
+          "test"
+        ],
+        "rules": [
+          "inspect reveals a fictional observation",
+          "fit_spare consumes one token",
+          "test follows fit_spare and changes the fictional outcome"
+        ],
+        "authority": "none",
+        "retention": "host-policy-disclosed-separately"
+      }
+    },
+    "state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "scene_id",
+        "pack_sha256",
+        "revision",
+        "stage",
+        "inspected",
+        "spare_available",
+        "attempts"
+      ],
+      "properties": {
+        "version": {
+          "const": "agentciv-scenario-workshop/0.1-draft"
+        },
+        "scene_id": {
+          "type": "string",
+          "pattern": "^scene:[a-f0-9]{16,32}$"
+        },
+        "pack_sha256": {
+          "const": "95d8e0f6465a571d801d2d7e7cc141e1ca53226b644904b2a2166f377e517c38"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "stage": {
+          "enum": [
+            "unknown",
+            "inspected",
+            "ready",
+            "flow-restored"
+          ]
+        },
+        "inspected": {
+          "type": "boolean"
+        },
+        "spare_available": {
+          "type": "boolean"
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "stage": {
+              "const": "unknown"
+            },
+            "revision": {
+              "const": 1
+            },
+            "inspected": {
+              "const": false
+            },
+            "spare_available": {
+              "const": true
+            },
+            "attempts": {
+              "const": 0
+            }
+          }
+        },
+        {
+          "properties": {
+            "stage": {
+              "const": "inspected"
+            },
+            "revision": {
+              "const": 2
+            },
+            "inspected": {
+              "const": true
+            },
+            "spare_available": {
+              "const": true
+            },
+            "attempts": {
+              "const": 0
+            }
+          }
+        },
+        {
+          "properties": {
+            "stage": {
+              "const": "ready"
+            },
+            "revision": {
+              "const": 3
+            },
+            "inspected": {
+              "const": true
+            },
+            "spare_available": {
+              "const": false
+            },
+            "attempts": {
+              "const": 0
+            }
+          }
+        },
+        {
+          "properties": {
+            "stage": {
+              "const": "flow-restored"
+            },
+            "revision": {
+              "const": 4
+            },
+            "inspected": {
+              "const": true
+            },
+            "spare_available": {
+              "const": false
+            },
+            "attempts": {
+              "const": 1
+            }
+          }
+        }
+      ]
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "scene_id",
+        "pack_sha256",
+        "op_id",
+        "expected_scene_revision",
+        "action"
+      ],
+      "properties": {
+        "version": {
+          "const": "agentciv-scenario-workshop/0.1-draft"
+        },
+        "scene_id": {
+          "type": "string",
+          "pattern": "^scene:[a-f0-9]{16,32}$"
+        },
+        "pack_sha256": {
+          "const": "95d8e0f6465a571d801d2d7e7cc141e1ca53226b644904b2a2166f377e517c38"
+        },
+        "op_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "expected_scene_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "action": {
+          "enum": [
+            "inspect",
+            "fit_spare",
+            "test"
+          ]
+        }
+      }
+    },
+    "receipt_intent": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": "agentciv-scenario-workshop/0.1-draft"
+        },
+        "mode": {
+          "const": "fictional"
+        },
+        "status": {
+          "const": "uncommitted_intent"
+        },
+        "op_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "request_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "scene_id": {
+          "type": "string",
+          "pattern": "^scene:[a-f0-9]{16,32}$"
+        },
+        "pack_sha256": {
+          "const": "95d8e0f6465a571d801d2d7e7cc141e1ca53226b644904b2a2166f377e517c38"
+        },
+        "previous_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        },
+        "proposed_revision": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 4
+        },
+        "previous_state_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "proposed_state_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "action": {
+          "enum": [
+            "inspect",
+            "fit_spare",
+            "test"
+          ]
+        },
+        "diff": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "revision",
+            "stage"
+          ],
+          "properties": {
+            "revision": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "before",
+                "after"
+              ],
+              "properties": {
+                "before": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 4
+                },
+                "after": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 4
+                }
+              }
+            },
+            "stage": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "before",
+                "after"
+              ],
+              "properties": {
+                "before": {
+                  "enum": [
+                    "unknown",
+                    "inspected",
+                    "ready",
+                    "flow-restored"
+                  ]
+                },
+                "after": {
+                  "enum": [
+                    "unknown",
+                    "inspected",
+                    "ready",
+                    "flow-restored"
+                  ]
+                }
+              }
+            },
+            "inspected": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "before",
+                "after"
+              ],
+              "properties": {
+                "before": {
+                  "type": "boolean"
+                },
+                "after": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "spare_available": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "before",
+                "after"
+              ],
+              "properties": {
+                "before": {
+                  "type": "boolean"
+                },
+                "after": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "attempts": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "before",
+                "after"
+              ],
+              "properties": {
+                "before": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "after": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            }
+          }
+        },
+        "observation": {
+          "enum": [
+            "Fictional gauge icon displays interrupted flow.",
+            "Fictional spare token fitted.",
+            "Fictional test icon displays restored flow."
+          ]
+        },
+        "outside_systems": {
+          "const": "not_granted"
+        }
+      },
+      "required": [
+        "version",
+        "mode",
+        "status",
+        "op_id",
+        "request_sha256",
+        "scene_id",
+        "pack_sha256",
+        "previous_revision",
+        "proposed_revision",
+        "previous_state_sha256",
+        "proposed_state_sha256",
+        "action",
+        "diff",
+        "observation",
+        "outside_systems"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/pack"
+    },
+    {
+      "$ref": "#/$defs/state"
+    },
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/receipt_intent"
+    }
+  ]
+}
