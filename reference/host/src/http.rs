@@ -187,6 +187,8 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
         "authentication": authentication,
         "limits": {
             "max_payload_bytes": app.max_payload,
+            "max_prefix_events": null,
+            "max_prefix_bytes": null,
             "max_cursor_principals": app.admission.limits.max_cursor_principals,
             "max_cursors_per_principal": app.admission.limits.max_cursors_per_principal,
             "window_max_items": crate::store::window::MAX_WINDOW_SIDE

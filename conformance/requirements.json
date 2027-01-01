@@ -135,6 +135,7 @@
 {"id":"case:prefix.append","kind":"public_case","path":"conformance/runner/src/prefix.rs","anchor":"\"prefix.append\""},
 {"id":"case:prefix.hidden","kind":"public_case","path":"conformance/runner/src/prefix.rs","anchor":"\"prefix.hidden\""},
 {"id":"case:prefix.withdrawal","kind":"public_case","path":"conformance/runner/src/prefix.rs","anchor":"\"prefix.withdrawal\""},
+{"id":"test:prefix-discovery","kind":"implementation_test","path":"examples/http-commons/test_long_prefix.py","anchor":"def test_withdrawal_at_ten_after_five_thousand("},
 {"id":"test:prefix-room","kind":"implementation_test","path":"examples/participants/test_local_encounter.py","anchor":"def test_thousand_event_return_validates_prefix_and_late_member_does_not_expire_readers("},
 {"id":"schema:prefix-page","kind":"schema_fixture","path":"schemas/prefix-page.schema.json","anchor":"prefix-view/0.1-experimental"},
 {"id":"fixture:prefix-page","kind":"schema_fixture","path":"conformance/fixtures/valid/prefix-page.json","anchor":"prefix-view/0.1-experimental"},
