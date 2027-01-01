@@ -7,12 +7,15 @@ import io
 import json
 from pathlib import Path
 import sys
+from typing import Any
 import unittest
+from unittest.mock import patch
 
 SCALE_DIR = Path(__file__).resolve().parent
 if str(SCALE_DIR) not in sys.path:
     sys.path.insert(0, str(SCALE_DIR))
 
+import measure_longevity  # noqa: E402
 from measure_longevity import (  # noqa: E402
     _prefix_limits,
     find_host_binary,
@@ -56,6 +59,60 @@ class LongevityMeasurementTests(unittest.TestCase):
             self.assertIsNone(row["prefix_tail_code"])
         # Tail latency at 5,000 events stays bounded rather than scaling O(history).
         self.assertLess(rows[2]["prefix_tail_median_ms"], max(rows[0]["prefix_tail_median_ms"] * 4.0, 50.0))
+
+    def test_every_sample_must_validate_the_same_tail(self) -> None:
+        original = measure_longevity._http_json
+        calls: int
+
+        def changed(origin: str, path: str, token: str) -> tuple[int, dict[str, Any]]:
+            nonlocal calls
+            status, page = original(origin, path, token)
+            if path == "/events" and fault == "sequence":
+                page["events"][0]["sequence"] = 2
+            if path == "/events" and fault == "boundary":
+                page["has_more"] = True
+            if "prefix=validate" in path and "after=" in path:
+                # One setup page, followed by two reads of the identical tail.
+                calls += 1
+                if fault == "consistent refusal" or (fault == "first refusal" and calls == 1):
+                    return 410, {"code": "prefix_unavailable"}
+                if calls == 1:
+                    if fault == "server error":
+                        return 503, {"code": "unavailable"}
+                    if fault == "digest":
+                        digest = page["prefix_sha256"]
+                        page["prefix_sha256"] = ("1" if digest[0] == "0" else "0") + digest[1:]
+                    if fault == "events":
+                        page["events"][0]["body"] = {}
+                    if fault == "validation":
+                        del page["validated_prefix_sha256"]
+            return status, page
+
+        with patch.object(measure_longevity, "_http_json", changed):
+            for fault, reason in (
+                ("sequence", "unexpected history sequence"),
+                ("boundary", "unexpected history boundary"),
+                ("server error", "unexpected prefix tail outcome"),
+                ("first refusal", "inconsistent prefix tail outcomes"),
+                ("digest", "inconsistent prefix tail digest"),
+                ("events", "validated page differs"),
+                ("validation", "invalid prefix chain"),
+            ):
+                calls = 0
+                with self.subTest(fault=fault), self.assertRaisesRegex(RuntimeError, reason):
+                    measure_prefix_scaling(self.binary, (120,), samples=2)
+
+            fault = "consistent refusal"
+            calls = 0
+            report = measure_prefix_scaling(self.binary, (120,), samples=2)
+            self.assertEqual(calls, 2)
+            self.assertEqual(report["rows"][0]["prefix_tail_status"], 410)
+            self.assertEqual(report["rows"][0]["prefix_tail_code"], "prefix_unavailable")
+
+    def test_prefix_requires_a_nonempty_history_and_tail(self) -> None:
+        for size, tail, samples in ((50, 50, 1), (150, 101, 1), (150, 0, 1), (150, 50, 0)):
+            with self.assertRaises(ValueError):
+                measure_prefix_scaling(self.binary, (size,), samples=samples, tail_batch=tail)
 
     def test_cursor_longevity_retires_oldest_rows_without_429_lockout(self) -> None:
         report = measure_cursor_longevity(self.binary, window=16, boundaries=48)

@@ -42,7 +42,10 @@ class MeasurePrefixTests(unittest.TestCase):
         self.assertEqual(code, 0)
         doc = json.loads(out.getvalue())
         self.assertEqual(doc["python"]["rows"][0]["visible_events"], 50)
-        for bad in (["--samples", "0"], ["--sizes", "0"], ["--mode", "nope"]):
+        for bad in (
+            ["--samples", "0"], ["--sizes", "0"], ["--mode", "nope"],
+            ["--mode", "rust", "--sizes", "50"], ["--mode", "all", "--sizes", "51", "1"],
+        ):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
                 measure_prefix.main(bad)
             self.assertEqual(ctx.exception.code, 2)
