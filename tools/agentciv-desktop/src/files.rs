@@ -155,7 +155,17 @@ impl Panel {
         self.code.clear();
         self.result = Value::Null;
         match reply {
-            Reply::Info(v) => self.result = v,
+            Reply::Info(mut v) => {
+                // Review can race an upload from another client. Drop the
+                // obsolete code from both the summary and the submit control.
+                if (!self.own || v["ready"] != false) && v["confirm"].is_string() {
+                    v["confirm"] = Value::Null;
+                    if v["ready"] == true {
+                        *status = "File already available. No upload needed.".into();
+                    }
+                }
+                self.result = v;
+            }
             Reply::Picture(p) => self.pending = Some(p),
             Reply::Sound(bytes) => {
                 self.audio = start(bytes);

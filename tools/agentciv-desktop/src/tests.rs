@@ -1986,21 +1986,31 @@ fn desktop_branding_logos_and_themes_validate_strictly_without_hiding_identity()
         let post = oapp.visit.board.as_ref().unwrap().posts[0].clone();
         if is_png {
             let ctx = egui::Context::default();
-            for (own, ready) in [(true, false), (false, false), (true, true)] {
+            for own in [true, false] {
                 let mut note = post.clone();
                 note.own = own;
-                let mut panel = files::Panel::new(&note).unwrap();
-                panel.receive(
-                    files::Reply::Info(json!({"ready":ready})),
-                    &mut String::new(),
-                );
-                oapp.visit.transfer = Some(panel);
-                let labels = demo_controls(&ctx, &mut oapp, vec![]);
-                assert!(labels.contains_key("Save verified copy"));
-                assert_eq!(
-                    labels.contains_key("Review upload from this path"),
-                    own && !ready
-                );
+                oapp.visit.transfer = Some(files::Panel::new(&note).unwrap());
+                // A second client may finish uploading while review is in flight.
+                for ready in [false, true] {
+                    oapp.visit.transfer.as_mut().unwrap().receive(
+                        files::Reply::Info(json!({
+                            "ready": ready, "outcome": "review_upload", "confirm": "test-code"
+                        })),
+                        &mut String::new(),
+                    );
+                    let labels = demo_controls(&ctx, &mut oapp, vec![]);
+                    assert!(labels.contains_key("Save verified copy"));
+                    let can_upload = own && !ready;
+                    assert_eq!(
+                        labels.contains_key("Review upload from this path"),
+                        can_upload
+                    );
+                    assert_eq!(labels.contains_key("Upload this file"), can_upload);
+                    assert_eq!(
+                        labels.keys().any(|text| text.contains("test-code")),
+                        can_upload
+                    );
+                }
             }
             oapp.visit.transfer = None;
         }
