@@ -131,6 +131,44 @@ pub fn download(s: &mut Session, id: &str) -> Result<(Value, Vec<u8>)> {
     let bytes = fetch(s, &info)?;
     Ok((info, bytes))
 }
+/// The exact description and recipients from a selected addressed message.
+/// The host still checks current access on every request.
+#[derive(Clone)]
+pub struct SelectedOffer {
+    pub event_id: String,
+    pub owner: String,
+    pub readers: Vec<String>,
+    pub file: Offer,
+}
+
+impl SelectedOffer {
+    fn checked_metadata(&self, s: &mut Session) -> Result<Value> {
+        // metadata checks the event ID. Use this same response for the action,
+        // including when the selected message came from a history page.
+        let v = metadata(s, &self.event_id)?;
+        if v["owner"] != self.owner
+            || v["readers"] != json!(self.readers)
+            || v["file"] != json!(self.file)
+        {
+            return Err(refuse(
+                "offer_changed",
+                "The file, sender or readers differ from the selected message.",
+            ));
+        }
+        Ok(v)
+    }
+
+    pub fn download(&self, s: &mut Session) -> Result<Vec<u8>> {
+        let v = self.checked_metadata(s)?;
+        fetch(s, &v)
+    }
+
+    pub fn command(&self, s: &mut Session, op: &str, tail: &[String]) -> Result<Value> {
+        let v = self.checked_metadata(s)?;
+        perform(s, op, &self.event_id, tail, v)
+    }
+}
+
 fn save(dest: &Path, file: &Offer, data: &[u8]) -> Result<()> {
     let ext = |p: &Path| {
         p.extension()
@@ -178,9 +216,13 @@ pub fn command(s: &mut Session, args: &[String]) -> Result<Value> {
     let [op, id, tail @ ..] = args else {
         return Err(invalid());
     };
-    let mut v = metadata(s, id)?;
+    let v = metadata(s, id)?;
+    perform(s, op, id, tail, v)
+}
+
+fn perform(s: &mut Session, op: &str, id: &str, tail: &[String], mut v: Value) -> Result<Value> {
     let file: Offer = serde_json::from_value(v["file"].clone()).map_err(|_| invalid())?;
-    match (op.as_str(), tail) {
+    match (op, tail) {
         ("info", []) => {}
         ("read", [] | [_]) if file.media_type.starts_with("text/") => {
             let offset = tail

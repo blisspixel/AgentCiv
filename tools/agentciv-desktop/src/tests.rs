@@ -1071,8 +1071,14 @@ fn file_actions_are_explicit_and_failure_keeps_the_conversation() {
         frame(&mut app, w);
     }
     assert_eq!(wire.requests.get(), 0);
-    let request =
-        |verb: &str| Action::File(files::Request::Command(vec![verb.into(), event.into()]));
+    let selected = app.visit.transfer.as_ref().unwrap().selected.clone();
+    let request = |verb: &str| {
+        Action::File(files::Request::Command(
+            selected.clone(),
+            verb.into(),
+            vec![],
+        ))
+    };
     app.finish(run(request("info")));
     assert_eq!(wire.requests.get(), 1);
     frame(&mut app, 600.);
@@ -1550,6 +1556,7 @@ fn desktop_multiformat_attachments_and_disabled_feedback() {
     struct MediaWire {
         regular: Room,
         att_calls: Cell<usize>,
+        change: Cell<&'static str>,
         enabled: Cell<bool>,
         payloads: RefCell<BTreeMap<String, (serde_json::Value, Vec<u8>)>>,
     }
@@ -1570,18 +1577,36 @@ fn desktop_multiformat_attachments_and_disabled_feedback() {
                         return Ok((206, raw.clone()));
                     }
                     if url.ends_with(&format!("/attachments/{key}")) {
-                        return Ok((
-                            200,
-                            serde_json::json!({
-                                "file": offer,
-                                "owner": "agent:b",
-                                "readers": ["agent:a", "agent:b"],
-                                "ready": true,
-                                "event_id": format!("event:{key}")
-                            })
-                            .to_string()
-                            .into_bytes(),
-                        ));
+                        let mut metadata = json!({
+                            "file": offer,
+                            "owner": "agent:b",
+                            "readers": ["agent:a", "agent:b"],
+                            "ready": true,
+                            "event_id": format!("event:{key}")
+                        });
+                        if offer["name"] != "sketch.png" {
+                            metadata["readers"] = json!(["agent:a", "agent:b", "agent:c"]);
+                        }
+                        match self.change.get() {
+                            "owner" => metadata["owner"] = json!("agent:d"),
+                            "digest" => metadata["file"]["sha256"] = json!("0".repeat(64)),
+                            "name" => metadata["file"]["name"] = json!("other.md"),
+                            "narrow" => metadata["readers"] = json!(["agent:a", "agent:b"]),
+                            "wide" => {
+                                metadata["readers"] =
+                                    json!(["agent:a", "agent:b", "agent:c", "agent:d"])
+                            }
+                            "review" | "confirm" => {
+                                metadata["ready"] = json!(false);
+                                metadata["owner"] = json!("agent:a");
+                                if self.change.get() == "confirm" {
+                                    metadata["readers"] = json!(["agent:a", "agent:b"]);
+                                }
+                            }
+                            "" => (),
+                            _ => unreachable!(),
+                        }
+                        return Ok((200, metadata.to_string().into_bytes()));
                     }
                 }
             }
@@ -1657,9 +1682,16 @@ fn desktop_multiformat_attachments_and_disabled_feedback() {
         "rendering panels must not fetch bytes"
     );
 
+    let selection = |event: &str| {
+        let p = posts.iter().find(|p| p.id == event).unwrap();
+        files::Panel::new(p).unwrap().selected
+    };
+    let png = selection(png_ev);
+    let md = selection(md_ev);
+    let wav = selection(wav_ev);
     // Explicit PNG retrieval & texture load.
     app.visit.transfer = files::Panel::new(&posts[0]);
-    let pic_update = run(Action::File(files::Request::Picture(png_ev.into()))).unwrap();
+    let pic_update = run(Action::File(files::Request::Picture(png.clone()))).unwrap();
     app.finish(Ok(pic_update));
     assert_eq!(wire.att_calls.get(), 2);
     frame(&mut app, 720.);
@@ -1667,27 +1699,91 @@ fn desktop_multiformat_attachments_and_disabled_feedback() {
     // Explicit multi-line Markdown read & save with exact digest/byte parity.
     app.visit.transfer = files::Panel::new(&posts[1]);
     let saved_md = dir.path().join("retrieved.md");
-    let read_update = run(Action::File(files::Request::Command(vec![
-        "read".into(),
-        md_ev.into(),
-    ])))
-    .unwrap();
+    let ctx = egui::Context::default();
+    let labels = demo_controls(&ctx, &mut app, vec![]);
+    assert!(labels.contains_key("From   agent:b"));
+    assert!(labels.contains_key("To   agent:a, agent:b, agent:c"));
+    assert_eq!(wire.att_calls.get(), 2, "showing the readers is local");
+    let command =
+        |op: &str, args: Vec<String>| files::Request::Command(md.clone(), op.into(), args);
+    let read_update = run(Action::File(command("read", vec![]))).unwrap();
     app.finish(Ok(read_update));
-    let save_update = run(Action::File(files::Request::Command(vec![
-        "save".into(),
-        md_ev.into(),
-        saved_md.to_string_lossy().into_owned(),
-    ])))
+    let save_update = run(Action::File(command(
+        "save",
+        vec![saved_md.to_string_lossy().into_owned()],
+    )))
     .unwrap();
     app.finish(Ok(save_update));
     assert_eq!(std::fs::read(&saved_md).unwrap(), md_bytes);
 
     // Explicit WAV audio fetch returns exact bytes (without spawning external sink).
-    let audio_reply = run(Action::File(files::Request::Audio(wav_ev.into()))).unwrap();
+    let audio_reply = run(Action::File(files::Request::Audio(wav.clone()))).unwrap();
     let Update::File(files::Reply::Sound(got_wav)) = audio_reply else {
         panic!("expected Sound reply");
     };
     assert_eq!(got_wav, wav_bytes);
+    assert_eq!(
+        wire.att_calls.get(),
+        8,
+        "one metadata request and range per action"
+    );
+
+    // Even a valid metadata response for this event and account must agree
+    // with the selected message. Never request a range for a different offer.
+    let refused_path = dir.path().join("refused.md");
+    for (change, request) in [
+        ("owner", files::Request::Picture(png.clone())),
+        ("digest", files::Request::Picture(png)),
+        ("wide", files::Request::Audio(wav)),
+        ("narrow", command("read", vec![])),
+        (
+            "name",
+            command("save", vec![refused_path.to_string_lossy().into_owned()]),
+        ),
+        ("wide", command("info", vec![])),
+    ] {
+        wire.change.set(change);
+        wire.att_calls.set(0);
+        let Update::File(files::Reply::Failed(reason)) = run(Action::File(request)).unwrap() else {
+            panic!("accepted a changed offer: {change}");
+        };
+        assert!(reason.contains("selected message"));
+        assert_eq!(wire.att_calls.get(), 1);
+        assert!(!refused_path.exists());
+    }
+
+    // A sender reviewed this offer. A later reader change cancels approval
+    // before any upload, even when the source file is unchanged.
+    let source = dir.path().join("notes.md");
+    std::fs::write(&source, &md_bytes).unwrap();
+    let mut own = posts[1].clone();
+    own.own = true;
+    own.principal = Some("agent:a".into());
+    app.visit.transfer = files::Panel::new(&own);
+    let own_offer = app.visit.transfer.as_ref().unwrap().selected.clone();
+    let upload = |code: Option<String>| {
+        let mut args = vec![source.to_string_lossy().into_owned()];
+        args.extend(code);
+        Action::File(files::Request::Command(
+            own_offer.clone(),
+            "upload".into(),
+            args,
+        ))
+    };
+    wire.change.set("review");
+    let Update::File(files::Reply::Info(review)) = run(upload(None)).unwrap() else {
+        panic!("expected a review");
+    };
+    let code = review["confirm"].as_str().unwrap().to_owned();
+    app.finish(Ok(Update::File(files::Reply::Info(review))));
+    assert!(demo_controls(&ctx, &mut app, vec![]).contains_key("Upload this file"));
+    wire.change.set("confirm");
+    wire.att_calls.set(0);
+    app.finish(run(upload(Some(code))));
+    assert!(app.status.contains("selected message"));
+    assert_eq!(wire.att_calls.get(), 1);
+    assert!(!demo_controls(&ctx, &mut app, vec![]).contains_key("Upload this file"));
+    wire.change.set("");
 
     // Missing attachments.v1 capability gives clear refusal without fetching /attachments/.
     wire.enabled.set(false);
@@ -1702,7 +1798,7 @@ fn desktop_multiformat_attachments_and_disabled_feedback() {
         dir.path(),
         &id,
         Some(&no_att_policy),
-        Action::File(files::Request::Command(vec!["info".into(), md_ev.into()])),
+        Action::File(command("info", vec![])),
         &wire,
     );
     assert_eq!(
@@ -1912,11 +2008,20 @@ fn desktop_branding_logos_and_themes_validate_strictly_without_hiding_identity()
         ..Default::default()
     };
     let wire = Room::default();
+    let bad = agentciv_board::attachments::SelectedOffer {
+        event_id: "bad".into(),
+        owner: "agent:b".into(),
+        readers: vec!["agent:a".into()],
+        file: serde_json::from_str(include_str!(
+            "../../../conformance/fixtures/valid/attachment-offer.json"
+        ))
+        .unwrap(),
+    };
     for req in [
-        files::Request::Picture("bad".into()),
-        files::Request::Audio("bad".into()),
+        files::Request::Picture(bad.clone()),
+        files::Request::Audio(bad.clone()),
         files::Request::Prepare(root.join("missing.txt").to_string_lossy().into()),
-        files::Request::Command(vec!["info".into(), "bad".into()]),
+        files::Request::Command(bad, "info".into(), vec![]),
     ] {
         app.finish(board::run(
             root,
