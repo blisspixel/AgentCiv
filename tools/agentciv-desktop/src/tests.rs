@@ -1065,7 +1065,44 @@ fn file_actions_are_explicit_and_failure_keeps_the_conversation() {
     app.finish(run(Action::Read));
     let p = app.visit.board.as_ref().unwrap().posts[0].clone();
     app.visit.current = Some(p.area.clone());
-    app.visit.transfer = files::Panel::new(&p);
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    ctx.all_styles_mut(|style| style.animation_time = 0.);
+    let labels = demo_controls(&ctx, &mut app, vec![]);
+    assert!(labels.contains_key("Markdown offer   notes.md"));
+    assert!(labels.contains_key("text/markdown   7 bytes"));
+    assert!(labels.contains_key("To   agent:a, agent:b"));
+    assert!(labels.contains_key("Original description"));
+    assert!(!labels.contains_key(&p.text));
+
+    // The raw record remains available without a mouse or a file request.
+    let press = |key| {
+        [true, false]
+            .map(|pressed| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            })
+            .to_vec()
+    };
+    assert!((0..48).any(|_| {
+        let out = ctx.run_ui(
+            egui::RawInput {
+                events: press(egui::Key::Tab),
+                ..Default::default()
+            },
+            |ui| app.show(ui),
+        );
+        let tree = out.platform_output.accesskit_update.unwrap();
+        tree.nodes
+            .iter()
+            .any(|(id, node)| *id == tree.focus && node.label() == Some("Original description"))
+    }));
+    demo_controls(&ctx, &mut app, press(egui::Key::Enter));
+    assert!(demo_controls(&ctx, &mut app, vec![]).contains_key(&p.text));
+    click_demo_control(&ctx, &mut app, "File options");
     assert!(app.visit.transfer.is_some());
     for w in [460., 1040.] {
         frame(&mut app, w);
@@ -1081,10 +1118,33 @@ fn file_actions_are_explicit_and_failure_keeps_the_conversation() {
     };
     app.finish(run(request("info")));
     assert_eq!(wire.requests.get(), 1);
+    assert!(demo_controls(&ctx, &mut app, vec![]).contains_key("File available."));
     frame(&mut app, 600.);
     app.finish(run(request("read")));
     assert_eq!(wire.requests.get(), 3);
     assert!(app.status.contains("Check access"));
+    // Check the first confirmation as well as the recipient view. Keep the
+    // original bytes available even when a producer orders its fields differently.
+    app.visit.transfer = None;
+    let mut editor = Editor::new_note("agent:a");
+    editor.draft.to.push("agent:b".into());
+    editor.draft.text.clone_from(&p.text);
+    let preview = run(Action::Preview(editor.draft.clone()));
+    app.visit.editor = Some(editor);
+    app.finish(preview);
+    let labels = demo_controls(&ctx, &mut app, vec![]);
+    assert!(labels.contains_key("Markdown offer   notes.md"));
+    assert!(
+        labels
+            .keys()
+            .any(|s| s.starts_with("Send now shares the description only."))
+    );
+    assert!(!labels.contains_key(&p.text));
+    click_demo_control(&ctx, &mut app, "Original description");
+    assert!(demo_controls(&ctx, &mut app, vec![]).contains_key(&p.text));
+    assert_eq!(wire.requests.get(), 3);
+    app.visit.editor = None;
+    app.visit.transfer = files::Panel::new(&p);
     wire.offline.set(true);
     app.finish(run(request("info")));
     assert!(app.status.contains("Policy unavailable"));
@@ -1708,12 +1768,16 @@ fn desktop_multiformat_attachments_and_disabled_feedback() {
         |op: &str, args: Vec<String>| files::Request::Command(md.clone(), op.into(), args);
     let read_update = run(Action::File(command("read", vec![]))).unwrap();
     app.finish(Ok(read_update));
+    let labels = demo_controls(&ctx, &mut app, vec![]);
+    assert!(labels.contains_key("Untrusted plain text"));
+    assert!(labels.keys().any(|t| t.contains("# Studio Sketch")));
     let save_update = run(Action::File(command(
         "save",
         vec![saved_md.to_string_lossy().into_owned()],
     )))
     .unwrap();
     app.finish(Ok(save_update));
+    assert!(demo_controls(&ctx, &mut app, vec![]).contains_key("Verified copy saved."));
     assert_eq!(std::fs::read(&saved_md).unwrap(), md_bytes);
 
     // Explicit WAV audio fetch returns exact bytes (without spawning external sink).
@@ -1776,7 +1840,17 @@ fn desktop_multiformat_attachments_and_disabled_feedback() {
     };
     let code = review["confirm"].as_str().unwrap().to_owned();
     app.finish(Ok(Update::File(files::Reply::Info(review))));
-    assert!(demo_controls(&ctx, &mut app, vec![]).contains_key("Upload this file"));
+    let labels = demo_controls(&ctx, &mut app, vec![]);
+    assert!(labels.contains_key("Upload this file"));
+    assert!(labels.contains_key("From   agent:a"));
+    assert!(labels.contains_key("Upload notes.md for agent:a, agent:b, agent:c"));
+    assert!(labels.contains_key(&format!("SHA-256  {}", own_offer.file.sha256)));
+    assert!(labels.contains_key(&format!("Type the upload code {code} to confirm.")));
+    assert!(
+        !labels
+            .keys()
+            .any(|t| t.contains("review_upload") || t.contains("media_type"))
+    );
     wire.change.set("confirm");
     wire.att_calls.set(0);
     app.finish(run(upload(Some(code))));
@@ -2101,6 +2175,28 @@ fn desktop_branding_logos_and_themes_validate_strictly_without_hiding_identity()
             &offer_wire,
         ));
         let post = oapp.visit.board.as_ref().unwrap().posts[0].clone();
+        oapp.visit.current = Some(post.area.clone());
+        let ctx = egui::Context::default();
+        let labels = demo_controls(&ctx, &mut oapp, vec![]);
+        assert!(
+            labels
+                .keys()
+                .any(|label| label.ends_with(&format!(" offer   {name}")))
+        );
+        assert!(!labels.contains_key(&post.text));
+        // Invalid offers and boards without the extension keep the plain message.
+        let invalid = format!("{} extra", post.text);
+        oapp.visit.board.as_mut().unwrap().posts[0].text = invalid.clone();
+        let labels = demo_controls(&ctx, &mut oapp, vec![]);
+        assert!(labels.contains_key(&invalid));
+        assert!(!labels.contains_key("File options"));
+        let board = oapp.visit.board.as_mut().unwrap();
+        board.posts[0] = post.clone();
+        let limit = board.file_limit.take();
+        let labels = demo_controls(&ctx, &mut oapp, vec![]);
+        assert!(labels.contains_key(&post.text));
+        assert!(!labels.contains_key("Original description"));
+        oapp.visit.board.as_mut().unwrap().file_limit = limit;
         if is_png {
             let ctx = egui::Context::default();
             for own in [true, false] {
