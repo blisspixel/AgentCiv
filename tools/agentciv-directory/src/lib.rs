@@ -1126,7 +1126,8 @@ pub(crate) fn build_with_resources(
     )?;
     let search_json = discovery::search_json(&discovery)?;
     let neighborhoods_json = discovery::neighborhoods_json(&discovery)?;
-    let search_html = discovery::render_search_html(&discovery.search)?;
+    let browser_pack = discovery::browser_pack(&discovery.search, search_json.len());
+    let search_html = discovery::render_search_html(&discovery.search, browser_pack.is_some())?;
     let research_graph_json =
         serde_json::to_string(&research_graph).map_err(|error| error.to_string())?;
     let allowed_sources = library_pages::allowed_sources_set(&research_library);
@@ -1307,6 +1308,11 @@ pub(crate) fn build_with_resources(
         ("research-search.html", search_html.as_str()),
         ("research-search.js", discovery::SEARCH_SCRIPT),
         ("research-search.json", search_json.as_str()),
+        // Replace any earlier packed edition when the catalog shrinks.
+        (
+            "research-search-pack.json",
+            browser_pack.as_deref().unwrap_or("null"),
+        ),
         (
             "research-search.schema.json",
             discovery::RESEARCH_SEARCH_SCHEMA,

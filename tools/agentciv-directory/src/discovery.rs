@@ -733,6 +733,36 @@ pub fn search_json(discovery: &Discovery) -> Result<String, String> {
     serde_json::to_string(&discovery.search).map_err(|error| error.to_string())
 }
 
+/// Auxiliary browser transport. Keep the canonical index and snapshot intact.
+/// First occurrence gives each word a single BMP code unit. Skip JSON control
+/// characters, quotes, backslashes and surrogates so decoding needs no escapes.
+pub(crate) fn browser_pack(index: &SearchIndex, canonical_bytes: usize) -> Option<String> {
+    if !(512 * 1024..=25 * 1024 * 1024).contains(&canonical_bytes) {
+        return None;
+    }
+    let mut codes = BTreeMap::new();
+    let mut dictionary = Vec::new();
+    let mut search = index.clone();
+    for (record, source) in search.records.iter_mut().zip(&index.records) {
+        record.text.clear();
+        for word in source.text.split(' ') {
+            let code = match codes.entry(word) {
+                std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    // JS reads a single code unit per word, starting at U+0060.
+                    let code = char::from_u32(96 + dictionary.len() as u32)?;
+                    dictionary.push(word);
+                    *entry.insert(code)
+                }
+            };
+            record.text.push(code);
+        }
+    }
+    let packed = serde_json::to_string(&("words-v1", dictionary, search)).ok()?;
+    // Require substantial raw savings before offering this representation.
+    (packed.len() * 4 <= canonical_bytes * 3).then_some(packed)
+}
+
 /// Serialize the neighborhoods as compact deterministic JSON.
 pub fn neighborhoods_json(discovery: &Discovery) -> Result<String, String> {
     serde_json::to_string(&discovery.neighborhoods).map_err(|error| error.to_string())
@@ -814,7 +844,12 @@ fn browse_rows<'a>(search: &'a SearchIndex, kind: &str) -> (Vec<&'a SearchRecord
 }
 
 /// Render `/research/search` (HTML). Works without JavaScript through bounded browse lists.
-pub fn render_search_html(search: &SearchIndex) -> Result<String, String> {
+pub fn render_search_html(search: &SearchIndex, use_pack: bool) -> Result<String, String> {
+    let transport = if use_pack {
+        format!(r#" data-packed="{}""#, escape(&search.snapshot))
+    } else {
+        String::new()
+    };
     let mut browse = String::new();
     for kind in INDEXED_KINDS {
         let (rows, more) = browse_rows(search, kind);
@@ -852,7 +887,7 @@ pub fn render_search_html(search: &SearchIndex) -> Result<String, String> {
          <p>{records} public records. Search runs in your browser. Your query stays in the address after the # and travels with any link you share.</p>\
          <p id=\"rs-load\" role=\"status\">Browse below or <a href=\"/research-search.json\" download>download the index</a>.</p>\
          {points}\
-         <div id=\"rs-app\" data-index=\"/research-search.json\" data-neighborhoods=\"/research-neighborhoods.json\" hidden>\
+         <div id=\"rs-app\"{transport} data-index=\"/research-search.json\" data-neighborhoods=\"/research-neighborhoods.json\" hidden>\
            <form id=\"rs-form\" role=\"search\" aria-label=\"Research records\">\
              <p><label for=\"rs-q\">Search by title, ID, alias, or topic</label><br><input id=\"rs-q\" type=\"search\" name=\"q\" autocomplete=\"off\" maxlength=\"200\" placeholder=\"Try continuity, a name, or an arXiv ID\"></p>\
              <p class=\"world-note\">Choose any value within a filter. Records must match every filter you use.</p>\
@@ -1185,7 +1220,7 @@ mod tests {
         assert!(!blob.contains("PRIVATE-CANARY"));
         assert_eq!(discovery.search.records.len(), 8);
         assert_eq!(discovery.search.counts.edges, 7);
-        let html = render_search_html(&discovery.search).unwrap()
+        let html = render_search_html(&discovery.search, false).unwrap()
             + &render_search_markdown(&discovery.search)
             + &render_landing_discovery(&discovery.search);
         assert!(!html.contains("PRIVATE-CANARY"));
@@ -1194,12 +1229,55 @@ mod tests {
     #[test]
     fn untrusted_titles_are_escaped_in_html_and_markdown() {
         let discovery = build_discovery(&synthetic(8, 2)).unwrap();
-        let html = render_search_html(&discovery.search).unwrap()
+        let html = render_search_html(&discovery.search, false).unwrap()
             + &render_landing_discovery(&discovery.search);
         assert!(!html.contains("<script>alert(1)"));
         assert!(html.contains("&lt;script&gt;alert(1)"));
         let md = render_search_markdown(&discovery.search);
         assert!(!md.contains("<script>"));
+    }
+
+    #[test]
+    fn browser_transport_is_deterministic_lossless_and_optional() {
+        let mut discovery = build_discovery(&synthetic(4, 1)).unwrap();
+        let bytes = search_json(&discovery).unwrap().len();
+        assert!(browser_pack(&discovery.search, bytes).is_none());
+        assert!(
+            !render_search_html(&discovery.search, false)
+                .unwrap()
+                .contains("data-packed")
+        );
+        let original = "mémoire  記憶 network mathematics ".repeat(20000) + "endmarker";
+        discovery.search.records[0].text = original.clone();
+        let bytes = search_json(&discovery).unwrap().len();
+        let search = &discovery.search;
+        let packed = browser_pack(search, bytes).unwrap();
+        assert_eq!(Some(&packed), browser_pack(search, bytes).as_ref());
+        assert!(
+            render_search_html(search, true)
+                .unwrap()
+                .contains(&format!(r#"data-packed="{}""#, search.snapshot))
+        );
+        let (version, words, mut decoded): (String, Vec<String>, SearchIndex) =
+            serde_json::from_str(&packed).unwrap();
+        assert_eq!(version, "words-v1");
+        for record in &mut decoded.records {
+            record.text = record
+                .text
+                .chars()
+                .map(|code| words[code as usize - 96].as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+        }
+        assert_eq!(&decoded, search);
+        assert_eq!(search.records[0].text, original);
+        discovery.search.records[0].text = "z".repeat(600000);
+        assert!(browser_pack(&discovery.search, search_json(&discovery).unwrap().len()).is_none());
+        discovery.search.records[0].text = (0..56000)
+            .map(|n| format!("word{n}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(browser_pack(&discovery.search, search_json(&discovery).unwrap().len()).is_none());
     }
 
     #[test]
@@ -1211,7 +1289,7 @@ mod tests {
             let hub = &discovery.neighborhoods.neighborhoods["aciv:x:00000"];
             assert_eq!(hub.neighbors.len(), MAX_NEIGHBORS.min(n - 1));
             assert_eq!(hub.omitted, (n - 1).saturating_sub(MAX_NEIGHBORS));
-            let html = render_search_html(&discovery.search).unwrap();
+            let html = render_search_html(&discovery.search, false).unwrap();
             // No all-record page: at most NOSCRIPT_BROWSE_LIMIT rows per type.
             assert!(
                 html.matches("<li><a href=\"/research/aciv-x-").count()
@@ -1442,7 +1520,7 @@ mod tests {
     #[test]
     fn html_and_markdown_twins_share_counts_and_ids() {
         let discovery = build_discovery(&real_graph()).unwrap();
-        let html = render_search_html(&discovery.search).unwrap();
+        let html = render_search_html(&discovery.search, false).unwrap();
         let md = render_search_markdown(&discovery.search);
         let landing = render_landing_discovery(&discovery.search);
         for record in &discovery.search.records {
@@ -1469,7 +1547,7 @@ mod tests {
     #[test]
     fn many_records_beyond_browse_limit_note_the_remainder() {
         let discovery = build_discovery(&synthetic(200, 2)).unwrap();
-        let html = render_search_html(&discovery.search).unwrap();
+        let html = render_search_html(&discovery.search, false).unwrap();
         assert!(html.contains("more in <a href=\"/research-search.json\">"));
         let md = render_search_markdown(&discovery.search);
         assert!(md.contains("more in the search index JSON"));

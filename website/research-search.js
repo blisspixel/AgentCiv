@@ -20,6 +20,41 @@ function checkIndex(data) {
   return data;
 }
 
+// The browser always fetches one fixed index, independent of the query. The
+// optional word codes are local to that snapshot. Bound expansion even for a
+// corrupt response, and never interpret a code as an external reference.
+function unpack(payload, snapshot) {
+  if (!Array.isArray(payload) || payload.length !== 3 || payload[0] !== 'words-v1') {
+    throw new Error('Unsupported search transport');
+  }
+  const [, dictionary, raw] = payload;
+  const index = checkIndex(raw);
+  if (snapshot !== index.snapshot || !Array.isArray(dictionary) || dictionary.length > 0xd800 - 96
+      || !dictionary.every(word => typeof word === 'string' && !word.includes(' '))) {
+    throw new Error('Invalid search dictionary or snapshot');
+  }
+  let budget = 25 * 1024 * 1024;
+  for (const record of index.records) {
+    const codes = record.text;
+    if (typeof codes !== 'string' || !codes.length) throw new Error('Missing word codes');
+    const parts = [];
+    let decoded = '';
+    for (let i = 0; i < codes.length; i++) {
+      const word = dictionary[codes.charCodeAt(i) - 96];
+      if (word === undefined) throw new Error('Unknown word code');
+      budget -= word.length + 1;
+      if (budget < 0) throw new Error('Search expansion exceeds limit');
+      if (parts.length === 16384) {
+        decoded += parts.join(' ') + ' ';
+        parts.length = 0;
+      }
+      parts.push(word);
+    }
+    record.text = decoded + parts.join(' ');
+  }
+  return index;
+}
+
 function accepts(record, key, wanted) {
   if (key === 'lens') return record.lenses.some(v => wanted.has(v));
   if (key === 'year') return wanted.has(record.details.checked?.slice(0, 4));
@@ -159,7 +194,9 @@ function result(record, params, triggers) {
 async function start() {
   const get = id => document.getElementById('rs-' + id);
   const app = get('app');
-  const index = checkIndex(await read(app.dataset.index));
+  const index = app.dataset.packed
+    ? unpack(await read('/research-search-pack.json'), app.dataset.packed)
+    : checkIndex(await read(app.dataset.index));
   const records = new Map(index.records.map(r => [r.id, r]));
   get('revision').textContent = 'Source revision ' + index.revision;
   const controls = [];
@@ -318,7 +355,7 @@ async function start() {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = {checkIndex, search, linksFor, safePath, start};
+  module.exports = {checkIndex, unpack, search, linksFor, safePath, start};
 } else {
   start().catch(() => {
     document.getElementById('rs-app').hidden = true;

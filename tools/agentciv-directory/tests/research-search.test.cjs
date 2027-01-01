@@ -4,7 +4,7 @@ const test = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
 const {run} = require('../../../examples/research-graph/search.cjs');
-const {checkIndex, search, linksFor, safePath, start} = require('../../../website/research-search.js');
+const {checkIndex, unpack, search, linksFor, safePath, start} = require('../../../website/research-search.js');
 const index = checkIndex(require('../../../website/dist/research-search.json'));
 const graph = require('../../../website/dist/research-neighborhoods.json');
 const continuity = 'aciv:q:continuity';
@@ -220,13 +220,14 @@ class Element {
   addEventListener(type, handle) { this.events[type] = handle; }
 }
 
-async function openSearch(hash = '') {
+async function openSearch(hash = '', packed) {
   const nodes = new Map();
   const get = key => {
     if (!nodes.has(key)) nodes.set(key, new Element());
     return nodes.get(key);
   };
   get('rs-app').dataset = {index: '/research-search.json', neighborhoods: '/research-neighborhoods.json'};
+  if (packed) get('rs-app').dataset.packed = index.snapshot;
   global.document = {createElement: () => new Element(), getElementById: get};
   global.window = new Element();
   global.location = {hash, pathname: '/research-search'};
@@ -235,11 +236,50 @@ async function openSearch(hash = '') {
   global.fetch = async (path, options) => {
     assert.equal(options.credentials, 'omit');
     requests.push(path);
-    return {ok: true, json: () => path === '/research-search.json' ? index : graph};
+    return {ok: true, json: () => path === '/research-search-pack.json' ? packed
+      : path === '/research-search.json' ? index : graph};
   };
   await start();
   return {get, requests};
 }
+
+function packForTest(source) {
+  const ids = new Map();
+  const copy = structuredClone(source);
+  for (const record of copy.records) {
+    record.text = record.text.split(' ').map(word => {
+      if (!ids.has(word)) ids.set(word, String.fromCharCode(96 + ids.size));
+      return ids.get(word);
+    }).join('');
+  }
+  return ['words-v1', [...ids.keys()], copy];
+}
+
+test('fixed browser transport preserves all words, order and the graph snapshot', async () => {
+  const long = structuredClone(index);
+  long.records[0].text += '  mémoire 記憶'.repeat(20000) + ' endmarker';
+  const decoded = unpack(packForTest(long), index.snapshot);
+  assert.deepEqual(decoded, long);
+  for (const q of ['endmarker', 'mémoire 記憶', 'mathematics', 'methods:Q08', 'Q08']) {
+    const params = new URLSearchParams({q});
+    assert.deepEqual(search(decoded, params), search(long, params));
+  }
+  const {get, requests} = await openSearch('#q=math', packForTest(index));
+  assert.equal(get('rs-results').children.length, 2);
+  assert.deepEqual(requests, ['/research-search-pack.json']);
+  assert.deepEqual(linksFor(decoded, graph, continuity), graph.neighborhoods[continuity]);
+});
+
+test('damaged word codes, excessive expansion and stale snapshots fail closed', () => {
+  const broken = (word, text, snapshot = index.snapshot) =>
+    unpack(['words-v1', [word], {...index, counts: {records: 1}, records: [{text}]}], snapshot);
+  assert.throws(() => unpack(null, index.snapshot), /Unsupported/);
+  assert.throws(() => broken('abc', 'a'), /Unknown/);
+  assert.throws(() => broken('abc', ''), /Missing/);
+  assert.throws(() => broken('a b', 'a'), /dictionary/);
+  assert.throws(() => broken('abc', 'a', 'wrong'), /snapshot/);
+  assert.throws(() => broken('a'.repeat(4096), String.fromCharCode(96).repeat(6400)), /expansion/);
+});
 
 test('superseded citations open the pinned history entry without duplicating the question', async () => {
   const edition = '2026-12-24-r2';

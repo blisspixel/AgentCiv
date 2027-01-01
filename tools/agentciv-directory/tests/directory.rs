@@ -269,10 +269,18 @@ fn build_writes_only_public_assets_and_reports_filesystem_failures() {
     let output = temporary.path().join("site");
     let data = parse_value(&catalog()).unwrap();
     build(&data, &output).unwrap();
+    // A smaller rebuild must clear any earlier packed catalog.
+    fs::write(output.join("research-search-pack.json"), "stale").unwrap();
+    build(&data, &output).unwrap();
+    assert_eq!(
+        fs::read(output.join("research-search-pack.json")).unwrap(),
+        b"null"
+    );
     let discovery_files = [
         "research-search.html",
         "research-search.js",
         "research-search.json",
+        "research-search-pack.json",
         "research-search.schema.json",
         "research-neighborhoods.json",
         "research-neighborhoods.schema.json",
