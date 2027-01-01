@@ -45,6 +45,7 @@ enum Page {
 #[derive(Default)]
 struct Editor {
     draft: DraftInput,
+    show_source: bool,
     review: Option<Preview>,
     typed: String,
 }
@@ -55,7 +56,7 @@ impl Editor {
         if !to.contains(author) {
             to.push(author.clone())
         }
-        if !to.iter().any(|x| x == user) || p.withheld.is_some() {
+        if !to.iter().any(|x| x == user) || p.withheld.is_some() || !message::exact_id(p) {
             return None;
         }
         Some(Self {
@@ -139,9 +140,11 @@ impl Editor {
         ui: &mut Ui,
         demo_active: bool,
         live_outside: &[&'static str],
+        posts: &[ViewPost],
+        marked: bool,
     ) -> Option<Action> {
         let mut action = None;
-        ui.label(format!("To   {}", self.draft.to.join(", ")));
+        ui.strong(format!("To   {}", self.draft.to.join(", ")));
         if let Some(room_id) = &self.draft.room_id {
             ui.label(format!("Room ID   {room_id} (rooms.v1)"));
         }
@@ -149,7 +152,31 @@ impl Editor {
             ui.label(format!("Topic   {topic}"));
         }
         if let Some(id) = &self.draft.re {
-            ui.label(format!("Reply to   {}", plain(id, false)));
+            if let Some(source) = message::reply_source(posts, id) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("Reply to   {}", plain(id, false)));
+                    ui.toggle_value(&mut self.show_source, "Show original");
+                });
+                if self.show_source {
+                    ui.group(|ui| {
+                        ui.strong(format!("{}   {}", source.author, source.timestamp));
+                        ui.label("From your loaded view. This panel adds nothing to the reply.");
+                        if marked {
+                            ui.strong("[not for outside on this device]");
+                        }
+                        if source.exact_text().is_some_and(|s| s.contains('\t')) {
+                            ui.small("Tabs appear as spaces.");
+                        }
+                        for warning in &source.warnings {
+                            ui.strong(warning);
+                        }
+                        ui.label(&source.text);
+                    });
+                }
+            } else {
+                self.show_source = false;
+                ui.label("Reply to an original unavailable in this view.");
+            }
         }
         if let Some(p) = &self.review {
             ui.strong(if demo_active {
@@ -1532,7 +1559,7 @@ impl Desktop {
                     {
                         ui.collapsing("Offer a file",|ui|{
                         ui.label("Local source path. Pictures are converted to PNG. Posting shares the description first. After recording, refresh and choose File options on the note to review and transfer bytes.");
-                        ui.text_edit_singleline(&mut self.visit.source_path);
+                        ui.text_edit_singleline(&mut self.visit.source_path).accessible_name("Local source file for the offer");
                         if ui.add_enabled(!self.visit.source_path.is_empty(),egui::Button::new("Prepare description")).clicked(){
                             let path=std::mem::take(&mut self.visit.source_path);
                             self.launch(Action::File(files::Request::Prepare(path)),ui.ctx());
@@ -1559,12 +1586,21 @@ impl Desktop {
                             _ => Vec::new(),
                         }
                     };
-                    if let Some(action) = self
-                        .visit
-                        .editor
-                        .as_mut()
-                        .and_then(|e| e.draw(ui, self.visit.demo_active, &live_outside))
-                    {
+                    if let Some(action) = self.visit.editor.as_mut().and_then(|e| {
+                        e.draw(
+                            ui,
+                            self.visit.demo_active,
+                            &live_outside,
+                            self.visit.board.as_ref().map_or(&[], |b| &b.posts),
+                            !self.visit.demo_active
+                                && e.draft.re.as_ref().is_some_and(|id| {
+                                    self.visit
+                                        .notes
+                                        .as_ref()
+                                        .is_some_and(|n| n.not_for_outside_events.contains(id))
+                                }),
+                        )
+                    }) {
                         self.launch(action, ui.ctx())
                     }
                     if !self.visit.demo_active

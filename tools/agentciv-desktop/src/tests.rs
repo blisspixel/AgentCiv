@@ -3173,7 +3173,7 @@ fn editor_copy_matches_the_storage_and_delivery_mode() {
                 editor.review = Some(board::preview_demo(editor.draft.clone()).unwrap());
             }
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                assert!(editor.draw(ui, demo, &[]).is_none());
+                assert!(editor.draw(ui, demo, &[], &[], false).is_none());
             });
             out.textures_delta.clear();
             let has_text = |prefix: &str| {
@@ -3530,4 +3530,60 @@ fn file_receipt_separates_the_description_from_the_upload() {
     assert!(app.status.contains("event:2"));
     assert!(app.status.contains("No file uploaded"));
     assert!(app.status.contains("File options"));
+}
+
+#[test]
+fn original_message_is_local_and_disappears_with_the_loaded_source() {
+    let mut post = ViewPost {
+        id: "event:1".into(),
+        shown_id: "event:1".into(),
+        principal: Some("agent:a".into()),
+        author: "agent:a".into(),
+        text: "Check the third line".into(),
+        exact: agentciv_board::screen::model::ExactText::Shown,
+        to: vec!["agent:b".into()],
+        ..Default::default()
+    };
+    let mut editor = Editor::reply(&post, "agent:b").unwrap();
+    let ctx = egui::Context::default();
+    let render = |editor: &mut Editor, posts: &[ViewPost]| {
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            assert!(editor.draw(ui, false, &[], posts, true).is_none());
+        });
+        out.textures_delta.clear();
+        let contains = |needle: &str| {
+            out.shapes.iter().any(|item| {
+                matches!(
+                    &item.shape, egui::Shape::Text(t) if t.galley.text().contains(needle)
+                )
+            })
+        };
+        assert!(!contains("hidden-reference"));
+        assert_eq!(
+            contains("not for outside"),
+            contains("Check the third line")
+        );
+        contains("Check the third line")
+    };
+    assert!(!render(&mut editor, std::slice::from_ref(&post)));
+    editor.show_source = true;
+    assert!(render(&mut editor, std::slice::from_ref(&post)));
+    assert!(editor.draft.text.is_empty());
+    assert_eq!(editor.draft.to, ["agent:b", "agent:a"]);
+    assert!(!render(&mut editor, &[]));
+    assert!(!editor.show_source);
+    assert!(message::reply_source(&[post.clone(), post.clone()], "event:1").is_none());
+    assert!(message::reply_source(std::slice::from_ref(&post), "event:2").is_none());
+    post.withheld = Some("withdrawn".into());
+    editor.show_source = true;
+    assert!(!render(&mut editor, std::slice::from_ref(&post)));
+    post.withheld = None;
+    post.cleaning = Some("changed".into());
+    assert!(message::reply_source(std::slice::from_ref(&post), "event:1").is_none());
+    post.cleaning = None;
+    post.id = "hidden-reference".into();
+    assert!(Editor::reply(&post, "agent:b").is_none());
+    editor.draft.re = Some(post.id.clone());
+    editor.show_source = true;
+    assert!(!render(&mut editor, &[post]));
 }

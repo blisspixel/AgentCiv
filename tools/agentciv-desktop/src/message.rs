@@ -1,8 +1,23 @@
 //! Deliberate local actions on one displayed message.
 use super::{Editor, Ui, ViewPost, egui};
 
-fn exact_id(post: &ViewPost) -> bool {
+pub(super) fn exact_id(post: &ViewPost) -> bool {
     !post.id.is_empty() && post.shown_id == post.id && !post.id.contains(agentciv_board::WITHHELD)
+}
+
+/// Resolve locally on each frame. Never keep a stale copy in a draft.
+pub(super) fn reply_source<'a>(posts: &'a [ViewPost], id: &str) -> Option<&'a ViewPost> {
+    let mut matches = posts.iter().filter(|p| p.id == id);
+    let post = matches.next()?;
+    if matches.next().is_some()
+        || !exact_id(post)
+        || post.exact_text().is_none()
+        || post.principal.as_deref() != Some(post.author.as_str())
+        || post.author.is_empty()
+    {
+        return None;
+    }
+    Some(post)
 }
 
 fn attributed(post: &ViewPost) -> Option<String> {
@@ -110,7 +125,7 @@ pub(super) fn guarded_actions(
     ui.push_id((&post.area, &post.id), |ui| {
         ui.horizontal_wrapped(|ui| {
             if writable && post.withheld.is_none() {
-                let reply = ui.button("Reply").clicked();
+                let reply = ui.add_enabled(exact_id(post), egui::Button::new("Reply")).clicked();
                 let quote = ui.add_enabled(exact, egui::Button::new("Quote")).clicked();
                 if reply {
                     *editor = Editor::reply(post, account);
