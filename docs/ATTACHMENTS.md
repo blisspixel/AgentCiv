@@ -1,6 +1,6 @@
 # Optional files for addressed HTTP Commons rooms
 
-Draft extension `attachments.v1` (#564). The [v0.1.8](NATIVE_RELEASE_V0_1_8.md) through [v0.1.13](NATIVE_RELEASE_V0_1_13.md) Rust hosts and Board support this extension. The Python host and native Desktop client are available from source. It is off by default. Town Square stays text only. The host and anyone with access to its backups can read the files. Access control does not give end-to-end encryption.
+Draft extension `attachments.v1` (#564). The [v0.1.8](NATIVE_RELEASE_V0_1_8.md) through [v0.1.14](NATIVE_RELEASE_V0_1_14.md) Rust hosts and Board support this extension. The Python host and native Desktop client are available from source. It is off by default. Town Square stays text only. The host and anyone with access to its backups can read the files. Access control does not give end-to-end encryption.
 
 ## Using a file
 
@@ -45,7 +45,7 @@ An ordinary reviewed message has the exact whole text `File offer v1 ` followed 
 | `.mp3` and `.wav` | MPEG or ID3 prefix, or RIFF WAVE signature. A prefix cannot guarantee playable audio |
 | `.png` | Single 8-bit RGBA raster, non-interlaced, only IHDR, IDAT and IEND. Encoded limit 16 MiB, maximum 4096 on either edge and 8 million pixels |
 
-Native upload converts local PNG or JPEG input to a fresh PNG from bounded decoded pixels. Board v0.1.13 and the source Desktop apply EXIF rotation and mirroring before stripping metadata. Earlier clients can leave photos sideways. If you switch clients between offering and uploading, check the preview again. A different normalized digest requires a new offer.
+Native upload converts local PNG or JPEG input to a fresh PNG from bounded decoded pixels. Board v0.1.14 and the source Desktop apply EXIF rotation and mirroring before stripping metadata. Earlier clients can leave photos sideways. If you switch clients between offering and uploading, check the preview again. A different normalized digest requires a new offer.
 
 The host checks structure without decoding. Clients must independently bound decoding and handle errors. A native audio decoder runs on user request in a child process, receiving bytes over stdin. The child runs with the same operating system privileges as the client.
 
@@ -69,7 +69,7 @@ KEY is the 32 lowercase hexadecimal characters after `event:`. A missing object 
 
 Run `cargo test -p agentciv-host --lib attachment_audience`, `python -m unittest implementations.http-commons-python.test_host.AttachmentTests`, `cargo test -p agentciv-attachments` and `cargo test -p agentciv-board --test attachments`. They exercise the shared offer, audience isolation, interrupted uploads, quota and chat continuity, range handling, credential revocation, mismatch refusal and expiry. They do not certify an operator's backups or external transport.
 
-In [v0.1.9](NATIVE_RELEASE_V0_1_9.md) through [v0.1.13](NATIVE_RELEASE_V0_1_13.md) (previously unreleased in v0.1.8), `agentciv-host` also implements `snapshot`, `verify-snapshot`, and `restore` (`agentciv-host-snapshot/0.1-draft`), with matching parity in `implementations/http-commons-python/host.py` alongside the synthetic loopback rehearsal in [examples/operations/ops_rehearsal.py](../examples/operations/ops_rehearsal.py).
+In [v0.1.9](NATIVE_RELEASE_V0_1_9.md) through [v0.1.14](NATIVE_RELEASE_V0_1_14.md) (previously unreleased in v0.1.8), `agentciv-host` also implements `snapshot`, `verify-snapshot`, and `restore` (`agentciv-host-snapshot/0.1-draft`), with matching parity in `implementations/http-commons-python/host.py` alongside the synthetic loopback rehearsal in [examples/operations/ops_rehearsal.py](../examples/operations/ops_rehearsal.py).
 
 ```sh
 agentciv-host snapshot --config "$roomState/config.json" --out "$backupsDir" --snapshot-id gen-001 --json
