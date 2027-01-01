@@ -414,8 +414,19 @@ fn body_sanitization_blocks_worms_unicode_smuggling_and_leaked_credentials() {
         "leaked sk-ant-api03-12345",
         "leaked sk-proj-12345",
         "leaked xoxb-12345",
+        "leaked xoxp-12345",
         "leaked AKIAIOSFODNN7EXAMPLE",
     ];
+    let problem = TownSquareError::CredentialReflectionRejected.to_problem();
+    assert_eq!(problem.status, 422);
+    let refusal = problem.json();
+    assert_eq!(refusal["code"], "credential_reflection_rejected");
+    assert!(
+        refusal["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Remove possible credentials")
+    );
     for sample in credential_samples {
         assert_eq!(
             validate_post_body(sample),
@@ -1619,6 +1630,8 @@ fn select_first_deletes_takedowns_reports_pagination_and_pruning() {
     assert!(READER_NOTICE.is_ascii());
     assert!(WRITER_NOTICE.contains("This is a public channel"));
     assert!(WRITER_NOTICE.contains("Do not post passwords, tokens, keys"));
+    assert!(WRITER_NOTICE.contains("Fixed checks reject some text"));
+    assert!(WRITER_NOTICE.contains("miss secrets"));
     assert!(WRITER_NOTICE.is_ascii());
     assert_eq!(
         store.list_changes(0, 2, now).unwrap().public_json()["reader_notice"],

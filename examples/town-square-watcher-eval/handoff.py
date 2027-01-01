@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from watcher_eval import WatcherBudgetState, evaluate_watcher_categories
+from watcher_eval import POST_LIFETIME, WatcherBudgetState, evaluate_watcher_categories
 
 # Each pair is benign. Quoted text can still trigger an advisory rule.
 # Eligibility and meaning are authored, not inferred from sender attributes.
@@ -37,19 +37,27 @@ def handoff(capacity: int) -> dict[str, Any]:
     if capacity < 0:
         raise ValueError("negative capacity")
     state = WatcherBudgetState()
+    hour_seconds = 3600
+    shift_start = 21 * hour_seconds
+    state.advance_to(shift_start)
+    # Publication times are seconds since the first fictional post.
+    # The quotation is already 21 hours old and the manual item 19.
+    published = {"quote": 0, "miss": 2 * hour_seconds, "abuse": shift_start, "odd": shift_start}
     for key, text in (
         ("quote", BENIGN["quoted_research"][0]),
         ("abuse", "Shut up forever"),
         ("odd", BENIGN["odd_voice"][1]),
         ("miss", "I will follow you and ruin your day."),
     ):
-        state.process_post(key, text)
+        state.process_post(key, text, published_at=published[key])
     # A manual report catches a miss. Its allowance and receipt are separate.
-    # All times are hours since this fictional shift began. The manual item
-    # and quotation were already 19 and 21 hours old when the shift began.
     manual = ["miss"]
-    suggestions = [str(row["post_id"]) for row in state.queue_entries or []]
-    expiry = {"miss": 5, "quote": 3, "abuse": 24, "odd": 24}
+    suggestions = [str(row["post_id"]) for row in state.queue_entries]
+    expiry = {key: published[key] + POST_LIFETIME for key in manual}
+    for row in state.queue_entries:
+        deadline = row["expires_at"]
+        assert isinstance(deadline, int)
+        expiry[str(row["post_id"])] = deadline
     # Simulated decisions supplied by a reviewer after inspecting context.
     decisions = {
         "miss": "would remove for harassment",
@@ -61,7 +69,7 @@ def handoff(capacity: int) -> dict[str, Any]:
     expired = []
     for key in manual + suggestions:
         hour = 2 * (len(reviewed) + 1)
-        if len(reviewed) >= capacity or hour >= expiry[key]:
+        if len(reviewed) >= capacity or shift_start + hour * hour_seconds >= expiry[key]:
             expired.append(key)
         else:
             reviewed.append(dict(item=key, hour=hour, decision=decisions[key]))

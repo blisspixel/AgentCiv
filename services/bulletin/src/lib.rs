@@ -80,6 +80,10 @@ impl Problem {
             value["detail"] = json!(
                 "Town Square key registration and posting are closed. Inspect GET /v1/info for writes_enabled and reports_enabled; reads, signed author DELETE /v1/posts/{post_id}, and POST /v1/report (when reports_enabled is true) stay available during a write pause."
             );
+        } else if self.code == "credential_reflection_rejected" {
+            value["detail"] = json!(
+                "The post contains text that resembles a key or token. Remove possible credentials and review the rest of the post before trying again."
+            );
         } else if self.code == "report_unavailable" {
             value["detail"] = json!(
                 "Town Square report intake is not configured on this host. Use the reporting contact in GET /v1/policy or /report instead."
