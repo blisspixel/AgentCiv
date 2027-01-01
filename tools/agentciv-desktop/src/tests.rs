@@ -2326,7 +2326,7 @@ fn desktop_branding_logos_and_themes_validate_strictly_without_hiding_identity()
         }
         panel.receive(files::Reply::Failed("err"), &mut panel_status);
         assert_eq!(panel_status, "err");
-        panel.receive(files::Reply::Offer("x".into()), &mut panel_status);
+        panel.receive(files::Reply::Offer("x".into(), None), &mut panel_status);
         oapp.visit.transfer = Some(panel);
         oapp.page = Page::Messages;
         frame(&mut oapp, 800.0);
@@ -4032,4 +4032,171 @@ fn native_appearance_buttons_in_demo_leave_preferences_untouched() {
         assert_eq!(app.settings.theme, "native/system");
         assert!(std::fs::read_dir(d.path()).unwrap().next().is_none());
     }
+}
+
+#[test]
+fn locally_prepared_picture_is_bound_to_the_exact_draft_and_never_restored() {
+    let (dir, mut app, id) = fixture();
+    let wire = Room {
+        files: true,
+        ..Default::default()
+    };
+    app.finish(board::run(dir.path(), &id, None, Action::Check, &wire));
+    let terms = app.visit.terms.clone().unwrap();
+    let run = |action| board::run(dir.path(), &id, Some(&terms), action, &wire);
+    app.finish(run(Action::Read));
+    let ctx = egui::Context::default();
+    ctx.all_styles_mut(|style| style.animation_time = 0.);
+    let path = dir.path().join("Harbor.png");
+    let prepare = || {
+        run(Action::File(files::Request::Prepare(
+            path.to_string_lossy().into_owned(),
+        )))
+    };
+    let mut editor = Editor::new_note(&id.account);
+    editor.draft.to.push("agent:b".to_owned());
+    app.visit.editor = Some(editor);
+
+    std::fs::write(&path, b"not a picture").unwrap();
+    app.finish(prepare());
+    assert!(app.status.contains("Check the file"));
+    assert!(app.visit.editor.as_ref().unwrap().prepared.is_none());
+    let source = stripped_rgba_png(30, 22, true);
+    std::fs::write(&path, &source).unwrap();
+    app.finish(prepare());
+    // The worker hands layout the checked pixels. Neither the composer nor
+    // confirmation may follow the path again or fetch an event.
+    std::fs::remove_file(&path).unwrap();
+    let editor = app.visit.editor.as_ref().unwrap();
+    let draft = editor.draft.clone();
+    let file = agentciv_board::attachments::Offer::parse(&draft.text).unwrap();
+    assert_ne!(file.bytes, source.len() as u64);
+    let Some(files::Picture::Pending(image)) = editor.prepared.as_ref().unwrap().picture.as_ref()
+    else {
+        panic!()
+    };
+    assert_eq!(image.resolution(), [30, 22]);
+    assert_eq!(image.pixels()[1], egui::Color32::from_rgb(37, 120, 210));
+    let label = "Local PNG preview   30 x 22 pixels";
+    for reviewing in [false, true] {
+        if reviewing {
+            app.finish(run(Action::Preview(draft.clone())));
+        }
+        let labels = demo_controls(&ctx, &mut app, vec![]);
+        assert!(labels.contains_key(label), "{labels:?}");
+        assert!(labels.contains_key("Picture offer   Harbor.png"));
+        assert!(labels.contains_key("To   agent:a, agent:b"));
+        assert!(!labels.contains_key(&draft.text));
+        assert_eq!(labels.contains_key("Clear composer"), !reviewing);
+        frame(&mut app, 460.);
+    }
+    click_demo_control(&ctx, &mut app, "Edit draft");
+    click_demo_control(&ctx, &mut app, "Clear composer");
+    let cleared = app.visit.editor.as_ref().unwrap();
+    assert_eq!(cleared.draft.to, draft.to);
+    assert!(cleared.draft.text.is_empty() && cleared.prepared.is_none());
+    assert!(cleared.review.is_none() && cleared.typed.is_empty());
+    assert!(!demo_controls(&ctx, &mut app, vec![]).contains_key(label));
+
+    app.visit.editor = None;
+    let reads = wire.reads.get();
+    app.finish(run(Action::Drafts));
+    let row = &app.visit.drafts.as_ref().unwrap()[0];
+    assert_eq!(
+        row.excerpt,
+        format!("File offer   Harbor.png   {} bytes", file.bytes)
+    );
+    app.finish(run(Action::Resume(row.id.clone())));
+    assert_eq!(wire.reads.get(), reads);
+    let resumed = app.visit.editor.as_ref().unwrap();
+    assert_eq!(resumed.draft.text, draft.text);
+    assert!(resumed.prepared.as_ref().unwrap().picture.is_none());
+    let labels = demo_controls(&ctx, &mut app, vec![]);
+    assert!(labels.contains_key("Picture offer   Harbor.png"));
+    assert!(!labels.contains_key(label) && !labels.contains_key(&draft.text));
+    app.finish(run(Action::Preview(draft)));
+    let labels = demo_controls(&ctx, &mut app, vec![]);
+    assert!(labels.contains_key("Picture offer   Harbor.png"));
+    assert!(!labels.contains_key(label));
+    assert_eq!(wire.posts.get(), 0);
+}
+
+#[test]
+fn local_offer_edit_keeps_text_and_drops_pixels_even_if_the_input_changes_elsewhere() {
+    let (dir, mut app, id) = fixture();
+    let wire = Room {
+        files: true,
+        ..Default::default()
+    };
+    app.finish(board::run(dir.path(), &id, None, Action::Check, &wire));
+    let terms = app.visit.terms.clone().unwrap();
+    let run = |action| board::run(dir.path(), &id, Some(&terms), action, &wire);
+    app.finish(run(Action::Read));
+    let ctx = egui::Context::default();
+    let path = dir.path().join("moon.png");
+    std::fs::write(&path, stripped_rgba_png(8, 5, false)).unwrap();
+    for changed in [false, true] {
+        app.visit.editor = Some(Editor::new_note(&id.account));
+        app.finish(run(Action::File(files::Request::Prepare(
+            path.to_string_lossy().into_owned(),
+        ))));
+        let editor = app.visit.editor.as_mut().unwrap();
+        if changed {
+            editor.draft.text = "new draft".into();
+        }
+        let expected = editor.draft.text.clone();
+        if !changed {
+            click_demo_control(&ctx, &mut app, "Edit as text");
+        }
+        let labels = demo_controls(&ctx, &mut app, vec![]);
+        assert!(!labels.contains_key("Local PNG preview   8 x 5 pixels"));
+        let editor = app.visit.editor.as_ref().unwrap();
+        assert!(editor.prepared.is_none());
+        assert_eq!(editor.draft.text, expected);
+    }
+    let note = dir.path().join("field.txt");
+    let prepare_note = || {
+        run(Action::File(files::Request::Prepare(
+            note.to_string_lossy().into_owned(),
+        )))
+    };
+    app.visit.editor = Some(Editor::new_note(&id.account));
+    std::fs::write(&note, "synthetic-credential").unwrap();
+    app.finish(prepare_note());
+    assert!(app.visit.editor.as_ref().unwrap().prepared.is_none());
+    std::fs::write(&note, "Line one\nLine two").unwrap();
+    app.finish(prepare_note());
+    let labels = demo_controls(&ctx, &mut app, vec![]);
+    assert!(labels.contains_key("Text offer   field.txt"));
+    assert!(
+        app.visit
+            .editor
+            .as_ref()
+            .unwrap()
+            .prepared
+            .as_ref()
+            .unwrap()
+            .picture
+            .is_none()
+    );
+    assert_eq!(wire.posts.get(), 0);
+}
+
+#[test]
+fn display_limit_refuses_oversized_textures_before_loading() {
+    let mut picture =
+        files::Picture::Pending(egui::ColorImage::filled([4097, 1], egui::Color32::BLACK));
+    let ctx = egui::Context::default();
+    let mut output = ctx.run_ui(
+        egui::RawInput {
+            max_texture_side: Some(4096),
+            ..Default::default()
+        },
+        |ui| {
+            picture.show(ui, true);
+            assert!(matches!(picture, files::Picture::TooLarge));
+            picture.show(ui, false);
+        },
+    );
+    output.textures_delta.clear();
 }

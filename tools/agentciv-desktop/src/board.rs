@@ -582,7 +582,8 @@ pub fn run(
         use agentciv_board::drafts;
         let local = |s: &Session| {
             Ok(Update::Drafts(
-                drafts::list(s).map_err(|e| e.code)?,
+                drafts::list_with_file_labels(s, expected.is_some_and(|t| t.file_limit.is_some()))
+                    .map_err(|e| e.code)?,
                 s.state
                     .pending
                     .as_ref()

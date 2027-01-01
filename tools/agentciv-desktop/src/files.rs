@@ -19,7 +19,7 @@ pub enum Request {
     Audio(SelectedOffer),
 }
 pub enum Reply {
-    Offer(String),
+    Offer(String, Option<egui::ColorImage>),
     Info(Value),
     Picture(egui::ColorImage),
     Sound(Vec<u8>),
@@ -30,11 +30,22 @@ pub fn run(s: &mut Session, req: Request) -> Reply {
 }
 const CHANGED: &str = "The file, sender or readers differ from the selected message. Go back and refresh before trying again.";
 
+fn decode_picture(bytes: &[u8]) -> board::Result<egui::ColorImage> {
+    let img = attachments::picture(bytes).ok_or("Cannot display this picture within limits.")?;
+    let size = [img.width() as usize, img.height() as usize];
+    Ok(egui::ColorImage::from_rgba_unmultiplied(size, &img))
+}
+
 fn try_request(s: &mut Session, req: Request) -> board::Result<Reply> {
     match req {
-        Request::Prepare(path) => attachments::offer(s, Path::new(&path))
-            .map(|o| Reply::Offer(o.text()))
-            .map_err(|_| "Check the file, name, type and board size limit."),
+        Request::Prepare(path) => {
+            let (file, bytes) = attachments::prepare_local(s, Path::new(&path))
+                .map_err(|_| "Check the file, name, type and board size limit.")?;
+            let picture = (file.media_type == "image/png")
+                .then(|| decode_picture(&bytes))
+                .transpose()?;
+            Ok(Reply::Offer(file.text(), picture))
+        }
         Request::Command(selected, verb, args) => selected
             .command(s, &verb, &args)
             .map(Reply::Info)
@@ -56,12 +67,7 @@ fn try_request(s: &mut Session, req: Request) -> board::Result<Reply> {
                     "Picture unavailable."
                 }
             })?;
-            let img =
-                attachments::picture(&bytes).ok_or("Cannot display this picture within limits.")?;
-            let size = [img.width() as usize, img.height() as usize];
-            Ok(Reply::Picture(egui::ColorImage::from_rgba_unmultiplied(
-                size, &img,
-            )))
+            decode_picture(&bytes).map(Reply::Picture)
         }
         Request::Audio(selected) => {
             if !matches!(
@@ -193,6 +199,53 @@ pub(super) fn description(ui: &mut egui::Ui, file: &Offer, original: &str) {
     });
 }
 
+pub(super) enum Picture {
+    Pending(egui::ColorImage),
+    Visible(egui::TextureHandle),
+    TooLarge,
+}
+impl Picture {
+    pub fn show(&mut self, ui: &mut egui::Ui, local: bool) {
+        if let Self::Pending(image) = self {
+            let max = ui.ctx().input(|i| i.max_texture_side);
+            *self = if image.width() > max || image.height() > max {
+                Self::TooLarge
+            } else {
+                Self::Visible(ui.ctx().load_texture(
+                    "Picture",
+                    std::mem::take(image),
+                    Default::default(),
+                ))
+            };
+        }
+        if let Self::Visible(texture) = self {
+            let mut image = egui::Image::new(&*texture).shrink_to_fit();
+            if local {
+                let [width, height] = texture.resolution();
+                ui.small(format!("Local PNG preview   {width} x {height} pixels"));
+                image = image.max_height(180.);
+            }
+            ui.add(image);
+        } else {
+            ui.label("This picture exceeds the display limit on this device.");
+        }
+    }
+}
+
+/// Only a deliberate local preparation can attach pixels to a draft.
+/// Saving the draft stores just the message, never this in-memory preview.
+pub(super) struct Prepared {
+    pub text: String,
+    pub picture: Option<Picture>,
+}
+impl Prepared {
+    pub fn show(&mut self, ui: &mut egui::Ui) {
+        if let Some(picture) = &mut self.picture {
+            picture.show(ui, true);
+        }
+    }
+}
+
 pub struct Panel {
     pub(super) selected: SelectedOffer,
     own: bool,
@@ -201,8 +254,7 @@ pub struct Panel {
     code: String,
     focus_code: bool,
     result: Value,
-    picture: Option<egui::TextureHandle>,
-    pending: Option<egui::ColorImage>,
+    picture: Option<Picture>,
     audio: Option<Player>,
 }
 impl Panel {
@@ -222,7 +274,6 @@ impl Panel {
             focus_code: false,
             result: Value::Null,
             picture: None,
-            pending: None,
             audio: None,
         })
     }
@@ -248,7 +299,7 @@ impl Panel {
                 }
                 self.result = v;
             }
-            Reply::Picture(p) => self.pending = Some(p),
+            Reply::Picture(p) => self.picture = Some(Picture::Pending(p)),
             Reply::Sound(bytes) => {
                 self.audio = start(bytes);
                 *status = if self.audio.is_some() {
@@ -259,12 +310,11 @@ impl Panel {
                 .into();
             }
             Reply::Failed(message) => {
-                self.pending = None;
                 self.picture = None;
                 self.audio = None;
                 *status = message.into();
             }
-            Reply::Offer(_) => {}
+            Reply::Offer(..) => {}
         }
     }
     fn command(&self, verb: &str, extra: &[String]) -> Action {
@@ -286,11 +336,8 @@ impl Panel {
         ui.label(format!("From   {}", self.selected.owner));
         ui.label(format!("To   {}", self.selected.readers.join(", ")));
         ui.label("The publisher supplies this label. Saving, viewing and listening each fetch bytes only on request.");
-        if let Some(p) = self.pending.take() {
-            self.picture = Some(ui.ctx().load_texture("File", p, Default::default()));
-        }
-        if let Some(texture) = &self.picture {
-            ui.add(egui::Image::new(texture).shrink_to_fit());
+        if let Some(picture) = &mut self.picture {
+            picture.show(ui, false);
         }
         ui.horizontal_wrapped(|ui| {
             if ui.button("Check availability").clicked() {

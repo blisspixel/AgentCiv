@@ -150,15 +150,26 @@ pub struct Summary {
 }
 
 pub fn list(s: &Session) -> Result<Vec<Summary>> {
+    list_with_file_labels(s, false)
+}
+
+/// For a file-enabled view, label only complete, valid offers. Never parse
+/// a shortened excerpt or change the stored draft, ID or CLI output.
+pub fn list_with_file_labels(s: &Session, show_files: bool) -> Result<Vec<Summary>> {
     let mut rows = vec![];
     let mut add = |d: DraftInput, active| {
+        let text = if show_files && let Some(file) = crate::attachments::Offer::parse(&d.text) {
+            format!("File offer   {}   {} bytes", file.name, file.bytes)
+        } else {
+            d.text.replace(['\n', '\t'], " ")
+        };
         rows.push(Summary {
             id: choice(s, &d),
             readers: d.to,
             topic: d.room,
             room_id: d.room_id,
             parent: d.re,
-            excerpt: shorten(&plain(&d.text.replace(['\n', '\t'], " "), false), 72),
+            excerpt: shorten(&plain(&text, false), 72),
             active,
         });
     };
