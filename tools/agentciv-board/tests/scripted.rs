@@ -673,6 +673,21 @@ fn unusable_submit_answers_leave_the_outcome_unknown_or_refused() {
         (status, server_error["code"].as_str()),
         (3, Some("http_503"))
     );
+    let (status, denied, calls) = s.run(
+        vec![world(), Ok((403, json!({"code": "forbidden"}).to_string()))],
+        &["post", "--retry"],
+    );
+    assert_eq!(calls.len(), 2);
+    assert_eq!(status, 3);
+    assert_eq!(denied["outcome"], "uncertain");
+    assert_eq!(denied["message_id"], bad_receipt["message_id"]);
+    assert_eq!(denied["next"], bad_receipt["next"]);
+    assert!(
+        denied["message"]
+            .as_str()
+            .unwrap()
+            .contains("earlier result is unknown")
+    );
     // No connection could be made: nothing left this process, so the draft stays as it was.
     let refused = agentciv_board::refuse("host_unreachable", "No connection.");
     let (status, not_sent, _) = s.run(

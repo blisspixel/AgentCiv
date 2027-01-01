@@ -520,6 +520,28 @@ class PostingTests(BoardCase):
         self.assertEqual(done["outcome"], "recorded")
         self.assertEqual(json.loads(self.transport.posts()[-1])["id"], shown["message_id"])
 
+    def test_refused_retry_cannot_rule_out_a_recorded_post(self) -> None:
+        arguments = ["post", "--all", "--text", "where is my receipt?"]
+        shown = self.run_json(VISITOR, *arguments)
+        self.transport.lose_answers = 2
+        lost = self.run_json(VISITOR, *arguments, "--confirm", str(shown["confirm"]))
+        self.assertEqual(lost["outcome"], "uncertain")
+        self.assertEqual(texts(self.run_json(WRITER, "new")), ["where is my receipt?"])
+        self.restart(self.visibility, grants=((VISITOR, True, False), *GRANTS[1:]))
+        code, raw = self.text(VISITOR, "post", "--retry", "--json")
+        refused = json.loads(raw)
+        self.assertEqual((code, refused["outcome"]), (board.EXIT_UNKNOWN, "uncertain"))
+        self.assertIn("403", refused["message"])
+        self.assertNotIn("Nothing was recorded", refused["message"])
+        self.assertEqual(self.stored_state(VISITOR)["pending"]["status"], "uncertain")
+        self.restart(self.visibility)
+        receipt = self.run_json(VISITOR, "post", "--retry")
+        self.assertEqual((receipt["outcome"], receipt["message_id"]), ("recorded", shown["message_id"]))
+        self.assertIsNone(self.stored_state(VISITOR)["pending"])
+        self.assertEqual(len(self.transport.posts()), 4)
+        self.assertEqual(len(set(self.transport.posts())), 1)
+        self.assertEqual(texts(self.run_json(WRITER, "new")), [])
+
     def test_unknown_outcome_keeps_the_draft_until_retry_or_discard(self) -> None:
         arguments = ["post", "--all", "--text", "uncertain one"]
         shown = self.run_json(VISITOR, *arguments)
@@ -596,7 +618,7 @@ class PostingTests(BoardCase):
         self.assertEqual({json.loads(body)["id"] for body in self.transport.posts()}, {shown["message_id"]})
         self.assertEqual(self.run_json(VISITOR, "post", "--discard")["outcome"], "discarded")
 
-    def test_unusable_answers_leave_the_outcome_unknown_and_refusals_are_final(self) -> None:
+    def test_only_first_attempt_refusal_is_final(self) -> None:
         class Answering(Recording):
             answers: list[tuple[int, bytes]] = []
             reads_fail = False
@@ -630,7 +652,18 @@ class PostingTests(BoardCase):
         self.assertEqual((unread["outcome"], unread["new_id_chosen"]), ("conflict", False))
         self.assertIn("could not be read to check (host_unreachable)", unread["message"])
         transport.answers = [(422, b'{"code": "invalid_record"}')]
-        final = self.run_json(VISITOR, "post", "--retry")
+        retry = self.run_json(VISITOR, "post", "--retry")
+        self.assertEqual((retry["outcome"], retry["code"]), ("uncertain", "invalid_record"))
+        self.assertEqual(self.stored_state(VISITOR)["pending"]["status"], "uncertain")
+        self.assertEqual({json.loads(body)["id"] for body in transport.posts()}, {shown["message_id"]})
+        self.assertEqual(len(set(transport.posts())), 1)
+
+        self.run_json(VISITOR, "post", "--discard")
+        transport.reads_fail = False
+        transport.calls.clear()
+        shown = self.run_json(VISITOR, *arguments)
+        transport.answers = [(422, b'{"code": "invalid_record"}')]
+        final = self.run_json(VISITOR, *arguments, "--confirm", str(shown["confirm"]))
         self.assertEqual((final["outcome"], final["code"]), ("refused", "invalid_record"))
         self.assertIn("Nothing was recorded.", final["message"])
         self.assertIsNone(self.stored_state(VISITOR)["pending"])
@@ -690,6 +723,20 @@ class PostingTests(BoardCase):
         rooms = self.run_json(VISITOR, "rooms")
         self.assertFalse(rooms["roster_known"])
         self.assertIn("lists no other members", self.text(VISITOR, "rooms")[1])
+
+    def test_changed_basis_after_an_unanswered_attempt_keeps_the_post(self) -> None:
+        self.post(WRITER, "--all", "--text", "before")
+        self.assertEqual(self.run_json(VISITOR, "new")["count"], 1)
+        arguments = ["post", "--all", "--text", "conditional", "--if-unchanged"]
+        shown = self.run_json(VISITOR, *arguments)
+        self.post(WRITER, "--all", "--text", "intervening change")
+        self.transport.drop_before_send = 1
+        result = self.run_json(VISITOR, *arguments, "--confirm", str(shown["confirm"]))
+        self.assertEqual((result["outcome"], result["attempts"], result["code"]), ("uncertain", 2, "basis_changed"))
+        self.assertIn("412", result["message"])
+        self.assertEqual(self.stored_state(VISITOR)["pending"]["status"], "uncertain")
+        self.assertEqual(self.transport.posts()[-1], self.transport.posts()[-2])
+        self.assertEqual(texts(self.run_json(WRITER, "new")), [])
 
     def test_conditional_post_records_only_when_nothing_changed(self) -> None:
         self.post(WRITER, "--all", "--text", "before")

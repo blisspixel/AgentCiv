@@ -3500,7 +3500,16 @@ def send_pending(session: Session) -> JsonObject:
         return result
     if status == 409 and code == "id_conflict":
         return _conflict(session, pending, result)
-    if status in (410, 412) and headers is not None:
+    stale_view = status in (410, 412) and headers is not None
+    refused = status in (400, 401, 403, 413, 415, 422)
+    if before == "uncertain" and (refused or stale_view):
+        result.update({"code": code, "next": _uncertain_next_steps(), "message": (
+            f"The host refused this retry (HTTP {status}). The earlier post may already be recorded. "
+            "Check for the original receipt. Use post --retry to send the same id and bytes again. "
+            "Do not write it as a new post."
+        )})
+        return result
+    if stale_view:
         state.pending = None
         state.save()
         result.update({"outcome": "not_recorded", "code": code, "message": (
@@ -3510,7 +3519,7 @@ def send_pending(session: Session) -> JsonObject:
             "Read the board again, then decide again."
         )})
         return result
-    if status in (400, 401, 403, 413, 415, 422):
+    if refused:
         state.pending = None
         state.save()
         message = {
