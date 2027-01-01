@@ -705,6 +705,38 @@ class BuiltSnapshotAndHttpParityTests(unittest.TestCase):
         self.assertEqual(basis("persists zzunmatched99 zzunmatched99"),
                          {"kind": "some_terms", "missing_terms": ["zzunmatched99"]})
 
+    def test_require_all_terms_filters_before_ranking_and_paging(self) -> None:
+        def strict(query: str, **kwargs: object) -> dict[str, Any]:
+            return self._tool("search_catalog", {
+                "kind": "question", "query": query, "require_all_terms": True, **kwargs,
+            })
+
+        for query in ("AI treaties", "Q11 cognition", "NIST AI 100-1", "continuity 記憶"):
+            with self.subTest(query=query):
+                result = strict(query)
+                self.assertTrue(result["require_all_terms"])
+                self.assertEqual(result["matches"], [])
+                self.assertEqual(result["total_matches"], 0)
+                self.assertIsNone(result["next_cursor"])
+                self.assertIn("snapshot", result["negative_search_scope"])
+
+        first = strict("math", limit=1)
+        self.assertEqual(first["total_matches"], 2)
+        self.assertEqual(first["next_cursor"], "1")
+        second = strict("math", limit=1, cursor=first["next_cursor"])
+        self.assertIsNone(second["next_cursor"])
+        self.assertEqual(
+            first["matches"] + second["matches"],
+            strict("mathematics")["matches"],
+        )
+        match = strict("persists continuity")["matches"][0]
+        self.assertEqual(match["match_basis"], {"kind": "all_terms", "missing_terms": []})
+        self.assertEqual(strict("Q08")["status"], "clarification_required")
+        self.assertEqual(strict("methods:Q08")["total_matches"], 1)
+        self.assertEqual(strict("methods:Q08", lens="aciv:lens:governance-and-law")["total_matches"], 0)
+        self.assertEqual(strict("arXiv:2509.07961v1", kind="source")["total_matches"], 0)
+        self.assertEqual(strict("arXiv:2509.07961v2", kind="source")["total_matches"], 1)
+
     def test_exact_editions_separate_revision_history_from_current_text(self) -> None:
         slug = "what-survives-a-withdrawn-record"
         dossier = self._tool("lookup_record", {"id": slug})
@@ -945,6 +977,46 @@ class McpResearchReaderTests(unittest.TestCase):
         parsed: object = json.loads(raw)
         assert isinstance(parsed, dict)
         return parsed
+
+    def test_search_term_budget_and_strict_parameter(self) -> None:
+        tools = self._call({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
+        search = next(tool for tool in tools if tool["name"] == "search_catalog")
+        option = search["inputSchema"]["properties"]["require_all_terms"]
+        self.assertEqual(option["type"], "boolean")
+        self.assertIs(option["default"], False)
+
+        def call(**arguments: object) -> dict[str, Any]:
+            return self._call({
+                "jsonrpc": "2.0", "method": "tools/call", "id": 2,
+                "params": {"name": "search_catalog", "arguments": arguments},
+            })
+
+        invalid: tuple[object, ...] = (1, "true", None, [], {})
+        for value in invalid:
+            with self.subTest(value=value):
+                self.assertEqual(call(query="example", require_all_terms=value)["error"]["code"], -32602)
+        for term in ("test", "記憶"):
+            with self.subTest(term=term):
+                self.assertIn("result", call(query="-".join([term] * 16)))
+                self.assertEqual(call(query="-".join([term] * 17))["error"]["code"], -32602)
+        self.assertEqual(call(query="?!")["error"]["code"], -32602)
+
+    def test_multilingual_terms_in_reviewed_perspectives(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_snapshot(root, include_questions=True)
+            path = root / "research-questions.json"
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            doc["questions"][0]["perspectives"][0]["strongest_counterargument"] = "Mémoire, 記憶."
+            path.write_text(json.dumps(doc), encoding="utf-8")
+            snapshot = reader.CatalogSnapshot.load(root)
+            for query, expected in (("記憶 MÉMOIRE", 1), ("記憶 memoria", 0), ("u8a18", 0)):
+                with self.subTest(query=query):
+                    result = snapshot.search_catalog(
+                        query, kind="question", lens=None, limit=1, cursor=None,
+                        as_of=date(2026, 12, 27), stale_after_days=90, require_all_terms=True,
+                    )
+                    self.assertEqual(result["total_matches"], expected)
 
     def test_search_preserves_standalone_edition_numbers(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
