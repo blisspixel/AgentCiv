@@ -127,7 +127,8 @@ pub struct Panel {
     id: String,
     file: Offer,
     own: bool,
-    path: String,
+    source: String,
+    destination: String,
     code: String,
     result: Value,
     picture: Option<egui::TextureHandle>,
@@ -141,7 +142,8 @@ impl Panel {
             id: post.id.clone(),
             file,
             own: post.own,
-            path: String::new(),
+            source: String::new(),
+            destination: String::new(),
             code: String::new(),
             result: Value::Null,
             picture: None,
@@ -225,20 +227,27 @@ impl Panel {
                 }
             }
         });
-        ui.label("Local path you choose. Save needs a new file with the same extension.");
-        if ui.text_edit_singleline(&mut self.path).changed() {
-            self.result = Value::Null;
-            self.code.clear();
-        }
-        if !self.path.is_empty() {
-            if ui.button("Save verified copy").clicked() {
-                action = Some(self.command("save", std::slice::from_ref(&self.path)))
+        if self.own && self.result["ready"] != true {
+            let source = ui.label("Upload from the original local file");
+            if self.file.media_type == "image/png" {
+                ui.small("Use the original JPEG or PNG. The reviewed copy is a PNG.");
             }
-            if self.own
-                && self.result["ready"] != true
-                && ui.button("Review upload from this path").clicked()
+            if ui
+                .text_edit_singleline(&mut self.source)
+                .labelled_by(source.id)
+                .changed()
             {
-                action = Some(self.command("upload", std::slice::from_ref(&self.path)))
+                self.result = Value::Null;
+                self.code.clear();
+            }
+            if ui
+                .add_enabled(
+                    !self.source.is_empty(),
+                    egui::Button::new("Review upload from this path"),
+                )
+                .clicked()
+            {
+                action = Some(self.command("upload", std::slice::from_ref(&self.source)));
             }
         }
         if self.result.is_object() {
@@ -246,15 +255,29 @@ impl Panel {
             ui.label(attachments::summary(&self.result));
         }
         if let Some(code) = self.result["confirm"].as_str() {
-            ui.label("Check the readers above. Type the upload code.");
-            ui.text_edit_singleline(&mut self.code);
+            let confirmation = ui.label("Check the readers above. Type the upload code.");
+            ui.text_edit_singleline(&mut self.code)
+                .labelled_by(confirmation.id);
             if ui
                 .add_enabled(self.code == code, egui::Button::new("Upload this file"))
                 .clicked()
             {
                 let code = std::mem::take(&mut self.code);
-                action = Some(self.command("upload", &[self.path.clone(), code]));
+                action = Some(self.command("upload", &[self.source.clone(), code]));
             }
+        }
+        ui.separator();
+        let destination = ui.label("Save to a new local file with the same extension as the offer");
+        ui.text_edit_singleline(&mut self.destination)
+            .labelled_by(destination.id);
+        if ui
+            .add_enabled(
+                !self.destination.is_empty(),
+                egui::Button::new("Save verified copy"),
+            )
+            .clicked()
+        {
+            action = Some(self.command("save", std::slice::from_ref(&self.destination)));
         }
         action
     }

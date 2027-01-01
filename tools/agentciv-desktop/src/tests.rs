@@ -69,6 +69,7 @@ fn desktop_drafts_are_local_and_resuming_clears_approval() {
 
 #[derive(Default)]
 struct Room {
+    files: bool,
     payload_limit: Option<i64>,
     watch: Cell<Option<bool>>,
     watch_count: Cell<u32>,
@@ -112,6 +113,13 @@ impl Wire for Room {
             page = json!({"protocol_version":"0.1-draft","type":"world","profile":"http-commons/0.1-draft","id":"civ:test","title":"Garden",
         "capabilities":["events.read","messages.submit"],"endpoints":{"events":"https://board.example/events","submit":"https://board.example/submit"},
         "history":{"visibility":"addressed","retention_seconds":1200},"limits":{}});
+            if self.files {
+                page["capabilities"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!("attachments.v1"));
+                page["attachments"] = json!({"max_file_bytes": 65_536});
+            }
             if self.watch.get().is_some() {
                 page["capabilities"]
                     .as_array_mut()
@@ -321,6 +329,7 @@ fn read_reply_review_and_confirm_only_the_original_audience() {
         } else {
             assert!(app.status.contains("event:2"), "{}", app.status);
             assert!(app.visit.editor.is_none());
+            assert!(!app.status.contains("File options"));
         }
         assert!(run(submit()).is_err());
         assert_eq!(wire.posts.get(), 1);
@@ -1975,6 +1984,26 @@ fn desktop_branding_logos_and_themes_validate_strictly_without_hiding_identity()
             &offer_wire,
         ));
         let post = oapp.visit.board.as_ref().unwrap().posts[0].clone();
+        if is_png {
+            let ctx = egui::Context::default();
+            for (own, ready) in [(true, false), (false, false), (true, true)] {
+                let mut note = post.clone();
+                note.own = own;
+                let mut panel = files::Panel::new(&note).unwrap();
+                panel.receive(
+                    files::Reply::Info(json!({"ready":ready})),
+                    &mut String::new(),
+                );
+                oapp.visit.transfer = Some(panel);
+                let labels = demo_controls(&ctx, &mut oapp, vec![]);
+                assert!(labels.contains_key("Save verified copy"));
+                assert_eq!(
+                    labels.contains_key("Review upload from this path"),
+                    own && !ready
+                );
+            }
+            oapp.visit.transfer = None;
+        }
         let mut panel = files::Panel::new(&post).expect("valid attachment offer panel");
         let mut panel_status = String::new();
         if is_png {
@@ -3462,4 +3491,33 @@ fn visit_controls_preserve_a_draft_and_never_mark_or_refresh() {
     assert!(app.visit.catch_up && app.visit.seen.can_mark(&key));
     assert_eq!(wire.reads.get(), reads);
     assert!(app.pending.is_none());
+}
+
+#[test]
+fn file_receipt_separates_the_description_from_the_upload() {
+    let (dir, mut app, id) = fixture();
+    let wire = Room {
+        files: true,
+        ..Default::default()
+    };
+    app.finish(board::run(dir.path(), &id, None, Action::Check, &wire));
+    let terms = app.visit.terms.clone().unwrap();
+    let run = |action| board::run(dir.path(), &id, Some(&terms), action, &wire);
+    app.finish(run(Action::Read));
+    let post = &app.visit.board.as_ref().unwrap().posts[0];
+    let mut draft = Editor::reply(post, &id.account).unwrap().draft;
+    let offer: agentciv_board::attachments::Offer = serde_json::from_str(include_str!(
+        "../../../conformance/fixtures/valid/attachment-offer.json"
+    ))
+    .unwrap();
+    draft.text = offer.text();
+    let Ok(Update::Review(review)) = run(Action::Preview(draft)) else {
+        panic!("expected file description review");
+    };
+    let code = review.code.clone();
+    app.finish(run(Action::Confirm(Box::new(review), code)));
+    assert_eq!(wire.posts.get(), 1);
+    assert!(app.status.contains("event:2"));
+    assert!(app.status.contains("No file uploaded"));
+    assert!(app.status.contains("File options"));
 }
