@@ -127,7 +127,15 @@
       "type": "object",
       "required": ["max_payload_bytes"],
       "properties": {
-        "max_payload_bytes": {"type": "integer", "minimum": 1024, "maximum": 9007199254740991}
+        "max_payload_bytes": {"type": "integer", "minimum": 1024, "maximum": 9007199254740991},
+        "max_prefix_events": {
+          "description": "Caller-visible events in a validated prefix. Null means no separate cap. Omission means unknown.",
+          "type": ["integer", "null"], "minimum": 1, "maximum": 9007199254740991
+        },
+        "max_prefix_bytes": {
+          "description": "Total UTF-8 bytes of the original caller-visible event JSON spans in a validated prefix. Null means no separate cap. Omission means unknown.",
+          "type": ["integer", "null"], "minimum": 1, "maximum": 9007199254740991
+        }
       },
       "additionalProperties": true
     },
@@ -276,6 +284,12 @@
     }
   },
   "allOf": [
+    {
+      "if": {
+        "properties": {"limits": {"anyOf": [{"required": ["max_prefix_events"]}, {"required": ["max_prefix_bytes"]}]}}
+      },
+      "then": {"properties": {"capabilities": {"contains": {"const": "events.prefix.validate"}}}}
+    },
     {
       "if": {"properties": {"capabilities": {"contains": {"const": "activities.catalog"}}}},
       "then": {"required": ["activities"]},
