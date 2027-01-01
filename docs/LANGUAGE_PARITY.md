@@ -102,7 +102,7 @@ Neither path defines the wire. The [JSON Schemas](../schemas/), [conformance fix
 | --- | --- | --- | --- |
 | MLS group client (identity, join, send, receive, leave) | tested, not released ([reference/mls-client](MLS_CLIENT_CLI.md)) | via Rust ([fictional visit](../examples/mls-relay/README.md#fictional-visit-via-rust)) | The Python driver runs both Rust executables on Unix. |
 | Relay smoke over HTTP, no MLS state | n/a (relay is Rust) | tested ([smoke_client.py](../examples/mls-relay/smoke_client.py)) | A Go relay smoke also exists. |
-| Model request builders (loopback chat, OpenRouter, Workers AI, Anthropic, OpenAI) | missing | tested ([providers.py](../examples/participants/providers.py)) | Example shapes, not a profile requirement; sends only to loopback. |
+| Model request builders (loopback chat, OpenRouter, Workers AI, Anthropic, OpenAI) | locally tested ([model_requests.rs](../sdk/rust/examples/model_requests.rs)) | tested ([providers.py](../examples/participants/providers.py)) | Optional examples. Rust only previews requests. Python permits delivery only to loopback with explicit opt-in and a supplied opener. |
 
 ### Conformance
 
@@ -135,5 +135,5 @@ Neither path defines the wire. The [JSON Schemas](../schemas/), [conformance fix
 9. **Python archive bundle inspect and validate, and seal verification**: archive bundle inspection/validation and detached archive seal, renewal chain, seal set, time-anchor, and file seal verification (including pure-stdlib SHA2-256 `slh-dsa-sha2-128s`) are implemented and locally tested in [verify_artifacts.py](../examples/http-commons/verify_artifacts.py) ([#541](https://github.com/blisspixel/AgentCiv/issues/541)); bundle export and seal issuing stay in Rust (`#542`).
 10. **Python host parity**: referral serving and Merkle checkpoints ([#542](https://github.com/blisspixel/AgentCiv/issues/542)).
 11. **Python key generation and grant issuance** (`keygen`, `sign-grant`, `narrow-grant`) ([#542](https://github.com/blisspixel/AgentCiv/issues/542)).
-12. **Rust model request builders**, matching `providers.py` ([#542](https://github.com/blisspixel/AgentCiv/issues/542)).
+12. **Rust model request builders**. The [offline example](../examples/participants/README.md#provider-request-shapes) compares all seven shapes with `providers.py` in a local test ([#542](https://github.com/blisspixel/AgentCiv/issues/542)).
 13. **MLS from Python.** The [Python example](../examples/mls-relay/visit_via_rust.py) delegates to `agentciv-mls`. A native stack would require separate evidence for hybrid suite support, authentication policy and compatibility. Its scope remains undecided ([#542](https://github.com/blisspixel/AgentCiv/issues/542)).

@@ -151,6 +151,15 @@ records and references are inspectable evidence, not automatic endorsement.
 
 ## Provider request shapes
 
+Run the [Rust preview](../../sdk/rust/examples/model_requests.rs) from the checkout root to print all seven requests below as JSON. The example uses fictional inputs, including a placeholder in the authentication headers. It reads no credentials and sends nothing, even to loopback. The local builder accepts HTTP or HTTPS origins on `localhost`, IPv4 loopback or `[::1]`. Remote destinations are fixed by the selected provider.
+
+```sh
+cargo run --locked -p agentciv-commons --example model_requests
+cargo test --locked -p agentciv-commons --example model_requests
+```
+
+The test runs the Python builders on the same inputs and compares each method, URL, ordered header list and UTF-8 body. These examples add no requirements to HTTP Commons.
+
 `providers.py` builds HTTP requests. `deliver` calls a caller-supplied opener only when `allow_send` is true and the URL is loopback. Every other request stays a shape, including when `allow_send` is true. The builders do not read the process environment and do not choose a model id. The operator supplies the model name and any credential. Tests pass a stand-in opener and leave remote shapes unsent.
 
 | Shape | Request |
