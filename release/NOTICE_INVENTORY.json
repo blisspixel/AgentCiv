@@ -1,9 +1,9 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "7e4eee6c47e179ab68b8bdfdf20b1637ef100397f178f47977ace54263bc8bf9",
+  "source_lock_sha256": "bccf0d9babb2860bc2910cd0a3a78214484b417ba107896144466848428733dd",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
-  "notices_sha256": "5ed08bd20f342b1bd0576f71bdeb4a7278a561b14d835b0bc868d2e9a08323a3",
+  "notices_sha256": "5849599515cd537d2b659721d594a30732540cf553c58e7d2ba48bc07f198500",
   "scope": "All 752 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host, and a Unicode confusables.txt data subset embedded in agentciv-board (non_crate_sources). Project MIT does not relicense third-party components.",
   "source_method": {
     "full_metadata_command": "cargo metadata --offline --locked --format-version 1",
@@ -9690,7 +9690,7 @@
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
-      "included_in_native_windows_metadata": false,
+      "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
     },
@@ -33598,21 +33598,21 @@
     },
     {
       "name": "zbus",
-      "version": "6.11.0",
+      "version": "6.12.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "8be2b504253f0d71dd7b6ac3c8e192b8074715b8a1ab368be6701223a8f35788",
+      "registry_archive_sha256": "fd203c4e2f4b1ab4d0f23aa334d6efccbddb6d2b749602c57cf8a851a8fdc28f",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "ba9c683a1f72ac8619a1b44d1969c5adcb25cb9c0ca9899287ea741fefbd11d3"
+        "sha256": "8b48db2368ae8706ec37850ec09c5dc8b3827b57b6e5ff3d1acaf8feb26bcfed"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad",
-          "byte_offset": 25723576,
+          "byte_offset": 25867162,
           "byte_length": 1080,
           "kind": "license_text"
         }
@@ -33624,21 +33624,21 @@
     },
     {
       "name": "zbus_macros",
-      "version": "6.11.0",
+      "version": "6.12.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "18e51f77d7cf7051b9b5857d3e9b96f441b6465aa7b32c50010ee87b67b9b404",
+      "registry_archive_sha256": "bb4adef236520c0d218d9fa3bb383b48298a1b7e4985adca4c1645abf30065c5",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "21c2d72ce6e3d54134646d06ead99fc22fef80b5fc744374d6d3d0c5400eb875"
+        "sha256": "db26fd057120126efe66abba2b9da0137f05aa9df12c64841c919693c26c1f77"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad",
-          "byte_offset": 25724699,
+          "byte_offset": 25868285,
           "byte_length": 1080,
           "kind": "license_text"
         }
@@ -33650,21 +33650,21 @@
     },
     {
       "name": "zbus_utils",
-      "version": "6.2.1",
+      "version": "6.3.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "a7e8e49bed430910cae6500b5908ba2ed2cecdcf7a1a545a28cf0b7b31bc7434",
+      "registry_archive_sha256": "3cdf7a966acbc1cdf6692f6c11bab4d3a014a0048f5c7bdd35cfe31a2be7c7b4",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "50860dea7d22a15bad96a619abeb85c4f7199581ca8ce91c87d47f5d77604f08"
+        "sha256": "59f51a540e17db4e7cf7ac95c397435c82ab7b4f96e9efe8b6292d393b18b823"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad",
-          "byte_offset": 25725820,
+          "byte_offset": 25869406,
           "byte_length": 1080,
           "kind": "license_text"
         }
@@ -34185,21 +34185,21 @@
     },
     {
       "name": "zgvariant",
-      "version": "2.0.0",
+      "version": "2.1.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "5576e785f58266b3c26ef3b35d5914991981226733376d8ce34d185c0fccb240",
+      "registry_archive_sha256": "1dd2b698bea4c6217c505a57ec23de2e70d962a5a86e4cb1350c0a4d415a8150",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "d868f1b948441c428247437ce7d873d1388f482c443f2a4b447d305338332906"
+        "sha256": "56c08730f5e6d099d4b5f3e4da09847b7120919b843164464c4de59e10b3d27a"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "8ff2b8d1240c1bb6a0cf00b6e2acbd2bd530f4874c6b101c8b68c7d0d4c22660",
-          "byte_offset": 21832092,
+          "byte_offset": 25870526,
           "byte_length": 1085,
           "kind": "license_text"
         }
@@ -34211,21 +34211,21 @@
     },
     {
       "name": "zgvariant_derive",
-      "version": "2.0.0",
+      "version": "2.1.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "bd6ca94bb7097734710aa30f08cc9979045b220e743ca3a5d6cda1bed58396e9",
+      "registry_archive_sha256": "df55932184f645d5ae17102286d2a5bd5716388d5e91d836eae92faacbd1214c",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "7c64af06206653cdac35513fd1c162946a58fd3a84a82614344bde7c73bb4bad"
+        "sha256": "39d736adfef6ed67200532038d52fbee6e64e5374ba276da43e7f30344ef8dfd"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "8ff2b8d1240c1bb6a0cf00b6e2acbd2bd530f4874c6b101c8b68c7d0d4c22660",
-          "byte_offset": 21833224,
+          "byte_offset": 25871658,
           "byte_length": 1085,
           "kind": "license_text"
         }
@@ -42311,6 +42311,74 @@
     "retained_superseded_sections": [],
     "packages_without_selected_notice_files": [],
     "native_windows_membership_changed": [],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "automated_refresh_2026_12_31_5": {
+    "refreshed": "2026-12-31",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "7e4eee6c47e179ab68b8bdfdf20b1637ef100397f178f47977ace54263bc8bf9",
+    "current_lock_sha256": "bccf0d9babb2860bc2910cd0a3a78214484b417ba107896144466848428733dd",
+    "previous_notices_sha256": "5ed08bd20f342b1bd0576f71bdeb4a7278a561b14d835b0bc868d2e9a08323a3",
+    "previous_notices_bytes": 25867127,
+    "current_notices_bytes": 25872744,
+    "new_or_updated_packages": [
+      "zbus:6.12.0",
+      "zbus_macros:6.12.0",
+      "zbus_utils:6.3.0",
+      "zgvariant:2.1.0",
+      "zgvariant_derive:2.1.0"
+    ],
+    "removed_or_superseded_packages": [
+      "zbus:6.11.0",
+      "zbus_macros:6.11.0",
+      "zbus_utils:6.2.1",
+      "zgvariant:2.0.0",
+      "zgvariant_derive:2.0.0"
+    ],
+    "retained_superseded_sections": [
+      {
+        "package": "zbus:6.11.0",
+        "filename": "LICENSE",
+        "byte_offset": 25723576,
+        "byte_length": 1080,
+        "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
+      },
+      {
+        "package": "zbus_macros:6.11.0",
+        "filename": "LICENSE",
+        "byte_offset": 25724699,
+        "byte_length": 1080,
+        "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
+      },
+      {
+        "package": "zbus_utils:6.2.1",
+        "filename": "LICENSE",
+        "byte_offset": 25725820,
+        "byte_length": 1080,
+        "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
+      },
+      {
+        "package": "zgvariant:2.0.0",
+        "filename": "LICENSE",
+        "byte_offset": 21832092,
+        "byte_length": 1085,
+        "sha256": "8ff2b8d1240c1bb6a0cf00b6e2acbd2bd530f4874c6b101c8b68c7d0d4c22660"
+      },
+      {
+        "package": "zgvariant_derive:2.0.0",
+        "filename": "LICENSE",
+        "byte_offset": 21833224,
+        "byte_length": 1085,
+        "sha256": "8ff2b8d1240c1bb6a0cf00b6e2acbd2bd530f4874c6b101c8b68c7d0d4c22660"
+      }
+    ],
+    "packages_without_selected_notice_files": [],
+    "native_windows_membership_changed": [
+      "getrandom:0.3.4"
+    ],
     "compiler_change": null,
     "cbom_library_moves": [],
     "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
