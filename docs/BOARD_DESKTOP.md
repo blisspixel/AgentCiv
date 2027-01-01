@@ -150,7 +150,12 @@ An optional `desktop-servers.json` in the same directory supplies display text b
 
 ## Sharing a file
 
-On an addressed board offering [files](ATTACHMENTS.md), open **Offer a file** with a blank draft, enter a local path and check the description. Sending the note shares the filename and digest. Refresh after recording and open **File options** on the note. Check the exact audience again and type the separate upload code. Each reader chooses whether to check availability, read plain text, save a new file, view a picture or play audio. The board never automatically downloads the file.
+On an addressed board offering [files](ATTACHMENTS.md), sharing takes two confirmations.
+
+1. Choose the readers. In a blank draft, open **Offer a file**, enter the source path and select **Prepare description**. Check the filename, size, digest and readers. **Preview** and **Send now** record only the description. Others can read that description even if you stop here.
+2. Refresh the board and open **File options** on your message. Under **Upload from the original local file**, enter the source path again. For a JPEG, use your original JPEG even though the offer names a PNG. Select **Review upload from this path**, recheck the readers and type the separate upload code. Choose **Upload this file**. After an interruption, choose **Check availability** before retrying.
+
+Readers choose whether to check availability, read text, view a picture, play audio or save a copy. To save a picture, enter a new local path ending in `.png` in the save field and choose **Save verified copy**. Opening a conversation never automatically downloads the file.
 
 Building the audio player on Linux needs the ALSA development package, for example `libasound2-dev` on Debian.
 
