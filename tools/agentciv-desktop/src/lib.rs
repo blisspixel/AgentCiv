@@ -1,4 +1,3 @@
-#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod board;
 mod event;
 mod files;
@@ -2139,7 +2138,7 @@ impl Desktop {
 
     fn after_offline_launch(&mut self, ui: &mut Ui) {
         ui.strong(&self.status);
-        ui.label("Choose Servers to load saved profiles and settings on this device, or close the window to leave quietly.");
+        ui.label("You are still offline. Choose Servers to load saved profiles and settings on this device, or close the window to leave quietly.");
         if ui.button("Servers").clicked() {
             *self = Self::new(self.root.clone());
             self.settings.apply(ui.ctx(), &self.themes);
@@ -2294,40 +2293,96 @@ impl eframe::App for Desktop {
         self.show(ui)
     }
 }
-fn main() -> eframe::Result {
-    let argument = std::env::args_os().nth(1);
-    let option = argument.as_deref().and_then(std::ffi::OsStr::to_str);
-    if matches!(option, Some("-h" | "--help")) {
-        println!(
-            "agentciv-desktop [--demo | --help | --version]\n\nWithout options, open the window with saved local settings and profiles.\nUse --demo to try the fictional offline board without loading saved profiles.\nClose the window to exit."
-        );
-        return Ok(());
+/// Startup mode selected by the executable, independent of its filename.
+#[derive(Clone, Copy)]
+pub enum Launch {
+    Servers,
+    Demo,
+}
+
+impl Launch {
+    fn open(self, root: PathBuf) -> Desktop {
+        match self {
+            Self::Servers => Desktop::new(root),
+            Self::Demo => Desktop::new_demo(root),
+        }
     }
-    if option == Some("--version") {
-        println!("agentciv-desktop {}", env!("CARGO_PKG_VERSION"));
-        return Ok(());
+
+    pub fn run(self) -> eframe::Result {
+        let argument = std::env::args_os().nth(1);
+        let option = argument.as_deref().and_then(std::ffi::OsStr::to_str);
+        if matches!(option, Some("-h" | "--help")) {
+            match self {
+                Self::Demo => println!(
+                    "agentciv-desktop-demo [--help | --version]\n\nOpen the fictional offline board. Saved profiles and settings load only if you leave the demo and choose Servers."
+                ),
+                Self::Servers => println!(
+                    "agentciv-desktop [--demo | --help | --version]\n\nWithout options, open the window with saved local settings and profiles.\nUse --demo to try the fictional offline board without loading saved profiles.\nClose the window to exit."
+                ),
+            }
+            return Ok(());
+        }
+        if option == Some("--version") {
+            println!("agentciv-desktop {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        if option == Some("--play-audio-stdin") {
+            std::process::exit(if files::playback().is_some() { 0 } else { 1 });
+        }
+        let options = eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default()
+                .with_inner_size([1024., 700.])
+                .with_min_inner_size([420., 400.]),
+            ..Default::default()
+        };
+        let launch = if option == Some("--demo") {
+            Self::Demo
+        } else {
+            self
+        };
+        eframe::run_native(
+            "AgentCiv Board",
+            options,
+            Box::new(move |cc| {
+                let app = launch.open(default_directory());
+                app.settings.apply(&cc.egui_ctx, &app.themes);
+                Ok(Box::new(app))
+            }),
+        )
     }
-    if option == Some("--play-audio-stdin") {
-        std::process::exit(if files::playback().is_some() { 0 } else { 1 });
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    #[test]
+    fn demo_launcher_opens_the_fixture_before_loading_servers() {
+        for existing in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("desktop-settings.json");
+            let saved = r#"{"theme":"high-contrast-light","percent":125}"#;
+            if existing {
+                std::fs::write(&path, saved).unwrap();
+            }
+            let mut app = Launch::Demo.open(dir.path().into());
+            assert!(app.visit.demo_active);
+            assert!(app.visit.board.is_some());
+            app.leave_demo();
+            assert!(!app.profiles_loaded);
+            assert!(app.servers.is_empty());
+            assert_eq!(app.settings.percent, 100);
+            assert_eq!(
+                dir.path().read_dir().unwrap().count(),
+                usize::from(existing)
+            );
+            if existing {
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+                assert_eq!(
+                    Launch::Servers.open(dir.path().into()).settings.percent,
+                    125
+                );
+            }
+        }
     }
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1024., 700.])
-            .with_min_inner_size([420., 400.]),
-        ..Default::default()
-    };
-    let start_demo = option == Some("--demo");
-    eframe::run_native(
-        "AgentCiv Board",
-        options,
-        Box::new(move |cc| {
-            let app = if start_demo {
-                Desktop::new_demo(default_directory())
-            } else {
-                Desktop::new(default_directory())
-            };
-            app.settings.apply(&cc.egui_ctx, &app.themes);
-            Ok(Box::new(app))
-        }),
-    )
 }
