@@ -573,6 +573,56 @@ class PostingTests(BoardCase):
         self.assertIn("no pending post", str(self.run_json(VISITOR, "post", "--discard")["message"]))
         self.assertEqual(self.run_json(WRITER, "new")["count"], 0)
 
+    def test_receipt_log_survives_restart_and_identifies_conflict_without_a_read(self) -> None:
+        arguments = ["post", "--all", "--text", "original draft"]
+        shown = self.run_json(VISITOR, *arguments)
+        pending = self.stored_state(VISITOR)["pending"]
+        assert isinstance(pending, dict)
+        done = self.run_json(VISITOR, *arguments, "--confirm", str(shown["confirm"]))
+        entry = {key: done[key] for key in ("message_id", "event_id", "sequence")}
+        state = self.stored_state(VISITOR)
+        self.assertEqual(state["receipts"], [entry])
+        self.run_json(WRITER, "new")
+        self.assertNotIn("receipts", self.stored_state(WRITER))
+
+        # Recreate a faulty retry with different bytes and the same message id.
+        pending.update(status="uncertain", request_utf8=str(pending["request_utf8"]).replace("original draft", "changed"))
+        state["pending"] = pending
+        self.state_file(VISITOR).write_text(json.dumps(state), encoding="ascii")
+        self.restart(self.visibility, grants=((VISITOR, False, True), *GRANTS[1:]))
+        conflict = self.run_json(VISITOR, "post", "--retry")
+        self.assertEqual(conflict["outcome"], "conflict")
+        self.assertEqual(conflict["earlier_receipt"], entry)
+        self.assertIn("could not be read", conflict["message"])
+        self.assertIn("Earlier local receipt", conflict["message"])
+        self.assertFalse(conflict["new_id_chosen"])
+        self.assertEqual(self.stored_state(VISITOR)["receipts"], [entry])
+        self.restart(self.visibility)
+        code, out = self.text(VISITOR, "post", "--retry")
+        self.assertEqual(code, 1)
+        self.assertIn("Earlier local receipt", flat(out))
+        self.assertIn(str(done["event_id"]), flat(out))
+
+    def test_local_receipt_limit_and_malformed_state(self) -> None:
+        first = self.post(VISITOR, "--all", "--text", "first")
+        state = self.stored_state(VISITOR)
+        entries = [{"message_id": f"message:{i}", "event_id": f"event:{i}", "sequence": i} for i in range(32)]
+        state["receipts"] = entries
+        path = self.state_file(VISITOR)
+        path.write_text(json.dumps(state), encoding="ascii")
+        last = self.post(VISITOR, "--all", "--text", "last")
+        self.assertNotEqual(first["event_id"], last["event_id"])
+        self.assertEqual(self.stored_state(VISITOR)["receipts"], [
+            *entries[1:], {key: last[key] for key in ("message_id", "event_id", "sequence")},
+        ])
+        for broken in (None, [None], entries * 2, [dict(entries[0], sequence=True)],
+                       [dict(entries[0], event_id="x" * 1025)], [dict(entries[0], body="extra")],
+                       [dict(entries[0], message_id="x\ny")]):
+            state["receipts"] = broken
+            path.write_text(json.dumps(state), encoding="ascii")
+            self.assertEqual(self.run_json(VISITOR, "new")["code"], "invalid_state")
+        self.assertEqual(len(self.transport.posts()), 2)
+
     def test_id_conflict_never_picks_a_new_id_and_reports_the_earlier_attempt(self) -> None:
         arguments = ["post", "--all", "--text", "the original"]
         shown = self.run_json(VISITOR, *arguments)

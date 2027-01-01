@@ -1075,6 +1075,19 @@ def _owner_only(path: Path, directory: bool) -> str:
     return "owner_only"
 
 
+MAX_RECEIPTS = 32
+
+
+def _local_receipt(value: object) -> bool:
+    if not isinstance(value, dict) or set(value) != {"message_id", "event_id", "sequence"}:
+        return False
+    sequence = _integer(value["sequence"])
+    return sequence is not None and 0 <= sequence < 2**53 and all(
+        isinstance(item, str) and plain(item) == item and 0 < len(item.encode("utf-8")) <= 1024
+        for item in (value["message_id"], value["event_id"])
+    )
+
+
 class State:
     """One private file per (origin, world, principal). It never holds the token."""
 
@@ -1089,6 +1102,7 @@ class State:
         self.resync_changed: set[str] = set()
         self.posts: dict[str, Post] = {}
         self.seen: set[str] = set()
+        self.receipts: list[JsonObject] = []
         self.read: dict[str, set[str]] = {}
         self.pending: JsonObject | None = None
         self.permissions = "not_written"
@@ -1153,6 +1167,13 @@ class State:
             raise invalid
         state.cursor, state.cursor_mode, state.prefix_sha256 = cursor, str(mode), digest
         state.seen = set(seen)
+        receipts = value.get("receipts", [])
+        if not isinstance(receipts, list) or len(receipts) > MAX_RECEIPTS:
+            raise invalid
+        for entry in receipts:
+            if not isinstance(entry, dict) or not _local_receipt(entry):
+                raise invalid
+            state.receipts.append(entry)
         state.resync_pending = bool(value.get("resync_pending"))
         reason, changed = value.get("resync_reason"), value.get("resync_changed", [])
         if reason is not None and (not isinstance(reason, str) or reason not in RESYNC_REASONS):
@@ -1210,6 +1231,8 @@ class State:
                 "digest_cursor": self.digest_cursor, "digest_at": self.digest_at, "generation": self.generation,
             },
         }
+        if self.receipts:
+            value["receipts"] = self.receipts
         if self.resync_pending:
             value["resync_reason"] = self.resync_reason
             value["resync_changed"] = sorted(self.resync_changed)
@@ -3495,11 +3518,23 @@ def send_pending(session: Session) -> JsonObject:
             return result
         state.pending = None
         state.seen.add(receipt[0])
+        entry: JsonObject = {"message_id": message_id, "event_id": receipt[0], "sequence": receipt[1]}
+        if _local_receipt(entry):
+            state.receipts = [*state.receipts, entry][-MAX_RECEIPTS:]
         state.save()
         result.update({"outcome": "recorded", "event_id": plain(receipt[0]), "sequence": receipt[1], "message": RECORDED_NOTICE})
         return result
     if status == 409 and code == "id_conflict":
-        return _conflict(session, pending, result)
+        result = _conflict(session, pending, result)
+        for saved in reversed(state.receipts):
+            if saved["message_id"] == message_id:
+                result["earlier_receipt"] = saved
+                result["message"] = (
+                    f"{result['message']} Earlier local receipt for this id: {saved['event_id']} "
+                    f"(sequence {saved['sequence']}). This does not establish current visibility or delivery."
+                )
+                break
+        return result
     stale_view = status in (410, 412) and headers is not None
     refused = status in (400, 401, 403, 413, 415, 422)
     if before == "uncertain" and (refused or stale_view):
