@@ -197,6 +197,16 @@ The browser and offline reader use the same lexical matcher. Exact IDs and alias
 
 The current build downloads one search index. The synthetic tests cover skewed tags, hub links and 100, 1,000 and 10,000 records. They bound rendered lists and neighbors but do not model a library of 10,000 long papers. Measure a sharded alternative such as Pagefind against the same tasks before scaling up. No external search service or model is required.
 
+### Browser transfer for text-heavy catalogs
+
+The builder uses the canonical JSON directly for small catalogs. Between 512 KiB and 25 MiB inclusive it also tries a lossless word dictionary. If this saves at least 25% of the **uncompressed** bytes, the page carries the expected snapshot in `data-packed`. The browser then reads only `/research-search-pack.json` for search. No per-query requests, cookies or external services are needed. An invalid version, unknown code, excess expansion or mismatched snapshot leaves the static browse list available. A build without a pack replaces any earlier pack with JSON `null`. Continue using the original JSON pair for the offline reader.
+
+The browser file is `["words-v1", dictionary, index]`. Split each normalized record's `text` on literal spaces, including empty fields. Assign distinct words in first-seen order across all records. Each word becomes a single code unit starting at U+0060. The builder uses the original JSON instead if the vocabulary would reach U+D800. Decode and rejoin with spaces before matching. All other fields stay unchanged. The browser checks the snapshot label and bounds decoded text plus separators at 25 Mi code units. The offline reader still checks the digest.
+
+In a local [#740](https://github.com/blisspixel/AgentCiv/issues/740) replay, 1,000 synthetic records included 200 long records. Input SHA-256 was `84c67d96872db1a9af7de874eaf6ee3e1472b8132f3b2867da2bba2f12333129`. The packed index took 2,714,705 bytes in addition to the original 7,238,572 bytes on disk. Gzip level 6 reduced the original to 2,034,997 bytes and the pack to 1,277,425 bytes. This still exceeds the 500 KiB goal. Actual compression depends on vocabulary and the server.
+
+A single paired Chromium 159 loopback run at 390 pixels, 4x CPU slowdown, 80 ms latency and 500,000 bytes/s down measured 6,745 ms and 5,561 ms to results plus two frames. Each run checked 40 query and sort combinations, including Unicode and a tail marker, keyboard return and 24 graph interactions. These timings on one busy CPU are observations only. Repeat on independent devices before drawing latency conclusions.
+
 ### Coverage ledger and landscape denominators
 
 A generated coverage ledger should enumerate all 35 original `methods:QNN` with exact source commit, qualified link, field, open proposal scope, and distinct canonical alias or published method-section navigation. A related dossier, source note, study, working draft or issue is not automatically evidence for a method. Keep direct recorded relations apart from editorially suggested related leads. For a method with no direct record, state the evidence and long-form publication gap rather than fabricating a study or promoting a draft. The same canonical record or source may be related to several methods; counts must deduplicate stable IDs and show field overlap.
