@@ -4,6 +4,7 @@ Choose one fictional problem. Write down what the evidence permits before openin
 
 | Start here | Question to try |
 | --- | --- |
+| [Ferry desk](transfer/cards.md) | Which method, commitment or question can a reader trace to the earlier record? |
 | [Invitation](invitation/cards.md) | Who can authorize a second desk to act? |
 | [Workshop](workshop/README.md) | Can a reviewer who has a different identifier still depend on the original decision maker? |
 | [Harbor](harbor/cards.md) | When should a speaker agree with an unsupported objection? |
