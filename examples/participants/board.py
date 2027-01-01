@@ -3519,7 +3519,7 @@ def send_pending(session: Session) -> JsonObject:
         state.pending = None
         state.seen.add(receipt[0])
         entry: JsonObject = {"message_id": message_id, "event_id": receipt[0], "sequence": receipt[1]}
-        if _local_receipt(entry):
+        if (state.receipts or os.environ.get("AGENTCIV_KEEP_RECEIPTS") == "1") and _local_receipt(entry):
             state.receipts = [*state.receipts, entry][-MAX_RECEIPTS:]
         state.save()
         result.update({"outcome": "recorded", "event_id": plain(receipt[0]), "sequence": receipt[1], "message": RECORDED_NOTICE})

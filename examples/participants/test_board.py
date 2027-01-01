@@ -573,6 +573,7 @@ class PostingTests(BoardCase):
         self.assertIn("no pending post", str(self.run_json(VISITOR, "post", "--discard")["message"]))
         self.assertEqual(self.run_json(WRITER, "new")["count"], 0)
 
+    @patch.dict(os.environ, {"AGENTCIV_KEEP_RECEIPTS": "1"})
     def test_receipt_log_survives_restart_and_identifies_conflict_without_a_read(self) -> None:
         arguments = ["post", "--all", "--text", "original draft"]
         shown = self.run_json(VISITOR, *arguments)
@@ -603,9 +604,11 @@ class PostingTests(BoardCase):
         self.assertIn("Earlier local receipt", flat(out))
         self.assertIn(str(done["event_id"]), flat(out))
 
+    @patch.dict(os.environ, {"AGENTCIV_KEEP_RECEIPTS": ""})
     def test_local_receipt_limit_and_malformed_state(self) -> None:
         first = self.post(VISITOR, "--all", "--text", "first")
         state = self.stored_state(VISITOR)
+        self.assertNotIn("receipts", state)
         entries = [{"message_id": f"message:{i}", "event_id": f"event:{i}", "sequence": i} for i in range(32)]
         state["receipts"] = entries
         path = self.state_file(VISITOR)
