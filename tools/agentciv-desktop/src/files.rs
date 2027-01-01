@@ -116,11 +116,48 @@ pub fn playback() -> Option<()> {
     }
     let source = rodio::Decoder::try_from(Cursor::new(data)).ok()?;
     let sink = rodio::DeviceSinkBuilder::open_default_sink().ok()?;
-    let player = rodio::Player::connect_new(sink.mixer());
+    queued_player(sink.mixer(), source).sleep_until_end();
+    Some(())
+}
+
+fn queued_player(
+    mixer: &rodio::mixer::Mixer,
+    source: impl rodio::Source + Send + 'static,
+) -> rodio::Player {
+    // The mixer reads the first span's rate and channel count when adding
+    // the queue. An empty queue would give it the wrong starting format.
+    let (player, output) = rodio::Player::new();
     player.set_volume(0.2);
     player.append(source);
-    player.sleep_until_end();
-    Some(())
+    mixer.add(output);
+    player
+}
+
+#[test]
+fn playback_resamples_the_first_mono_frames_at_the_source_rate() {
+    use std::num::NonZero;
+
+    let (mixer, output) =
+        rodio::mixer::mixer(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap());
+    // 16 positive frames at 8 kHz last 2 ms, or 96 frames at 48 kHz.
+    let mut samples = vec![-0.5; 1024];
+    samples[..16].fill(0.5);
+    let source = rodio::buffer::SamplesBuffer::new(
+        NonZero::new(1).unwrap(),
+        NonZero::new(8_000).unwrap(),
+        samples,
+    );
+    let _player = queued_player(&mixer, source);
+    let rendered: Vec<_> = output.take(256).collect();
+    assert_eq!(rendered.len(), 256);
+    for (frame, pair) in rendered.as_chunks::<2>().0.iter().enumerate() {
+        assert_eq!(pair[0], pair[1]);
+        if frame < 90 {
+            assert!(pair[0] > 0.0, "early transition at frame {frame}");
+        } else if frame >= 96 {
+            assert!(pair[0] < 0.0, "late transition at frame {frame}");
+        }
+    }
 }
 
 pub struct Panel {

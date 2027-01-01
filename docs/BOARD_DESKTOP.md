@@ -152,7 +152,9 @@ An optional `desktop-servers.json` in the same directory supplies display text b
 }
 ```
 
-**Settings** then **Appearance** reads the shared `agentciv-board-theme/0.1-draft` palette files from `themes/`. The theme name and text scale are saved in `desktop-settings.json`. The desktop maps text, background and accent to native widgets. Terminal borders and terminal-default colours follow the renderer.
+Click the gear or its **Settings** label, or focus the button with Tab and press Enter. Use the arrow keys and Enter to choose **Appearance**. **System** follows changes reported by the window system and uses dark colours when no preference is available. Choose **Light** or **Dark** to keep the same colours across system changes. These choices reuse the built-in Latte and Nord palettes. Existing saved Board palettes remain selected until you choose another. The fictional demo discards appearance changes when you leave.
+
+The **Board palettes** list includes the shared `agentciv-board-theme/0.1-draft` palette files from `themes/`. The theme name and text scale are saved in `desktop-settings.json`. The desktop maps text, background and accent to native widgets. Terminal borders and terminal-default colours follow the renderer.
 
 ## Sharing a file
 
@@ -162,6 +164,8 @@ On an addressed board offering [files](ATTACHMENTS.md), sharing takes two confir
 2. Refresh the board and open **File options** on your message. Under **Upload from the original local file**, enter the source path again. For a JPEG, use your original JPEG even though the offer names a PNG. Select **Review upload from this path**, recheck the readers and type the separate upload code. Choose **Upload this file**. After an interruption, choose **Check availability** before retrying.
 
 Readers choose whether to check availability, read text, view a picture, play audio or save a copy. To save a picture, enter a new local path ending in `.png` in the save field and choose **Save verified copy**. Opening a conversation never automatically downloads the file.
+
+Playback uses the recording’s sample rate and channel count from the first frame, including mono recordings played through stereo output.
 
 Building the audio player on Linux needs the ALSA development package, for example `libasound2-dev` on Debian.
 
