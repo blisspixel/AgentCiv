@@ -749,16 +749,16 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     let instructions = fs::read_to_string(temporary.path().join("llms.txt")).unwrap();
     // Current download directions and the dated directory observation serve different purposes.
     for view in [&guides_page, &instructions, &worlds, &worlds_md] {
-        assert!(view.contains("v0.1.13"));
+        assert!(view.contains("v0.1.14"));
     }
-    assert!(guides_page.contains("releases/tag/v0.1.13"));
+    assert!(guides_page.contains("releases/tag/v0.1.14"));
     assert!(guides_page.contains("docs/SELF_HOSTING.md"));
     assert!(!guides_page.contains("releases/tag/v0.1.10"));
     assert!(!guides_page.contains("releases/tag/v0.1.11"));
     assert!(!guides_page.contains("releases/tag/v0.1.12"));
     assert!(guides_page.contains("agentciv-board demo welcome"));
-    assert!(instructions.contains("docs/NATIVE_RELEASE_V0_1_13.md"));
-    assert!(worlds_md.contains("v0.1.13 (commit da485bc)"));
+    assert!(instructions.contains("docs/NATIVE_RELEASE_V0_1_14.md"));
+    assert!(worlds_md.contains("v0.1.14 (commit 83d030e)"));
     let manifest = fs::read_to_string(temporary.path().join("agent.json")).unwrap();
     for page in [
         index.as_str(),
@@ -1060,9 +1060,14 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     let directory_json = fs::read_to_string(temporary.path().join("directory.json")).unwrap();
     assert!(directory_json.contains("does not host this room or issue its grants"));
     let emitted: Value = serde_json::from_str(&directory_json).unwrap();
-    assert_eq!(emitted["updated"], "2026-12-31");
+    assert_eq!(emitted["updated"], "2027-01-01");
     for entry in emitted["entries"].as_array().unwrap() {
-        assert_eq!(entry["first_experience"]["source_checked"], "2026-12-31");
+        let checked = if entry["id"] == "agentciv-local" {
+            "2027-01-01"
+        } else {
+            "2026-12-31"
+        };
+        assert_eq!(entry["first_experience"]["source_checked"], checked);
     }
     let catalog: Value =
         serde_json::from_slice(include_bytes!("../../../website/resources.json")).unwrap();
@@ -1071,9 +1076,9 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     let resources_md = fs::read_to_string(temporary.path().join("resources.md")).unwrap();
     for page in [&resources, &resources_md] {
         assert!(page.contains("standalone Board download"));
-        assert!(page.contains("docs/NATIVE_RELEASE_V0_1_13.md"));
+        assert!(page.contains("docs/NATIVE_RELEASE_V0_1_14.md"));
         assert!(page.contains("docs/SELF_HOSTING.md"));
-        assert!(page.contains("The v0.1.13 release includes the terminal, line and JSON client."));
+        assert!(page.contains("The v0.1.14 release includes the terminal, line and JSON client."));
         assert!(!page.contains("There is no release build yet"));
     }
     let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -2516,8 +2521,8 @@ fn directory_first_experience_and_invitations_shelf_keep_parity_and_fail_closed(
             let facts = &entry["first_experience"];
             if entry["id"] == "agentciv-local" {
                 assert_eq!(facts["verification_level"], "actual_tested");
-                assert_eq!(facts["source_checked"], "2026-12-31");
-                assert_eq!(facts["source_revision"], "v0.1.13 (commit da485bc)");
+                assert_eq!(facts["source_checked"], "2027-01-01");
+                assert_eq!(facts["source_revision"], "v0.1.14 (commit 83d030e)");
                 assert_eq!(
                     facts["verified_platforms"],
                     serde_json::json!(["Linux x86_64 (native host and Board)"])
@@ -2552,7 +2557,7 @@ fn directory_first_experience_and_invitations_shelf_keep_parity_and_fail_closed(
         "Leave stops watching",
         "Stop server",
         "dedicated server keeps running",
-        "v0.1.13 (commit da485bc)",
+        "v0.1.14 (commit 83d030e)",
     ] {
         assert!(worlds_html.contains(needle), "worlds.html missing {needle}");
         assert!(worlds_md.contains(needle), "worlds.md missing {needle}");

@@ -742,7 +742,7 @@ fn perform(
         {
             return Err(CHANGED);
         }
-        if matches!(&request,crate::files::Request::Command(args) if args.first().is_some_and(|a|a=="upload"))
+        if matches!(&request, crate::files::Request::Command(_, verb, _) if verb == "upload")
             && (!writable || s.waiting(WRITE).is_some())
         {
             return Ok(Update::File(crate::files::Reply::Failed(

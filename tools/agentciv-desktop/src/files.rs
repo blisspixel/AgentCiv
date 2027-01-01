@@ -1,7 +1,7 @@
 //! Every transfer has its own button. No network or file access during layout.
 use crate::{Action, ViewPost, board, egui};
 use agentciv_board::{
-    attachments::{self, Offer},
+    attachments::{self, Offer, SelectedOffer},
     session::Session,
 };
 use serde_json::Value;
@@ -14,9 +14,9 @@ use std::{
 
 pub enum Request {
     Prepare(String),
-    Command(Vec<String>),
-    Picture(String),
-    Audio(String),
+    Command(SelectedOffer, String, Vec<String>),
+    Picture(SelectedOffer),
+    Audio(SelectedOffer),
 }
 pub enum Reply {
     Offer(String),
@@ -28,24 +28,34 @@ pub enum Reply {
 pub fn run(s: &mut Session, req: Request) -> Reply {
     try_request(s, req).unwrap_or_else(Reply::Failed)
 }
+const CHANGED: &str = "The file, sender or readers differ from the selected message. Go back and refresh before trying again.";
+
 fn try_request(s: &mut Session, req: Request) -> board::Result<Reply> {
     match req {
         Request::Prepare(path) => attachments::offer(s, Path::new(&path))
             .map(|o| Reply::Offer(o.text()))
             .map_err(|_| "Check the file, name, type and board size limit."),
-        Request::Command(args) => attachments::command(s, &args)
+        Request::Command(selected, verb, args) => selected
+            .command(s, &verb, &args)
             .map(Reply::Info)
             .map_err(|e| match e.code {
+                "offer_changed" => CHANGED,
                 "attachment_full" => "File store full. Ordinary messages still work.",
                 "transfer_unknown" => "Transfer interrupted. Check availability before retrying.",
                 "file_changed" => "Review the file and its readers again.",
                 _ => "Check access, availability, path and file type. The note remains separate.",
             }),
-        Request::Picture(id) => {
-            let (doc, bytes) = attachments::download(s, &id).map_err(|_| "Picture unavailable.")?;
-            if doc["file"]["media_type"] != "image/png" {
+        Request::Picture(selected) => {
+            if selected.file.media_type != "image/png" {
                 return Err("Not a picture.");
             }
+            let bytes = selected.download(s).map_err(|e| {
+                if e.code == "offer_changed" {
+                    CHANGED
+                } else {
+                    "Picture unavailable."
+                }
+            })?;
             let img =
                 attachments::picture(&bytes).ok_or("Cannot display this picture within limits.")?;
             let size = [img.width() as usize, img.height() as usize];
@@ -53,14 +63,20 @@ fn try_request(s: &mut Session, req: Request) -> board::Result<Reply> {
                 size, &img,
             )))
         }
-        Request::Audio(id) => {
-            let (doc, bytes) = attachments::download(s, &id).map_err(|_| "Audio unavailable.")?;
+        Request::Audio(selected) => {
             if !matches!(
-                doc["file"]["media_type"].as_str(),
-                Some("audio/mpeg" | "audio/wav")
+                selected.file.media_type.as_str(),
+                "audio/mpeg" | "audio/wav"
             ) {
                 return Err("Not audio.");
             }
+            let bytes = selected.download(s).map_err(|e| {
+                if e.code == "offer_changed" {
+                    CHANGED
+                } else {
+                    "Audio unavailable."
+                }
+            })?;
             Ok(Reply::Sound(bytes))
         }
     }
@@ -161,8 +177,7 @@ fn playback_resamples_the_first_mono_frames_at_the_source_rate() {
 }
 
 pub struct Panel {
-    id: String,
-    file: Offer,
+    pub(super) selected: SelectedOffer,
     own: bool,
     source: String,
     destination: String,
@@ -176,8 +191,12 @@ impl Panel {
     pub fn new(post: &ViewPost) -> Option<Self> {
         let file = Offer::parse(post.exact_text()?)?;
         Some(Self {
-            id: post.id.clone(),
-            file,
+            selected: SelectedOffer {
+                event_id: post.id.clone(),
+                owner: post.principal.clone()?,
+                readers: post.to.clone(),
+                file,
+            },
             own: post.own,
             source: String::new(),
             destination: String::new(),
@@ -213,24 +232,33 @@ impl Panel {
                 }
                 .into();
             }
-            Reply::Failed(message) => *status = message.into(),
+            Reply::Failed(message) => {
+                self.pending = None;
+                self.picture = None;
+                self.audio = None;
+                *status = message.into();
+            }
             Reply::Offer(_) => {}
         }
     }
     fn command(&self, verb: &str, extra: &[String]) -> Action {
-        let mut args = vec![verb.to_owned(), self.id.clone()];
-        args.extend_from_slice(extra);
-        Action::File(Request::Command(args))
+        Action::File(Request::Command(
+            self.selected.clone(),
+            verb.to_owned(),
+            extra.to_vec(),
+        ))
     }
     pub fn draw(&mut self, ui: &mut egui::Ui) -> Option<Action> {
         let mut action = None;
-        ui.heading(&self.file.name);
+        ui.heading(&self.selected.file.name);
         ui.label(format!(
             "{}   {} bytes",
-            self.file.media_type, self.file.bytes
+            self.selected.file.media_type, self.selected.file.bytes
         ));
-        ui.small(format!("SHA-256  {}", self.file.sha256));
-        ui.small(&self.id);
+        ui.small(format!("SHA-256  {}", self.selected.file.sha256));
+        ui.small(&self.selected.event_id);
+        ui.label(format!("From   {}", self.selected.owner));
+        ui.label(format!("To   {}", self.selected.readers.join(", ")));
         ui.label("The publisher supplies this label. Saving, viewing and listening each fetch bytes only on request.");
         if let Some(p) = self.pending.take() {
             self.picture = Some(ui.ctx().load_texture("File", p, Default::default()));
@@ -242,7 +270,7 @@ impl Panel {
             if ui.button("Check availability").clicked() {
                 action = Some(self.command("info", &[]))
             }
-            if self.file.media_type.starts_with("text/") {
+            if self.selected.file.media_type.starts_with("text/") {
                 if ui.button("Read as plain text").clicked() {
                     action = Some(self.command("read", &[]))
                 }
@@ -252,10 +280,10 @@ impl Panel {
                     action = Some(self.command("read", &[offset.to_string()]));
                 }
             }
-            if self.file.media_type == "image/png" && ui.button("View picture").clicked() {
-                action = Some(Action::File(Request::Picture(self.id.clone())));
+            if self.selected.file.media_type == "image/png" && ui.button("View picture").clicked() {
+                action = Some(Action::File(Request::Picture(self.selected.clone())));
             }
-            if self.file.media_type.starts_with("audio/") {
+            if self.selected.file.media_type.starts_with("audio/") {
                 if let Some(p) = &mut self.audio {
                     let ended = p.0.try_wait();
                     if matches!(ended, Ok(None)) {
@@ -270,13 +298,13 @@ impl Panel {
                         self.audio = None;
                     }
                 } else if ui.button("Play audio").clicked() {
-                    action = Some(Action::File(Request::Audio(self.id.clone())));
+                    action = Some(Action::File(Request::Audio(self.selected.clone())));
                 }
             }
         });
         if self.own && self.result["ready"] != true {
             let source = ui.label("Upload from the original local file");
-            if self.file.media_type == "image/png" {
+            if self.selected.file.media_type == "image/png" {
                 ui.small("Use the original JPEG or PNG. The reviewed copy is a PNG.");
             }
             if ui

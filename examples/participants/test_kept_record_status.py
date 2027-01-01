@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 from contextlib import redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 import sys
 import tempfile
@@ -228,6 +229,87 @@ class KeptRecordStatusUnitTests(unittest.TestCase):
         self.assertEqual(st.status, "unavailable")
         self.assertEqual(st.basis, "newer_revision_withdrawn")
         self.assertIsNone(krs.derive_claim_offer(env1, [ev1, ev2_tomb], [], known_chain_envelopes=[env2]))
+
+    def test_later_poll_withdraws_observed_successor_without_saved_envelope(self) -> None:
+        # An earlier poll saw the actual revision. A fresh read after withdrawal
+        # would instead contain only the tombstone, even on the recorded row.
+        _, revised, _, case, _ = memory.cases()
+        successor = revised.latest
+        earlier = krs.ChangeRow("recorded", successor.timestamp, successor)
+        replay = replace(
+            case, known=(), changes=(case.changes[0], earlier, case.changes[-1])
+        )
+        for width in (4, 12, 24):
+            withheld = sum(
+                weight for gap, weight in memory.gaps(True).items()
+                if memory.compare(replay, gap, width)["status-derived"] is None
+            )
+            self.assertEqual(withheld, 10_000)
+
+    def test_tombstone_only_and_observed_same_author_replacements(self) -> None:
+        first = _make_event(event_id="ev:1", seq=1)
+        kept = krs.KeptRecordEnvelope.from_event(
+            first, world_id=WORLD, observed_time=first.timestamp
+        )
+        replacement = _make_event(
+            event_id="ev:2", seq=2, artifact_id="artifact:plan",
+            supersedes=[{"from": first.actor, "artifact_id": "artifact:notes", "revision": 1}],
+        )
+        earlier = krs.ChangeRow("recorded", replacement.timestamp, replacement)
+        for kind in ("artifact.withdrawn", "event.redacted"):
+            marker = _make_event(event_id="ev:2", seq=2, kind=kind)
+            # No inference about a chain from an anonymous tombstone alone.
+            unseen = krs.derive_kept_status(kept, [first, marker], [])
+            self.assertEqual(unseen.status, "current")
+            observed = krs.derive_kept_status(kept, [first, marker], [earlier])
+            self.assertEqual(observed.status, "unavailable")
+            self.assertIsNone(observed.revised_by)
+            self.assertIsNone(krs.derive_claim_offer(kept, [first, marker], [earlier]))
+
+    def test_old_rows_cannot_restore_expired_or_unobserved_offers(self) -> None:
+        first = _make_event(event_id="ev:1", seq=1)
+        second = _make_event(event_id="ev:2", seq=2, revision=2, timestamp="2026-12-15T10:01:00Z")
+        kept = krs.KeptRecordEnvelope.from_event(
+            first, world_id=WORLD, observed_time=first.timestamp
+        )
+        rows = [krs.ChangeRow("recorded", ev.timestamp, ev) for ev in (first, second)]
+        expired = krs.derive_kept_status(kept, [], rows[:1], expired_before_seq=2)
+        self.assertEqual(expired.status, "expired")
+        self.assertIsNone(krs.derive_claim_offer(kept, [], rows, expired_before_seq=3))
+        self.assertIsNone(
+            krs.derive_claim_offer(kept, [], rows, expired_before_time="2026-12-15T10:01:01Z")
+        )
+        self.assertEqual(
+            krs.derive_claim_offer(
+                kept, [second], rows, expired_before_seq=2, expired_before_time=second.timestamp
+            ),
+            second.event_id,
+        )
+        self.assertIsNone(krs.derive_claim_offer(kept, [], [], history_complete=False))
+
+    def test_later_replacement_in_another_chain_uses_world_order(self) -> None:
+        first = _make_event(event_id="ev:1", seq=1)
+        second = _make_event(event_id="ev:2", seq=2, revision=2)
+        replacement = _make_event(
+            event_id="ev:3", seq=3, artifact_id="artifact:plan",
+            supersedes=[{"from": first.actor, "artifact_id": "artifact:notes", "revision": 1}],
+        )
+        kept = krs.KeptRecordEnvelope.from_event(
+            first, world_id=WORLD, observed_time=first.timestamp
+        )
+        rows = [krs.ChangeRow("recorded", ev.timestamp, ev) for ev in (first, second, replacement)]
+        self.assertEqual(krs.derive_claim_offer(kept, [], rows), replacement.event_id)
+        marker = _make_event(event_id="ev:3", seq=3, kind="artifact.withdrawn")
+        self.assertIsNone(krs.derive_claim_offer(kept, [marker], rows))
+        # Neither a replay nor withdrawal of the saved original restores B.
+        original_marker = _make_event(event_id="ev:1", seq=1, kind="artifact.withdrawn")
+        self.assertIsNone(krs.derive_claim_offer(kept, [original_marker, marker], rows))
+        for wrong in (
+            _make_event(event_id="ev:1", seq=1, world="civ:other"),
+            _make_event(event_id="ev:1", seq=4),
+            _make_event(event_id="ev:1", seq=1, actor="agent:other"),
+        ):
+            self.assertIsNone(krs.derive_claim_offer(kept, [wrong], []))
 
     def test_jsonl_notebook_is_invalidate_only_and_validates(self) -> None:
         ev1 = _make_event(event_id="ev:1", seq=1, revision=1)
