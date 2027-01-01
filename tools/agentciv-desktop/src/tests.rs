@@ -1436,6 +1436,75 @@ fn minimal_pcm_wav() -> Vec<u8> {
     out
 }
 
+fn check_upload_focus(app: &mut Desktop, review: Value, code: &str) {
+    let (tx, rx) = mpsc::channel();
+    app.pending = Some(rx);
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(420., 400.));
+    let mut now = 0.;
+    let mut frame = |events| {
+        now += 0.25;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(now),
+                events,
+                ..Default::default()
+            },
+            |ui| app.show(ui),
+        );
+        output.textures_delta.clear();
+        output.platform_output.accesskit_update.unwrap()
+    };
+
+    frame(vec![]);
+    assert!(ctx.memory(|m| m.focused()).is_none());
+    assert!(
+        tx.send(Ok(Update::File(files::Reply::Info(review))))
+            .is_ok()
+    );
+    // Let scrolling settle and publish the updated interaction rectangle.
+    for _ in 0..4 {
+        frame(vec![]);
+    }
+    let field = ctx
+        .memory(|m| m.focused())
+        .expect("new review must focus the code");
+    let response = ctx.read_response(field).unwrap();
+    assert!(
+        response.interact_rect.contains_rect(response.rect),
+        "field clipped: {:?}",
+        response.rect
+    );
+    frame(vec![egui::Event::Text(code.into())]);
+    frame(vec![]);
+    frame(
+        [true, false]
+            .map(|pressed| egui::Event::Key {
+                key: egui::Key::Tab,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            })
+            .to_vec(),
+    );
+    for _ in 0..2 {
+        let tree = frame(vec![]);
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(id, node)| *id == tree.focus && node.label() == Some("Upload this file")),
+            "Tab should move to Upload and stay there"
+        );
+    }
+    assert!(
+        app.pending.is_none(),
+        "review and focus never authorize upload"
+    );
+}
+
 #[test]
 fn desktop_multiformat_attachments_and_disabled_feedback() {
     use std::cell::{Cell, RefCell};
@@ -1839,7 +1908,7 @@ fn desktop_multiformat_attachments_and_disabled_feedback() {
         panic!("expected a review");
     };
     let code = review["confirm"].as_str().unwrap().to_owned();
-    app.finish(Ok(Update::File(files::Reply::Info(review))));
+    check_upload_focus(&mut app, review, &code);
     let labels = demo_controls(&ctx, &mut app, vec![]);
     assert!(labels.contains_key("Upload this file"));
     assert!(labels.contains_key("From   agent:a"));
@@ -2198,13 +2267,13 @@ fn desktop_branding_logos_and_themes_validate_strictly_without_hiding_identity()
         assert!(!labels.contains_key("Original description"));
         oapp.visit.board.as_mut().unwrap().file_limit = limit;
         if is_png {
-            let ctx = egui::Context::default();
             for own in [true, false] {
                 let mut note = post.clone();
                 note.own = own;
                 oapp.visit.transfer = Some(files::Panel::new(&note).unwrap());
                 // A second client may finish uploading while review is in flight.
                 for ready in [false, true] {
+                    let ctx = egui::Context::default();
                     oapp.visit.transfer.as_mut().unwrap().receive(
                         files::Reply::Info(json!({
                             "ready": ready, "outcome": "review_upload", "confirm": "test-code"
@@ -2214,6 +2283,7 @@ fn desktop_branding_logos_and_themes_validate_strictly_without_hiding_identity()
                     let labels = demo_controls(&ctx, &mut oapp, vec![]);
                     assert!(labels.contains_key("Save verified copy"));
                     let can_upload = own && !ready;
+                    assert_eq!(ctx.memory(|m| m.focused()).is_some(), can_upload);
                     assert_eq!(
                         labels.contains_key("Review upload from this path"),
                         can_upload

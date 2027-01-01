@@ -199,6 +199,7 @@ pub struct Panel {
     source: String,
     destination: String,
     code: String,
+    focus_code: bool,
     result: Value,
     picture: Option<egui::TextureHandle>,
     pending: Option<egui::ColorImage>,
@@ -218,6 +219,7 @@ impl Panel {
             source: String::new(),
             destination: String::new(),
             code: String::new(),
+            focus_code: false,
             result: Value::Null,
             picture: None,
             pending: None,
@@ -226,12 +228,19 @@ impl Panel {
     }
     pub fn receive(&mut self, reply: Reply, status: &mut String) {
         self.code.clear();
+        self.focus_code = false;
         self.result = Value::Null;
         match reply {
             Reply::Info(mut v) => {
                 // Review can race an upload from another client. Drop the
                 // obsolete code from both the summary and the submit control.
-                if (!self.own || v["ready"] != false) && v["confirm"].is_string() {
+                if self.own
+                    && v["ready"] == false
+                    && v["outcome"] == "review_upload"
+                    && v["confirm"].as_str().is_some_and(|code| !code.is_empty())
+                {
+                    self.focus_code = true;
+                } else if v["confirm"].is_string() {
                     v["confirm"] = Value::Null;
                     if v["ready"] == true {
                         *status = "File already available. No upload needed.".into();
@@ -331,6 +340,7 @@ impl Panel {
             {
                 self.result = Value::Null;
                 self.code.clear();
+                self.focus_code = false;
             }
             if ui
                 .add_enabled(
@@ -376,8 +386,18 @@ impl Panel {
                 self.selected.readers.join(", ")
             ));
             let confirmation = ui.label(format!("Type the upload code {code} to confirm."));
-            ui.text_edit_singleline(&mut self.code)
+            let field = ui
+                .text_edit_singleline(&mut self.code)
                 .labelled_by(confirmation.id);
+            // The asynchronous review disables the button that had focus.
+            // Move once, leaving subsequent Tab and scroll choices alone.
+            if std::mem::take(&mut self.focus_code) {
+                field.request_focus();
+                field.scroll_to_me_animation(
+                    Some(egui::Align::Center),
+                    egui::style::ScrollAnimation::none(),
+                );
+            }
             if ui
                 .add_enabled(self.code == code, egui::Button::new("Upload this file"))
                 .clicked()
