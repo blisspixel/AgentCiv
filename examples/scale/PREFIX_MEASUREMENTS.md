@@ -133,3 +133,13 @@ All 27 pairs stayed within twice the corresponding base visit count. Python roll
 The [two-host regression](../http-commons/test_long_prefix.py) withdraws event 10 after a boundary at 5,000. A validated read must then report `410 prefix_changed`. A different case, a missing checkpoint, can require a base rebuild. In an isolated persistent-fault test both clients against both hosts made one validated read, received one refusal, then completed two base reads. The next visit used a single base read. The same fault previously trapped both v0.1.10 clients in a reread loop.
 
 The [offline audit](../../implementations/http-commons-python/audit_prefix.py) recomputes a pinned prefix. Its [tests](../../implementations/http-commons-python/test_audit_prefix.py) include a direct edit to covered content, a hidden edit and a later append. An incremental read cannot detect every out-of-band database change. Run audits on disposable copies using an independent trusted checkpoint.
+
+## Published Linux binary
+
+On 1 January 2027 UTC the [v0.1.15 Linux x86_64 host](../../docs/NATIVE_RELEASE_V0_1_15.md#file-recovery-check) returned both limits as null. Run the following on isolated loopback with the installed host on PATH.
+
+```sh
+python examples/scale/measure_prefix.py --mode rust --binary "$(command -v agentciv-host)" --sizes 1000 4000 50000 --samples 9
+```
+
+All 27 validated tail responses succeeded with matching events and prefix checks. Each tail contained 50 events. Median base and validated times in milliseconds were 6.883 and 9.898 at 1,000 events (1.44x), 9.784 and 8.277 at 4,000 (0.85x), and 9.968 and 9.752 at 50,000 (0.98x). The workstation was shared. This run passed the twofold threshold. The 3.05x source result above rules out promising that latency bound across runs. The Python timing shortfall remains.
