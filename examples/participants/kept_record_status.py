@@ -401,7 +401,6 @@ class KeptRecordStatus:
 
 @dataclass(frozen=True)
 class _CandidateSuccessor:
-    revision: int
     seq: int
     event_id: str
     reason: str
@@ -465,62 +464,58 @@ def parse_changes_page(raw_bytes: bytes) -> tuple[list[ChangeRow], str | None, b
     return result, cursor_str, has_more
 
 
+def _expiry_basis(
+    seq: int, timestamp: str, before_seq: int | None, before_time: datetime | None,
+) -> str | None:
+    if before_seq is not None and seq < before_seq:
+        return "expired_before_seq"
+    if before_time is not None and _parse_iso_utc(timestamp, "event_time") < before_time:
+        return "expired_before_time"
+    return None
+
+
 def _index_visible_state(
     kept: KeptRecordEnvelope,
     visible_events: Sequence[RoomEvent],
     change_rows: Sequence[ChangeRow],
-) -> tuple[
-    dict[str, RoomEvent],
-    dict[str, Literal["withdrawn", "redacted"]],
-    set[str],
-]:
+    before_seq: int | None,
+    before_time: datetime | None,
+) -> tuple[dict[str, RoomEvent], dict[str, Literal["withdrawn", "redacted"]]]:
     by_id: dict[str, RoomEvent] = {}
     tombstones: dict[str, Literal["withdrawn", "redacted"]] = {}
-    live_ids: set[str] = set()
 
-    def _keep_event(ev: RoomEvent) -> bool:
-        ev_world = _event_world(ev)
-        return ev_world is None or ev_world == kept.world_id
+    def observe(ev: RoomEvent, change: ChangeKind = "recorded") -> None:
+        world = _event_world(ev)
+        if world is not None and world != kept.world_id:
+            return
+        if _expiry_basis(ev.sequence, ev.timestamp, before_seq, before_time):
+            return
+        # A later poll can replace a previously observed revision with an
+        # empty marker. Keep its chain evidence separate from its availability.
+        if change == "redacted" or ev.kind == "event.redacted":
+            tombstones[ev.event_id] = "redacted"
+        elif change == "withdrawn" or ev.kind == "artifact.withdrawn":
+            tombstones.setdefault(ev.event_id, "withdrawn")
+        else:
+            by_id[ev.event_id] = ev
+            return
+        by_id.setdefault(ev.event_id, ev)
 
     for ev in visible_events:
-        if not _keep_event(ev):
-            continue
-        by_id[ev.event_id] = ev
-        if ev.kind == "event.redacted":
-            tombstones[ev.event_id] = "redacted"
-            live_ids.discard(ev.event_id)
-        elif ev.kind == "artifact.withdrawn":
-            if tombstones.get(ev.event_id) != "redacted":
-                tombstones[ev.event_id] = "withdrawn"
-            live_ids.discard(ev.event_id)
-        elif ev.event_id not in tombstones:
-            live_ids.add(ev.event_id)
-
+        observe(ev)
     for row in change_rows:
-        if not _keep_event(row.event):
-            continue
-        by_id[row.event.event_id] = row.event
-        if row.change == "redacted" or row.event.kind == "event.redacted":
-            tombstones[row.event.event_id] = "redacted"
-            live_ids.discard(row.event.event_id)
-        elif row.change == "withdrawn" or row.event.kind == "artifact.withdrawn":
-            if tombstones.get(row.event.event_id) != "redacted":
-                tombstones[row.event.event_id] = "withdrawn"
-            live_ids.discard(row.event.event_id)
-        elif row.event.event_id not in tombstones:
-            live_ids.add(row.event.event_id)
-
-    return by_id, tombstones, live_ids
+        observe(row.event, row.change)
+    return by_id, tombstones
 
 
-def _collect_chain_candidates(
+def _latest_successor(
     kept: KeptRecordEnvelope,
     by_id: Mapping[str, RoomEvent],
     tombstones: Mapping[str, Literal["withdrawn", "redacted"]],
     known_chain_envelopes: Sequence[KeptRecordEnvelope],
-) -> list[_CandidateSuccessor]:
+) -> _CandidateSuccessor | None:
     if kept.artifact_id is None or kept.revision is None:
-        return []
+        return None
 
     target_ref = RevisionRef(
         author=kept.author,
@@ -533,21 +528,18 @@ def _collect_chain_candidates(
         if ev_id == kept.event_id:
             continue
         tomb_kind = tombstones.get(ev_id)
-        if tomb_kind is not None:
-            continue
         ref = ev.artifact_ref()
+        if ref is None or ev.actor != kept.author or ref.author != kept.author:
+            continue
         if (
-            ref is not None
-            and ref.author == kept.author
-            and ref.artifact_id == kept.artifact_id
+            ref.artifact_id == kept.artifact_id
             and ref.revision > kept.revision
         ):
             candidates[ev_id] = _CandidateSuccessor(
-                revision=ref.revision,
                 seq=ev.sequence,
                 event_id=ev_id,
                 reason="same_author_higher_revision",
-                tombstone_kind=None,
+                tombstone_kind=tomb_kind,
             )
             continue
         # Only a supersedes reference authored by the chain's own author applies.
@@ -555,14 +547,12 @@ def _collect_chain_candidates(
             supersedes = ev.supersedes_targets()
         except FixtureError as exc:
             raise StatusDerivationError(str(exc)) from exc
-        if ev.actor == kept.author and target_ref in supersedes:
-            cand_rev = ref.revision if ref is not None else kept.revision
+        if target_ref in supersedes:
             candidates[ev_id] = _CandidateSuccessor(
-                revision=cand_rev,
                 seq=ev.sequence,
                 event_id=ev_id,
                 reason="same_author_supersedes",
-                tombstone_kind=None,
+                tombstone_kind=tomb_kind,
             )
 
     for env in known_chain_envelopes:
@@ -573,24 +563,21 @@ def _collect_chain_candidates(
             and env.revision is not None
             and env.revision > kept.revision
             and env.event_id != kept.event_id
-            and env.event_id in by_id
+            and env.event_id in tombstones
+            and env.seq == by_id[env.event_id].sequence
             and env.event_id not in candidates
         ):
-            tomb_kind = tombstones.get(env.event_id)
-            reason = (
-                f"newer_revision_{tomb_kind}"
-                if tomb_kind is not None
-                else "same_author_higher_revision"
-            )
+            tomb_kind = tombstones[env.event_id]
             candidates[env.event_id] = _CandidateSuccessor(
-                revision=env.revision,
                 seq=env.seq,
                 event_id=env.event_id,
-                reason=reason,
+                reason=f"newer_revision_{tomb_kind}",
                 tombstone_kind=tomb_kind,
             )
 
-    return list(candidates.values())
+    # A supersedes link can cross artifacts. Revision numbers in different
+    # chains are incomparable. Sequence orders the original offers in this world.
+    return max(candidates.values(), key=lambda c: c.seq, default=None)
 
 
 def derive_kept_status(
@@ -615,8 +602,8 @@ def derive_kept_status(
     if known_world_id is not None and kept.world_id != known_world_id:
         return KeptRecordStatus(kept.event_id, "unavailable", None, "world_mismatch")
 
-    by_id, tombstones, live_ids = _index_visible_state(
-        kept, visible_events, change_rows
+    by_id, tombstones = _index_visible_state(
+        kept, visible_events, change_rows, expired_before_seq, horizon_time
     )
 
     direct_tomb = tombstones.get(kept.event_id)
@@ -625,27 +612,24 @@ def derive_kept_status(
     if direct_tomb == "withdrawn":
         return KeptRecordStatus(kept.event_id, "withdrawn", None, "change_stream_withdrawn")
 
-    candidates = _collect_chain_candidates(
-        kept, by_id, tombstones, known_chain_envelopes
-    )
-    if candidates:
-        latest = max(candidates, key=lambda c: (c.revision, c.seq, c.event_id))
+    latest = _latest_successor(kept, by_id, tombstones, known_chain_envelopes)
+    if latest is not None:
         if latest.tombstone_kind is None:
             return KeptRecordStatus(kept.event_id, "revised", latest.event_id, latest.reason)
         return KeptRecordStatus(
-            kept.event_id, "unavailable", None, latest.reason
+            kept.event_id, "unavailable", None, f"newer_revision_{latest.tombstone_kind}"
         )
 
-    if kept.event_id in live_ids:
+    expiry = _expiry_basis(kept.seq, kept.event_time, expired_before_seq, horizon_time)
+    if expiry:
+        return KeptRecordStatus(kept.event_id, "expired", None, expiry)
+    original = by_id.get(kept.event_id)
+    if original is not None:
+        if original.sequence != kept.seq or original.actor != kept.author:
+            return KeptRecordStatus(kept.event_id, "unavailable", None, "identity_mismatch")
         return KeptRecordStatus(kept.event_id, "current", None, "visible_unchanged")
-
-    if expired_before_seq is not None and kept.seq < expired_before_seq:
-        return KeptRecordStatus(kept.event_id, "expired", None, "expired_before_seq")
-    if horizon_time is not None and _parse_iso_utc(kept.event_time, "event_time") < horizon_time:
-        return KeptRecordStatus(kept.event_id, "expired", None, "expired_before_time")
-    if history_complete:
-        return KeptRecordStatus(kept.event_id, "unavailable", None, "not_in_visible_view")
-    return KeptRecordStatus(kept.event_id, "current", None, "no_newer_visible_change")
+    basis = "not_in_visible_view" if history_complete else "incomplete_history"
+    return KeptRecordStatus(kept.event_id, "unavailable", None, basis)
 
 
 def derive_claim_offer(
@@ -675,14 +659,14 @@ def derive_claim_offer(
     if derived.status == "revised":
         return derived.revised_by
     if derived.status == "withdrawn":
-        by_id, tombstones, _ = _index_visible_state(kept, visible_events, change_rows)
-        candidates = _collect_chain_candidates(
-            kept, by_id, tombstones, known_chain_envelopes
+        by_id, tombstones = _index_visible_state(
+            kept, visible_events, change_rows, expired_before_seq,
+            _parse_iso_utc(expired_before_time, "expired_before_time")
+            if expired_before_time is not None else None,
         )
-        if candidates:
-            latest = max(candidates, key=lambda c: (c.revision, c.seq, c.event_id))
-            if latest.tombstone_kind is None:
-                return latest.event_id
+        latest = _latest_successor(kept, by_id, tombstones, known_chain_envelopes)
+        if latest is not None and latest.tombstone_kind is None:
+            return latest.event_id
     return None
 
 
@@ -1126,7 +1110,7 @@ def evaluate_live_hosts(
             bob_events_4 = poll_all_events(events_url, tokens[bob])
             carol_events_4 = poll_all_events(events_url, tokens[carol])
             bob_rev1_after_withdraw = derive_kept_status(
-                bob_env1, bob_events_4, bob_changes_all, known_chain_envelopes=[bob_env2]
+                bob_env1, bob_events_4, bob_changes_all
             )
             bob_rev2_after_withdraw = derive_kept_status(
                 bob_env2, bob_events_4, bob_changes_all
