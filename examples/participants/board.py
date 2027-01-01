@@ -2135,12 +2135,18 @@ def _mark(session: Session, posts: Sequence[Post], peek: bool) -> bool:
     return True
 
 
-def _other_record_notices(session: Session) -> list[JsonObject]:
+def _other_record_notices(session: Session, before: int | None = None) -> JsonObject:
     """Return bounded non-message notices (withdrawals, revisions, charter, oversight changes)."""
     notices: list[JsonObject] = []
-    for post in session.ordered():
-        if post.kind == MESSAGE_KIND:
+    oldest: int | None = None
+    older: int | None = None
+    for post in reversed(session.ordered()):
+        if post.kind == MESSAGE_KIND or (before is not None and post.sequence >= before):
             continue
+        if len(notices) == 20:
+            older = oldest
+            break
+        oldest = post.sequence
         item: JsonObject = {
             "event_id": plain(post.event_id),
             "sequence": post.sequence,
@@ -2150,9 +2156,8 @@ def _other_record_notices(session: Session) -> list[JsonObject]:
         if post.notice_summary is not None:
             item["summary"] = plain(post.notice_summary)
         notices.append(item)
-        if len(notices) >= 20:
-            break
-    return notices
+    notices.reverse()
+    return {"other_record_notices": notices, "next_notice_before": older}
 
 
 def cmd_new(session: Session, peek: bool = False) -> JsonObject:
@@ -2162,7 +2167,7 @@ def cmd_new(session: Session, peek: bool = False) -> JsonObject:
     result.update({
         "count": len(posts),
         "groups": _groups(session, posts),
-        "other_record_notices": _other_record_notices(session),
+        **_other_record_notices(session),
         "rooms_notice": ROOMS_NOTICE,
         **report,
     })
@@ -2489,7 +2494,7 @@ def _hosted_room_summary(
     return role, invited_pending, summary
 
 
-def cmd_rooms(session: Session) -> JsonObject:
+def cmd_rooms(session: Session, before_notice: int | None = None) -> JsonObject:
     world = session.world()
     report = session.sync()
     rooms: dict[str, JsonObject] = {}
@@ -2540,7 +2545,7 @@ def cmd_rooms(session: Session) -> JsonObject:
         "roster_known": session.client.roster_known,
         "mail_unread": mail_unread,
         "other_records": other,
-        "other_record_notices": _other_record_notices(session),
+        **_other_record_notices(session, before_notice),
         "next": next_steps,
         **report,
     })
@@ -3784,6 +3789,15 @@ def _draft_lines(view: JsonObject) -> list[str]:
     return lines
 
 
+def _notice_lines(result: JsonObject) -> list[str]:
+    lines: list[str] = []
+    for notice in _items(result.get("other_record_notices")):
+        lines.extend(_para(f"notice ({notice['kind']}, seq {notice['sequence']}): {notice['event_id']} by {notice['author']}"))
+    if result.get("next_notice_before") is not None:
+        lines.extend(_para(f"Older notices on this board: rooms --before-notice {result['next_notice_before']}"))
+    return lines
+
+
 def _next_lines(value: object) -> list[str]:
     out: list[str] = []
     for step in _items(value):
@@ -4010,8 +4024,7 @@ def render(result: JsonObject) -> str:
         lines.extend(_heading(f"What's New  {result['world']}  you: {result['principal']}"))
         lines.extend(_sync_lines(result))
         lines.append(f"  Unread: {result['count']}.")
-        for notice in _items(result.get("other_record_notices")):
-            lines.extend(_para(f"notice ({notice['kind']}, seq {notice['sequence']}): {notice['event_id']} by {notice['author']}"))
+        lines.extend(_notice_lines(result))
         lines.extend(_note(result["reader_notice"]))
         for group in _items(result["groups"]):
             lines.append("")
@@ -4050,9 +4063,8 @@ def render(result: JsonObject) -> str:
             lines.append("  No room posts are in your view yet.")
         for index, room in enumerate(rooms, 1):
             lines.extend(_para(f"{index:>3}. {room['name']}   posts: {room['posts']}   unread: {room['unread']}"))
-        lines.append(f"  Unread in Mail: {result['mail_unread']}.  Other records not shown here: {result['other_records']}.")
-        for notice in _items(result.get("other_record_notices")):
-            lines.extend(_para(f"notice ({notice['kind']}, seq {notice['sequence']}): {notice['event_id']} by {notice['author']}"))
+        lines.append(f"  Unread in Mail: {result['mail_unread']}.  Other records in your view: {result['other_records']}.")
+        lines.extend(_notice_lines(result))
         lines.extend(_next_lines(result.get("next")))
     elif command == "room" and result.get("outcome") in ("updated", "declined", "left"):
         lines.extend(_heading(f"Room {result.get('room_id', '')}"))
@@ -4404,7 +4416,10 @@ COMMANDS: tuple[CommandSpec, ...] = (
         Flag("--resume", None, "start where the last digest stopped, kept in the state file"),
         PEEK,
     )),
-    CommandSpec("rooms", (("", "topics and persistent rooms (rooms.v1) in your view, with counts"),), "local_state", True, True, READING),
+    CommandSpec("rooms", (("[--before-notice SEQUENCE]", "topics and persistent rooms (rooms.v1) in your view, with counts"),),
+        "local_state", True, True, READING, (
+            Flag("--before-notice", "SEQUENCE", "show older notices before this event sequence", bounds=(1, 2**63 - 1)),
+        )),
     CommandSpec("room", (
         ("[NAME] [--peek]", "posts in one whole-roster topic; omit NAME for posts without a topic"),
         ("--id ROOM_ID [--peek]", "inspect a persistent room (rooms.v1) by room_id and read its posts"),
@@ -4536,6 +4551,10 @@ def validate_next_argv(argv: Sequence[str]) -> None:
             rid = first_val("--room-id")
             if rid is not None and not valid_room_id(rid):
                 raise BoardError("invalid_next", f"Invalid --room-id in next step: {rid}")
+    elif cmd_name == "rooms":
+        boundary = first_val("--before-notice")
+        if boundary is not None and (not re.fullmatch(r"[0-9]{1,19}", boundary) or not 1 <= int(boundary) < 2**63):
+            raise BoardError("invalid_next", "Invalid --before-notice sequence")
     elif cmd_name == "digest":
         if has("--after") and has("--resume"):
             raise BoardError("invalid_next", "digest cannot combine --after and --resume")
@@ -4631,7 +4650,8 @@ def _bounded_number(flag: Flag) -> Callable[[str], int]:
     low, high = flag.bounds if flag.bounds is not None else (0, 0)
 
     def parse(text: str) -> int:
-        if not re.fullmatch(r"[0-9]{1,10}", text) or not low <= int(text) <= high:
+        digits = r"[0-9]{1,19}" if flag.name == "--before-notice" else r"[0-9]{1,10}"
+        if not re.fullmatch(digits, text) or not low <= int(text) <= high:
             raise argparse.ArgumentTypeError(f"{flag.name} takes a number from {low} to {high}")
         return int(text)
 
@@ -4779,7 +4799,7 @@ def run(session: Session, args: argparse.Namespace) -> JsonObject:
             after=args.after, resume=args.resume, peek=args.peek,
         )
     if command == "rooms":
-        return cmd_rooms(session)
+        return cmd_rooms(session, args.before_notice)
     if command == "room":
         return _run_room(session, args)
     if command == "mail":

@@ -24,6 +24,31 @@ fn para(lines: &mut Vec<String>, body: &str) {
     }
 }
 
+fn notice_lines(lines: &mut Vec<String>, result: &Value) {
+    for notice in result["other_record_notices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        para(
+            lines,
+            &format!(
+                "notice ({}, seq {}): {} by {}",
+                text(&notice["kind"]),
+                notice["sequence"],
+                text(&notice["event_id"]),
+                text(&notice["author"])
+            ),
+        );
+    }
+    if let Some(seq) = result["next_notice_before"].as_i64() {
+        para(
+            lines,
+            &format!("Older notices on this board: rooms --before-notice {seq}"),
+        );
+    }
+}
+
 fn square(result: &Value) -> bool {
     result["board_kind"] == "town-square"
 }
@@ -1075,22 +1100,7 @@ pub fn render(result: &Value) -> String {
             heading(&mut lines, "What's New", result);
             sync_lines(&mut lines, &result["sync"]);
             para(&mut lines, &format!("Unread: {}.", result["unread"]));
-            for notice in result["other_record_notices"]
-                .as_array()
-                .into_iter()
-                .flatten()
-            {
-                para(
-                    &mut lines,
-                    &format!(
-                        "notice ({}, seq {}): {} by {}",
-                        text(&notice["kind"]),
-                        notice["sequence"],
-                        text(&notice["event_id"]),
-                        text(&notice["author"])
-                    ),
-                );
-            }
+            notice_lines(&mut lines, result);
             para(&mut lines, text(&result["reader_notice"]));
             groups(&mut lines, result);
             lines.push(String::new());
@@ -1170,22 +1180,7 @@ pub fn render(result: &Value) -> String {
                 &mut lines,
                 &format!("Other records in your view: {}.", result["other_records"]),
             );
-            for notice in result["other_record_notices"]
-                .as_array()
-                .into_iter()
-                .flatten()
-            {
-                para(
-                    &mut lines,
-                    &format!(
-                        "notice ({}, seq {}): {} by {}",
-                        text(&notice["kind"]),
-                        notice["sequence"],
-                        text(&notice["event_id"]),
-                        text(&notice["author"])
-                    ),
-                );
-            }
+            notice_lines(&mut lines, result);
             render_next(&mut lines, &result["next"]);
         }
         "room" | "mail" | "read" => {

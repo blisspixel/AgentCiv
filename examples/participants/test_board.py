@@ -2255,6 +2255,44 @@ class RustCommandsLiveTests(RustHost, CommandsLiveTests):
 
 
 class AudienceDeltaNextAndNoticesTests(BoardCase):
+    def test_notice_pages_use_exclusive_sequences_after_changes(self) -> None:
+        def submit(**fields: object) -> None:
+            data = {"protocol_version": "0.1-draft", "world": WORLD, "from": VISITOR, **fields}
+            request = urllib.request.Request(
+                f"{self.origin()}/collaborate", data=json.dumps(data).encode(),
+                headers={"Authorization": f"Bearer {TOKENS[VISITOR]}", "Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(request, timeout=10) as response:
+                self.assertEqual(response.status, 200)
+
+        def revision(n: int) -> None:
+            submit(type="artifact_revision", id=f"sub:r{n}", artifact_id=f"artifact:r{n}",
+                   to=[WRITER], media_type="application/json", body={"text": "fixture"})
+
+        revision(1)
+        self.post(VISITOR, "--to", WRITER, "--text", "still unread")
+        for n in range(2, 22):
+            revision(n)
+        initial = self.run_json(WRITER, "new", "--peek")
+        self.assertEqual([r["sequence"] for r in items(initial["other_record_notices"])], list(range(3, 23)))
+        self.assertEqual(initial["next_notice_before"], 3)
+        self.assertIn("rooms --before-notice 3", self.text(WRITER, "new", "--peek")[1])
+        submit(type="withdrawal", id="sub:withdraw-r1", target_from=VISITOR, artifact_id="artifact:r1", revision=1)
+        revision(22)
+        older = ("rooms", "--before-notice", "3")
+        prior = self.run_json(WRITER, *older)
+        self.assertEqual([r["kind"] for r in items(prior["other_record_notices"])], ["artifact.withdrawn"])
+        self.assertIsNone(prior["next_notice_before"])
+        self.assertIn("notice (artifact.withdrawn", self.text(WRITER, *older)[1])
+        self.assertEqual(self.run_json(WRITER, "new", "--peek")["count"], 1)
+        self.assertEqual(self.run_json(WRITER, "rooms")["next_notice_before"], 4)
+        self.assertEqual(self.run_json(THIRD, *older)["other_record_notices"], [])
+        for invalid in ("0", "-1", "+1", "9223372036854775808"):
+            args = ("rooms", "--before-notice", invalid)
+            self.assertNotEqual(self.text(WRITER, *args)[0], 0)
+            with self.assertRaises(board.BoardError):
+                board.validate_next_argv(args)
+
     def test_audience_delta_next_replay_and_other_record_notices(self) -> None:
         note = self.post(VISITOR, "--to", WRITER, "--text", "Visitor to Writer initial note")
         note_id = str(note["event_id"])
