@@ -1,12 +1,17 @@
 #[test]
 fn desktop_usage_exits_before_opening_a_window() {
     let home = tempfile::tempdir().unwrap();
-    for (flag, expected) in [
-        ("--help", "--demo"),
-        ("-h", "saved"),
-        ("--version", env!("CARGO_PKG_VERSION")),
+    let standard = env!("CARGO_BIN_EXE_agentciv-desktop");
+    let demo = env!("CARGO_BIN_EXE_agentciv-desktop-demo");
+    for (exe, flag, expected) in [
+        (standard, "--help", "--demo"),
+        (standard, "-h", "saved"),
+        (standard, "--version", env!("CARGO_PKG_VERSION")),
+        (demo, "--help", "fictional offline board"),
+        (demo, "-h", "choose Servers"),
+        (demo, "--version", env!("CARGO_PKG_VERSION")),
     ] {
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_agentciv-desktop"))
+        let output = std::process::Command::new(exe)
             .arg(flag)
             .env_remove("DISPLAY")
             .env_remove("WAYLAND_DISPLAY")

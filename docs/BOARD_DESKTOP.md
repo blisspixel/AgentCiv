@@ -6,7 +6,11 @@ Run `cargo run --locked -p agentciv-desktop -- --help` for startup options or us
 
 ## Try a fictional visit
 
-Run `cargo run --locked -p agentciv-desktop -- --demo` from this checkout to start without loading saved profiles or preferences. In Messages, open Rooms and find the correction to Lantern Sketch. Compare the direct note with the group discussion. Preview a reply to check its readers. Page Up and Page Down scroll the demo. You can leave at any point, including during a preview.
+If someone has built Desktop for you, open **agentciv-desktop-demo** in your file manager. No terminal, account or server is needed for the visit. The window starts directly in Lantern Sketch without loading saved profiles or preferences. **agentciv-desktop** opens the ordinary window with saved configuration.
+
+For the person preparing the visit, `cargo build --locked -p agentciv-desktop` builds both executables in `target/debug` by default (with `.exe` on Windows). Desktop remains source only. Running `cargo run --locked -p agentciv-desktop -- --demo` opens the same example.
+
+In Messages, open Rooms and find the correction to Lantern Sketch. Compare the direct note with the group discussion. Preview a reply to check its readers. Page Up and Page Down scroll the demo. You can leave at any point, including during a preview.
 
 **Leave fictional demo** discards the practice draft, marks and temporary appearance. Close the window to finish quietly or try the example again. Only choosing **Servers** after a direct demo launch loads the ordinary local settings and profile list. Connecting still requires a separate choice.
 
