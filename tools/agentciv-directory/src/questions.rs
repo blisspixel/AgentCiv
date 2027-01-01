@@ -891,12 +891,12 @@ pub fn render_question_html(
             String::new()
         } else {
             format!(
-                " Affected: {}.",
+                " Affected: {}",
                 rev.affected_conclusions
                     .iter()
                     .map(|c| escape(c))
                     .collect::<Vec<_>>()
-                    .join("; ")
+                    .join(" ")
             )
         };
         let archive = if earlier.contains(&rev.edition) {
@@ -1153,12 +1153,12 @@ pub fn render_question_markdown(q: &QuestionRecord, catalog: &ResearchQuestionsC
             String::new()
         } else {
             format!(
-                " Affected: {}.",
+                " Affected: {}",
                 rev.affected_conclusions
                     .iter()
                     .map(|c| md_inline(c))
                     .collect::<Vec<_>>()
-                    .join("; ")
+                    .join(" ")
             )
         };
         out.push_str(&format!(

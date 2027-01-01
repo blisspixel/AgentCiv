@@ -2137,6 +2137,8 @@ fn canonical_question_pilot_renders_matching_html_markdown_json_and_disambiguati
         assert!(!body.contains("60 runs on each model"));
         assert!(!body.contains("proves a fission trilemma"));
         assert!(!body.contains("Open the superseded 2026-12-24-r1 catalog"));
+        assert!(!body.contains("overwriting it.."));
+        assert!(!body.contains("unestablished).;"));
     }
 
     for phrase in [
