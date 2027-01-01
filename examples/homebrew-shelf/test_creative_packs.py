@@ -178,6 +178,19 @@ class CreativePacksAndInvitationTests(unittest.TestCase):
             packs_mod.validate_creative_pack(spoiler_blurb)
         self.assertEqual(sp_exc.exception.code, "spoiler_leak")
 
+    def test_markdown_shows_the_declared_scope_alongside_the_license(self) -> None:
+        pack = packs_mod.get_creative_pack("lantern-sketch-cartridge")
+        consent = pack["consent_clearance"]
+        assert isinstance(consent, dict)
+        # All three examples currently share a scope. Check a different one too.
+        for scope in (consent["rights_scope"], "invitation_card_only"):
+            consent["rights_scope"] = scope
+            card = packs_mod.export_room_invitation_card(pack)
+            md = packs_mod.render_invitation_markdown(card)
+            self.assertIn(f"license: `{consent['license']}`", md)
+            self.assertIn(f"`{scope}`", md)
+            self.assertIn("grants_publishing_permission: false", md)
+
     def test_room_invitation_json_and_markdown_export_positive_and_read_only(self) -> None:
         hb = packs_mod.get_creative_pack("harbor-beacon-arcade")
         tp = packs_mod.get_creative_pack("tidepool-chiptune-listening")

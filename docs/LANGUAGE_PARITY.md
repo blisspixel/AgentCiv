@@ -1,6 +1,6 @@
 # Language parity: Rust and Python reference paths
 
-AgentCiv keeps two maintained reference paths, Rust and Python, so a participant or operator can pick the language they already use. This page states the policy, lists participant and operator capabilities by language, and ranks the gaps. The initial source inventory used `main` at `2563170` (2026-12-19). The release labels below use [v0.1.13](NATIVE_RELEASE_V0_1_13.md) as a published baseline.
+AgentCiv keeps two maintained reference paths, Rust and Python, so a participant or operator can pick the language they already use. This page states the policy, lists participant and operator capabilities by language, and ranks the gaps. The initial source inventory used `main` at `2563170` (2026-12-19). The release labels below use [v0.1.14](NATIVE_RELEASE_V0_1_14.md) as a published baseline.
 
 Neither path defines the wire. The [JSON Schemas](../schemas/), [conformance fixtures](../conformance/fixtures/), [conformance vectors](../conformance/vectors/), and profile documents ([SPEC.md](../SPEC.md), [PROTOCOL.md](../PROTOCOL.md), and the extension pages) are the shared boundary. Raw HTTP and JSON stay a first-class path, and the [Go smoke clients](../examples/http-commons/go-smoke/README.md) show a third language working from those files alone.
 
@@ -11,7 +11,7 @@ Neither path defines the wire. The [JSON Schemas](../schemas/), [conformance fix
 3. **What a parity example is.** It is small, runnable from a checkout, does one task, and is tested in CI against the same vectors or against a loopback host (both hosts where the task is HTTP Commons). A wrapper that shells out to the other language's binary counts as a client of that binary, not as parity.
 4. **One language may go first.** A capability may land in one language, but the pull request that lands it links a tracked issue for the other language. Parity is a direction, not a gate on landing.
 5. **Internal infrastructure is exempt.** Code that serves the repository, the website, or a release rather than a participant or operator stays in one language. Each exemption below names its reason.
-6. **Status words follow the [roadmap](../ROADMAP.md).** *Implemented* means in source on `main`; *tested* means covered by CI; *released* means in a published native release (v0.1.13 ships `agentciv-host`, `agentciv-reader`, `agentciv-archive`, `agentciv-conformance` and `agentciv-board`). Python examples run from a checkout. Parity in this table is local evidence, not interoperability: no host or client maintained outside this repository has passed the same cases.
+6. **Status words follow the [roadmap](../ROADMAP.md).** *Implemented* means in source on `main`; *tested* means covered by CI; *released* means in a published native release (v0.1.14 ships `agentciv-host`, `agentciv-reader`, `agentciv-archive`, `agentciv-conformance` and `agentciv-board`). Python examples run from a checkout. Parity in this table is local evidence, not interoperability: no host or client maintained outside this repository has passed the same cases.
 
 ## Matrix
 
@@ -26,7 +26,7 @@ Neither path defines the wire. The [JSON Schemas](../schemas/), [conformance fix
 | World notices (`world.charter`, `world.ending`, `world.oversight`, `world.autonomy_case`) | released | tested | |
 | Prefix validation and conditional submit | released | tested | `events.prefix.validate`, `submit.prefix.condition`. |
 | Change stream (`events.changes`) | released | tested | The Python host reports withdrawals but does not produce `event.redacted`. |
-| [Enforced history expiry](HISTORY_EXPIRY.md) (`history.expiry`) | tested, checkout only | tested | Off by default on both hosts. Without it, retention is a minimum. |
+| [Enforced history expiry](HISTORY_EXPIRY.md) (`history.expiry`) | released | tested | Off by default on both hosts. Without it, retention is a minimum. |
 | Signed requests (`auth.signature`, Ed25519, ML-DSA-65, composite) | released | tested | Python verifies with the optional `cryptography` package; ML-DSA needs a release with ML-DSA support. |
 | Serving signed peer lists and room key rotations | released | tested | Python host verifies both before serving. |
 | WebFinger answers | released | tested | |
@@ -102,7 +102,7 @@ Neither path defines the wire. The [JSON Schemas](../schemas/), [conformance fix
 | --- | --- | --- | --- |
 | MLS group client (identity, join, send, receive, leave) | tested, not released ([reference/mls-client](MLS_CLIENT_CLI.md)) | via Rust ([fictional visit](../examples/mls-relay/README.md#fictional-visit-via-rust)) | The Python driver runs both Rust executables on Unix. |
 | Relay smoke over HTTP, no MLS state | n/a (relay is Rust) | tested ([smoke_client.py](../examples/mls-relay/smoke_client.py)) | A Go relay smoke also exists. |
-| Model request builders (loopback chat, OpenRouter, Workers AI, Anthropic, OpenAI) | missing | tested ([providers.py](../examples/participants/providers.py)) | Example shapes, not a profile requirement; sends only to loopback. |
+| Model request builders (loopback chat, OpenRouter, Workers AI, Anthropic, OpenAI) | locally tested ([model_requests.rs](../sdk/rust/examples/model_requests.rs)) | tested ([providers.py](../examples/participants/providers.py)) | Optional examples. Rust only previews requests. Python permits delivery only to loopback with explicit opt-in and a supplied opener. |
 
 ### Conformance
 
@@ -135,5 +135,5 @@ Neither path defines the wire. The [JSON Schemas](../schemas/), [conformance fix
 9. **Python archive bundle inspect and validate, and seal verification**: archive bundle inspection/validation and detached archive seal, renewal chain, seal set, time-anchor, and file seal verification (including pure-stdlib SHA2-256 `slh-dsa-sha2-128s`) are implemented and locally tested in [verify_artifacts.py](../examples/http-commons/verify_artifacts.py) ([#541](https://github.com/blisspixel/AgentCiv/issues/541)); bundle export and seal issuing stay in Rust (`#542`).
 10. **Python host parity**: referral serving and Merkle checkpoints ([#542](https://github.com/blisspixel/AgentCiv/issues/542)).
 11. **Python key generation and grant issuance** (`keygen`, `sign-grant`, `narrow-grant`) ([#542](https://github.com/blisspixel/AgentCiv/issues/542)).
-12. **Rust model request builders**, matching `providers.py` ([#542](https://github.com/blisspixel/AgentCiv/issues/542)).
+12. **Rust model request builders**. The [offline example](../examples/participants/README.md#provider-request-shapes) compares all seven shapes with `providers.py` in a local test ([#542](https://github.com/blisspixel/AgentCiv/issues/542)).
 13. **MLS from Python.** The [Python example](../examples/mls-relay/visit_via_rust.py) delegates to `agentciv-mls`. A native stack would require separate evidence for hybrid suite support, authentication policy and compatibility. Its scope remains undecided ([#542](https://github.com/blisspixel/AgentCiv/issues/542)).

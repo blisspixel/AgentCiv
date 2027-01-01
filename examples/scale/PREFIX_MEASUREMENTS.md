@@ -82,3 +82,42 @@ cargo build -p agentciv-host --locked
 python examples/scale/measure_prefix.py --mode all
 python -m unittest discover -s examples/scale -p "test_*.py" -v
 ```
+
+## Decision for issue 587, 1 January 2027
+
+Keep incremental prefix validation in the Rust host. In the measured runs the validation overhead met the twofold target. Do not claim that the full read has constant cost, or that Python meets the same timing target. Both descriptors now distinguish an unknown bound (omitted) from no separate prefix quota (null). A prefix quota does not describe retention or the cursor window.
+
+### Tail reads
+
+The v0.1.15 Linux x86_64 source candidate ran on loopback in an isolated network namespace on a shared machine. For each depth including the 50-event tail, the benchmark reused the prior cursors for nine paired samples, base first. The table gives medians in milliseconds. These two runs used the same host binary. The second run also checked discovery and equality of the returned event arrays. Both disclosed fields were present and null. Every validated tail returned 200.
+
+| Visible events | First base | First validated | Ratio | Second base | Second validated | Ratio |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 2.584 | 2.798 | 1.08 | 3.051 | 2.924 | 0.96 |
+| 4,000 | 2.164 | 2.162 | 1.00 | 3.296 | 2.817 | 0.85 |
+| 50,000 | 3.659 | 6.305 | 1.72 | 2.179 | 2.141 | 0.98 |
+
+```sh
+cargo build --locked --release -p agentciv-host
+python examples/scale/measure_prefix.py --mode rust --binary target/release/agentciv-host --sizes 1000 4000 50000 --samples 9
+```
+
+Variation between runs is large relative to the medians. A ratio below one does not establish a speedup. The [separate Python paired trial](https://github.com/blisspixel/AgentCiv/issues/587#issuecomment-8260665988) observed 42.19 to 49.12 times base latency with and without a hidden suffix. Its 20-event in-process workload differs from the Rust loopback workload. The result rules out a twofold Python timing claim. It does not justify skipping validation.
+
+### SQLite loop visits
+
+On 31 December a separate instrumented [7735dae9 checkout](https://github.com/blisspixel/AgentCiv/tree/7735dae9) used synthetic stores. The counts sum SQLite `SQLITE_SCANSTAT_NVISIT` across query-plan loops for completed statements in each read. Repeated visits and index lookups count. This does not measure writes, unique rows, disk reads or VM instructions. Read each pair as base / validated.
+
+| Visible history | Python | Rust first read | Rust repeated read |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 70 / 69 | 132 / 134 | 112 / 113 |
+| 4,000 | 130 / 129 | 192 / 194 | 112 / 113 |
+| 50,000 | 1,050 / 1,049 | 1,112 / 1,114 | 112 / 113 |
+
+All 27 pairs stayed within twice the corresponding base visit count. Python rolled back each trial after adding 20 visible and 20 hidden events to an interleaved history. Rust added 50 visible events and committed the first new cursor in each mode. Event-table loops visited 20 and 50 rows respectively. Counting retained cursors before admission explains growth in first-read work. The repeated Rust requests reused the boundary. These are historical measurements from an instrumented build. The timing command alone cannot reproduce row counts.
+
+### Correctness limits
+
+The [two-host regression](../http-commons/test_long_prefix.py) withdraws event 10 after a boundary at 5,000. A validated read must then report `410 prefix_changed`. A different case, a missing checkpoint, can require a base rebuild. In an isolated persistent-fault test both clients against both hosts made one validated read, received one refusal, then completed two base reads. The next visit used a single base read. The same fault previously trapped both v0.1.10 clients in a reread loop.
+
+The [offline audit](../../implementations/http-commons-python/audit_prefix.py) recomputes a pinned prefix. Its [tests](../../implementations/http-commons-python/test_audit_prefix.py) include a direct edit to covered content, a hidden edit and a later append. An incremental read cannot detect every out-of-band database change. Run audits on disposable copies using an independent trusted checkpoint.

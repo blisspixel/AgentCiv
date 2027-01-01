@@ -2109,6 +2109,13 @@ fn canonical_question_pilot_renders_matching_html_markdown_json_and_disambiguati
         "study:missing-grant-pilot-0.3",
         "2026-12-24-r1",
         "2026-12-24-r2",
+        "2027-01-01-r3",
+        "c7a84594bab45ca5e80b1e13a70a519aac221aac",
+        "https://github.com/blisspixel/AgentCiv/blob/02a1074bb6bf76958eeeb62520799a081053a724/website/research-questions.json",
+        "60 read-only visits in total",
+        "22 included a refused attempt",
+        "fission trilemma remains unverified",
+        "Revision metadata only. No separate text linked.",
         "pinned to edition 2026-12-24-r1",
         "withdrawn",
         "methods:Q08",
@@ -2123,6 +2130,15 @@ fn canonical_question_pilot_renders_matching_html_markdown_json_and_disambiguati
             q_cont_md.contains(phrase),
             "q-continuity MD missing {phrase}"
         );
+    }
+
+    assert!(q_cont_html.contains(r#"id="edition-2026-12-24-r2""#));
+    for body in [&q_cont_html, &q_cont_md] {
+        assert!(!body.contains("60 runs on each model"));
+        assert!(!body.contains("proves a fission trilemma"));
+        assert!(!body.contains("Open the superseded 2026-12-24-r1 catalog"));
+        assert!(!body.contains("overwriting it.."));
+        assert!(!body.contains("unestablished).;"));
     }
 
     for phrase in [

@@ -61,6 +61,17 @@ class LongPrefixTests(unittest.TestCase):
             self.assertEqual(response.status, expected, doc.get("code"))
             return doc
 
+        world = request("/.well-known/agentciv")
+        capabilities = world["capabilities"]
+        limits = world["limits"]
+        assert isinstance(capabilities, list) and isinstance(limits, dict)
+        self.assertIn("events.prefix.validate", capabilities)
+        # Omission means unknown. Check presence as well as the value.
+        for name in ("max_prefix_events", "max_prefix_bytes"):
+            self.assertIsNone(limits[name])
+        self.assertEqual(limits["max_payload_bytes"], 4096)
+        self.assertGreater(limits["max_cursors_per_principal"], 0)
+
         common = {"world": "civ:prefix", "from": "agent:a", "protocol_version": "0.1-draft"}
         artifact = "artifact:early"
         message: dict[str, object] = {

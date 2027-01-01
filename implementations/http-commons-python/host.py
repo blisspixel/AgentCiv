@@ -6847,6 +6847,8 @@ class CommonsServer(ThreadingHTTPServer):
                 "outside_systems": "not_granted",
             },
             "limits": {"max_payload_bytes": self.config.max_payload_bytes,
+                       "max_prefix_events": None,
+                       "max_prefix_bytes": None,
                        "max_cursor_principals": MAX_CURSOR_OWNERS,
                        "max_cursors_per_principal": MAX_CURSORS_PER_OWNER,
                        "window_max_items": MAX_WINDOW_SIDE},

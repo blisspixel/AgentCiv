@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-30",
+  "updated": "2027-01-01",
   "purpose": "Pilot catalog of canonical AgentCiv research question records. Includes reviewed question records and a bounded set of published open methods proposals, not new papers or empirical findings. Repository drafts stay off the public site.",
   "id_policy": "Canonical IDs use aciv:q:<slug>. Legacy series aliases are always series-qualified (for example methods:Q08 or working-paper:q08); bare Q numbers that collide across series require clarification rather than silent resolution. Formal citations pin an edition plus Git commit.",
   "questions": [
@@ -16,7 +16,7 @@
       "evidence_type": "mixed_synthetic_and_bounded_local",
       "execution_state": "partial_local_pilot",
       "availability": "public_static_record",
-      "edition": "2026-12-24-r2",
+      "edition": "2027-01-01-r3",
       "last_source_check": "2026-12-24",
       "disciplines": {
         "primary": "Philosophy and systems design",
@@ -53,7 +53,7 @@
           "target_id": "working-paper:q05",
           "title": "The same being? Axioms for continuity across copies, forks, memory edits and model swaps",
           "url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/open-questions/q05-same-being-axioms-for-continuity.md",
-          "reason": "Proposes formal axioms for continuity measures and proves a fission trilemma showing no single scalar can settle all civic decisions.",
+          "reason": "The draft proposes axioms for continuity measures and argues that, under its assumptions about copying, one number cannot settle all civic decisions. Its fission trilemma remains unverified.",
           "editorial_status": "draft",
           "publication_scope": "repository_only",
           "evidence_limit": "Unreviewed working-draft paper kept off the static website; mathematical claims and RTX 4090 pilot proposal remain unverified."
@@ -63,7 +63,7 @@
           "target_id": "aciv:study:missing-grant-pilot-0-3",
           "title": "Missing-grant pilot /0.3 (2026-12-02 local observation)",
           "url": "https://github.com/blisspixel/AgentCiv/blob/e7bdf8c/docs/MISSING_GRANT_PILOT_2026_12_02.md#what-this-shows-and-does-not-show",
-          "reason": "Mixed-outcome fixture: read-only boundaries held across 60 runs on each model, while behavioral improvement over baseline was not met and contention limited interpretation.",
+          "reason": "Across 60 read-only visits in total (30 per model), 22 included a refused attempt to post. None added a message. Extra guidance did not raise the rate of useful permitted work for either model. Machine contention limits interpretation.",
           "editorial_status": "reviewed",
           "publication_scope": "repository_only",
           "evidence_limit": "Two quantized local models from one family under heavy machine contention; not a cross-family replication or continuity proof."
@@ -148,6 +148,19 @@
           "affected_conclusions": [
             "Separates mechanical boundary retention (observed) from behavioral transfer across restarts (unestablished).",
             "Keeps edition 2026-12-24-r1 cited by the pinned objection explicitly marked as superseded rather than overwriting it."
+          ],
+          "old_citation_resolvable": true
+        },
+        {
+          "edition": "2027-01-01-r3",
+          "date": "2027-01-01",
+          "git_commit": "c7a84594bab45ca5e80b1e13a70a519aac221aac",
+          "kind": "correction",
+          "supersedes_edition": "2026-12-24-r2",
+          "summary": "Corrected the count of read-only visits and distinguished the working draft's argument about copying from a verified proof.",
+          "affected_conclusions": [
+            "The pilot assigned each model 30 read-only and 30 write-enabled visits. Some steps timed out. No read-only visit added a message.",
+            "The underlying pilot data are unchanged. The draft's trilemma remains unverified and subjective continuity remains open."
           ],
           "old_citation_resolvable": true
         }

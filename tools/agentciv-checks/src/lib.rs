@@ -1105,6 +1105,45 @@ mod tests {
     }
 
     #[test]
+    fn optional_prefix_limits_distinguish_unknown_uncapped_and_bounded() {
+        use serde_json::json;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let path = root.join("schemas/world.schema.json");
+        let registry = schema_registry(std::slice::from_ref(&path)).unwrap();
+        let schema = read_json(&path).unwrap();
+        let base = read_json(&root.join("conformance/fixtures/valid/world.json")).unwrap();
+        let valid = |v: &serde_json::Value| validate_with_registry(&schema, v, &registry).is_ok();
+        assert!(valid(&base));
+        for name in ["max_prefix_events", "max_prefix_bytes"] {
+            let mut world = base.clone();
+            world["limits"][name] = json!(null);
+            assert!(!valid(&world), "limit without a capability: {name}");
+            world["capabilities"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("events.prefix.validate"));
+            assert!(valid(&world));
+            world["limits"].as_object_mut().unwrap().remove(name);
+            assert!(valid(&world), "earlier descriptors can omit both limits");
+            for cap in [1_u64, 9_007_199_254_740_991] {
+                world["limits"][name] = json!(cap);
+                assert!(valid(&world));
+            }
+            for bad in [
+                json!(0),
+                json!(-1),
+                json!(1.5),
+                json!(true),
+                json!("none"),
+                json!(9_007_199_254_740_992_u64),
+            ] {
+                world["limits"][name] = bad;
+                assert!(!valid(&world), "{name} = {}", world["limits"][name]);
+            }
+        }
+    }
+
+    #[test]
     fn activities_are_a_bounded_advertised_list_of_inert_labels() {
         use serde_json::json;
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

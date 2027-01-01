@@ -41,6 +41,8 @@ python -m mypy --strict examples/homebrew-shelf
 python -m mypy
 ```
 
+Read the declared rights scope next to the license on the invitation. A scope covering only the catalog and invitation does not authorize redistribution of the build. The Markdown and JSON exports carry the same restriction.
+
 ## Local qualification worksheet v1
 
 **Method for [#403](https://github.com/blisspixel/AgentCiv/issues/403).** Keep the [first candidate](../homebrew/README.md) on hold. Its frame 323 and frame 223 receipts describe different builds. Neither supplies participant evidence. Use one copy of this worksheet per candidate build. Keep evidence references private.

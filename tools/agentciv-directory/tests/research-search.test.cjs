@@ -241,6 +241,34 @@ async function openSearch(hash = '') {
   return {get, requests};
 }
 
+test('superseded citations open the pinned history entry without duplicating the question', async () => {
+  const edition = '2026-12-24-r2';
+  const q = continuity + '@' + edition;
+  const url = '/research/q-continuity#edition-' + edition;
+  const commit = '02a1074bb6bf76958eeeb62520799a081053a724';
+  const page = query(q);
+  assert.equal(page.total, 1);
+  assert.deepEqual(page.records[0].historical, {edition, commit});
+  assert.equal(page.records[0].url, url);
+  assert.equal(page.records[0].edition, '2027-01-01-r3');
+  assert.equal(query(q, 'kind=source').total, 0);
+  assert.equal(query(continuity + '@2026-12-24-r1').total, 0);
+  assert.equal(query('methods:Q06@' + edition).total, 0);
+  const current = query(continuity + '@2027-01-01-r3').records[0];
+  assert.equal(current.historical, undefined);
+  assert.equal(current.url, '/research/q-continuity');
+  const bad = structuredClone(current);
+  bad.details.earlier_editions[edition] = 'not-a-pin';
+  assert.equal(search({...index, records: [bad]}, new URLSearchParams({q})).total, 0);
+  const {get, requests} = await openSearch('#q=' + encodeURIComponent(q));
+  const row = get('rs-results').children[0];
+  assert.match(row.children[0].textContent, /02a1074b.*current edition/);
+  const link = row.children.find(node => node.children?.[0]?.href === url).children[0];
+  assert.match(link.textContent, /superseded 2026-12-24-r2/);
+  assert.ok(row.children.some(node => node.textContent === 'Current related records'));
+  assert.deepEqual(requests, ['/research-search.json']);
+});
+
 test('copied ambiguous queries focus the warning without interrupting typing', async () => {
   for (const suffix of ['', '&id=' + governing]) {
     const {get, requests} = await openSearch('#q=%20q08%20' + suffix);
@@ -350,7 +378,13 @@ test('offline queries verify both files and agree on the edition, status and typ
   const dir = path.resolve(__dirname, '../../../website/dist');
   const response = run(dir, '#q=methods:Q06&id=' + continuity);
   assert.deepEqual(response.results.map(r => r.id), [continuity]);
-  assert.equal(response.results[0].edition, '2026-12-24-r2');
+  assert.equal(response.results[0].edition, '2027-01-01-r3');
+  const prior = run(dir, '#q=aciv:q:continuity@2026-12-24-r2').results[0];
+  assert.equal(prior.edition, response.results[0].edition);
+  assert.equal(prior.url, '/research/q-continuity#edition-2026-12-24-r2');
+  assert.deepEqual(prior.historical, {
+    edition: '2026-12-24-r2', commit: '02a1074bb6bf76958eeeb62520799a081053a724'
+  });
   assert.equal(response.results[0].status, 'reviewed');
   assert.deepEqual(response.neighborhood, graph.neighborhoods[continuity]);
   assert.equal(response.snapshot, index.snapshot);

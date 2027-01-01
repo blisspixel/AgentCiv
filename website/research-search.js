@@ -32,6 +32,18 @@ function exactId(record, q) {
     || (record.edition && q.includes('@') && (record.id + '@' + record.edition).toLowerCase() === q);
 }
 
+// An earlier citation opens its history entry. Keep the current question,
+// facets and neighborhood distinct from the requested edition.
+function earlierCitation(record, q) {
+  if (record.kind !== 'question' || !q.startsWith(record.id.toLowerCase() + '@')) return;
+  const edition = q.slice(record.id.length + 1);
+  const commit = record.details.earlier_editions?.[edition];
+  if (edition !== record.edition && /^\d{4}-\d{2}-\d{2}-r[1-9]\d*$/.test(edition)
+      && typeof commit === 'string' && /^[a-f0-9]{40}$/.test(commit)) {
+    return {edition, commit};
+  }
+}
+
 function search(index, params) {
   const q = (params.get('q') || '').trim().toLowerCase();
   const term = words(q);
@@ -50,7 +62,8 @@ function search(index, params) {
   const matches = [];
   for (const record of index.records) {
     if (!filters.every(([key, wanted]) => accepts(record, key, wanted))) continue;
-    const exact = q && exactId(record, q);
+    const historical = qualified && earlierCitation(record, q);
+    const exact = historical || (q && exactId(record, q));
     // Keep slugs and qualified identifiers together. Scattered common
     // words in a long dossier are not evidence of an exact record hit.
     if (!exact && qualified) continue;
@@ -63,7 +76,8 @@ function search(index, params) {
       rank = exact ? 5 : title === term ? 4 : title.includes(term) ? 3
         : record.text.includes(term) ? 2 : 1;
     }
-    matches.push({record, rank});
+    const hit = historical ? {...record, historical, url: safePath(record.url + '#edition-' + historical.edition)} : record;
+    matches.push({record: hit, rank});
   }
   matches.sort(({record: a, rank: x}, {record: b, rank: y}) => {
     if (sort === 'title') return compare(a.title.toLowerCase(), b.title.toLowerCase()) || byId(a, b);
@@ -122,7 +136,12 @@ async function read(path) {
 function result(record, params, triggers) {
   const item = element('li');
   const title = element('h2');
-  title.append(link(record.title, record.url));
+  const earlier = record.historical;
+  const heading = earlier ? record.title + ' (superseded ' + earlier.edition + ')' : record.title;
+  title.append(link(heading, record.url));
+  if (earlier) {
+    item.append(element('p', 'Earlier catalog at ' + earlier.commit.slice(0, 8) + '. The summary, links and status below describe the current edition.'));
+  }
   const details = record.details;
   const tags = [record.kind, record.status, record.state, details.authorization, details.checked];
   item.append(element('p', label(tags.filter(Boolean).join(' / ')), 'rs-meta'), title,
@@ -130,10 +149,10 @@ function result(record, params, triggers) {
     element('p', record.summary));
   if (details.citation) item.append(element('p', details.citation + ' / ' + details.locator, 'rs-meta'));
   if (details.limit) item.append(element('p', 'Limit: ' + details.limit));
-  const related = link('Related records', fragment(params, 'id', record.id));
-  related.ariaLabel = 'Related records for ' + record.title;
+  const related = link(earlier ? 'Current related records' : 'Related records', fragment(params, 'id', record.id));
+  related.ariaLabel = related.textContent + ' for ' + record.title;
   triggers.set(record.id, related);
-  item.append(related, ' / ', link('Markdown', record.markdown_url));
+  item.append(related, ' / ', link(earlier ? 'Current Markdown' : 'Markdown', record.markdown_url));
   return item;
 }
 
