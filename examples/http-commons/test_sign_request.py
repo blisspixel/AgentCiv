@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import secrets
 import shutil
 import ssl
 import subprocess
@@ -31,6 +32,7 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import keygen  # noqa: E402
 import sign_request as signer  # noqa: E402
 import walk  # noqa: E402
 
@@ -131,6 +133,82 @@ class VectorTests(unittest.TestCase):
         self.assertGreaterEqual(reproduced, 10)
         if signer.ml_dsa_available():
             self.assertGreaterEqual(verified, 10)
+
+
+class KeyGenerationTests(unittest.TestCase):
+    @needs_ml_dsa
+    def test_cli_creates_only_new_keys_and_reports_only_public_values(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            for alg in signer.REQUEST_ALGS:
+                out = Path(directory) / alg
+                argv = [sys.executable, str(Path(keygen.__file__)), "--out", str(out)]
+                if alg != signer.RECOMMENDED_ALG:
+                    argv.extend(["--alg", alg])
+                result = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=True)
+                self.assertEqual(result.stderr, "")
+                key = signer.load_key(out)
+                self.assertEqual(key.alg, alg)
+                if os.name == "posix":
+                    self.assertEqual(out.stat().st_mode & 0o777, 0o600)
+                report = json.loads(result.stdout)
+                self.assertFalse(report["private_key_printed"])
+                self.assertNotIn("private_key_b64", report)
+                self.assertNotIn(base64.b64encode(key.private_key).decode(), result.stdout)
+                self.assertEqual(report["key_id"], key.key_id)
+                self.assertEqual(report["pubkey_b64"], key.registration()["public_key_b64"])
+                self.assertEqual(len(key.sign(b"test")), signer.SIGNATURE_BYTES[alg])
+                retry = subprocess.run(argv, capture_output=True, text=True, timeout=30)
+                self.assertEqual((retry.returncode, retry.stdout, retry.stderr), (1, "", "output_exists\n"))
+                self.assertEqual(signer.load_key(out), key)
+
+    @needs_ml_dsa
+    def test_published_seeds_reproduce_request_and_grant_keys(self) -> None:
+        for item in vectors()["keys"]:
+            expected = request_key(item)
+            with mock.patch.object(secrets, "token_bytes", return_value=expected.private_key) as rng:
+                self.assertEqual(signer.generate_key(expected.alg), expected)
+                rng.assert_called_once_with(len(expected.private_key))
+
+        fixtures = json.loads((VECTORS.parent / "archive-seal-crypto-vectors.json").read_bytes())["keys"]
+        cases = json.loads((VECTORS.parent / "grant-credential-vectors.json").read_bytes())["cases"]
+        grants = {case["id"]: case for case in cases}
+        for name, field, case_id, index in (
+            ("ed25519_a", "ed25519_secret_hex", "ed25519-root-accepted", 0),
+            ("composite_a", "rfc10073_private_key_hex", "composite-root-mldsa65-child-accepted", 0),
+            ("ml_dsa_65_a", "ml_dsa_65_seed_hex", "composite-root-mldsa65-child-accepted", 1),
+        ):
+            seed = bytes.fromhex(fixtures[name][field])
+            case = grants[case_id]
+            record = case["chain"]["grants"][index]
+            with mock.patch.object(secrets, "token_bytes", return_value=seed):
+                key = signer.generate_key(record["alg"])
+            self.assertEqual(key.key_id, record["grantor_key_id"])
+            self.assertEqual(key.public_key, base64.b64decode(record["grantor_pubkey_b64"]))
+            signature = key.sign(case["preimages_utf8"][index].encode("ascii"))
+            if key.alg == signer.ED25519:
+                self.assertEqual(signature, base64.b64decode(record["signature_b64"]))
+
+    @needs_crypto
+    def test_failures_leave_no_key_or_staging_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "key"
+            with self.assertRaisesRegex(signer.SigningError, "unsupported_algorithm"):
+                keygen.keygen(path, "unknown")
+            with mock.patch.object(signer, "ml_dsa_available", return_value=False):
+                with self.assertRaisesRegex(signer.SigningError, "ml_dsa_unavailable"):
+                    keygen.keygen(path)
+            with mock.patch.object(secrets, "token_bytes", side_effect=OSError):
+                with self.assertRaisesRegex(signer.SigningError, "randomness_unavailable"):
+                    keygen.keygen(path, signer.ED25519)
+            for operation, failure, code in (
+                ("fsync", OSError, "output_unwritable"),
+                ("link", OSError, "output_unwritable"),
+                ("link", FileExistsError, "output_exists"),
+            ):
+                with mock.patch.object(os, operation, side_effect=failure):
+                    with self.assertRaisesRegex(signer.SigningError, code):
+                        keygen.keygen(path, signer.ED25519)
+                self.assertEqual(list(path.parent.iterdir()), [])
 
 
 class UrlTests(unittest.TestCase):
@@ -438,6 +516,17 @@ class HostRoundTripTests(unittest.TestCase):
         if os.name == "posix":
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         return path
+
+    @needs_ml_dsa
+    def test_rust_signer_accepts_python_key_files(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            for alg in signer.REQUEST_ALGS:
+                path = Path(directory) / alg
+                report = keygen.keygen(path, alg)
+                headers = signer.sign_request_with_cli(
+                    self.archive, path, "GET", "http://127.0.0.1:8080/events", WORLD
+                )
+                self.assertEqual([value for _, value in headers[:2]], [report["key_id"], alg])
 
     def test_both_hosts_accept_the_helper_and_refuse_tampering(self) -> None:
         for label in ("rust", "python"):

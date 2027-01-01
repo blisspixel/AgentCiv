@@ -3,10 +3,10 @@
 A single file for standard library clients. It builds the ten-line `agentciv-commons-req-v1`
 preimage and the five `X-AgentCiv-*` headers, and signs in one of two ways:
 
-- `sign_request` signs in process with a key file made by `agentciv-archive keygen`. That needs
+- `sign_request` signs in process with a key file made by `keygen.py` or `agentciv-archive keygen`. That needs
   the third-party `cryptography` package: Ed25519 works with any recent release, and
   `ml-dsa-65` and the recommended composite `ed25519+ml-dsa-65` need a release with ML-DSA
-  (48.0.0 or later wheels). It is imported only when a signature is made.
+  (48.0.0 or later wheels). It is imported only for cryptographic operations.
 - `sign_request_with_cli` runs `agentciv-archive sign-request` and needs only the standard
   library and that binary (built with `pq-seal`, as release binaries are, for the two
   post-quantum algorithms).
@@ -187,7 +187,7 @@ def ml_dsa_available() -> bool:
 
 @dataclass(frozen=True)
 class RequestKey:
-    """A request signing key read from an `agentciv-archive keygen` key file."""
+    """A request signing key in the archive key file format."""
 
     alg: str
     key_id: str
@@ -254,6 +254,32 @@ class RequestKey:
         except Exception as error:  # noqa: BLE001 - cryptography raises InvalidSignature
             raise SigningError("self_verification_failed") from error
         return signature
+
+
+def generate_key(alg: str = RECOMMENDED_ALG) -> RequestKey:
+    """Generate a request or grant signing key. Never substitute a different algorithm."""
+    if alg not in REQUEST_ALGS:
+        raise SigningError("unsupported_algorithm")
+    ed25519, mldsa = _crypto()
+    if alg != ED25519 and not ml_dsa_available():
+        raise SigningError("ml_dsa_unavailable")
+    try:
+        seed = secrets.token_bytes(PRIVATE_KEY_BYTES[alg])
+    except OSError as error:
+        raise SigningError("randomness_unavailable") from error
+
+    # RFC 10073 puts ML-DSA first in the private and public encodings.
+    from cryptography.exceptions import UnsupportedAlgorithm
+
+    try:
+        public = b""
+        if alg != ED25519:
+            public += mldsa.MLDSA65PrivateKey.from_seed_bytes(seed[:32]).public_key().public_bytes_raw()
+        if alg != ML_DSA_65:
+            public += ed25519.Ed25519PrivateKey.from_private_bytes(seed[-32:]).public_key().public_bytes_raw()
+    except UnsupportedAlgorithm as error:
+        raise SigningError("unsupported_algorithm") from error
+    return RequestKey(alg, key_id(alg, public), public, seed)
 
 
 def _strict_b64(text: object) -> bytes:
