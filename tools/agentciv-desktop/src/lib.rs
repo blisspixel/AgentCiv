@@ -305,7 +305,15 @@ impl Editor {
                 }
             }
             ui.group(|ui| {
-                ui.label(p.view["text"].as_str().unwrap_or_default());
+                let text = p.view["text"].as_str().unwrap_or_default();
+                if !demo_active && text == self.draft.text
+                    && let Some(file) = agentciv_board::attachments::Offer::parse(text)
+                {
+                    ui.label("Send now shares the description only. Upload the file separately from File options.");
+                    ui.push_id(&p.id, |ui| files::description(ui, &file, text));
+                } else {
+                    ui.label(text);
+                }
             });
             if self.draft.text.contains('\t') {
                 ui.small(
@@ -2108,16 +2116,21 @@ impl Desktop {
                                 if let Some(rid) = &p.room_id {
                                     ui.small(format!("Room ID   {rid} (rooms.v1)"));
                                 }
-                                ui.label(p.withheld.as_ref().unwrap_or(&p.text));
+                                if local && board.file_limit.is_some()
+                                    && let Some(panel) = files::Panel::new(p)
+                                {
+                                    ui.push_id(("offer", &p.area, &p.id), |ui| {
+                                        files::description(ui, &panel.selected.file, &p.text);
+                                        if ui.button("File options").clicked() {
+                                            self.visit.transfer = Some(panel);
+                                            self.status.clear();
+                                        }
+                                    });
+                                } else {
+                                    ui.label(p.withheld.as_ref().unwrap_or(&p.text));
+                                }
                                 ui.small(&p.shown_id);
                                 if local {
-                                    if board.file_limit.is_some()
-                                        && let Some(panel) = files::Panel::new(p)
-                                        && ui.button("File options").clicked()
-                                    {
-                                        self.visit.transfer = Some(panel);
-                                        self.status.clear();
-                                    }
                                     message::guarded_actions(
                                         ui,
                                         p,
