@@ -1465,3 +1465,51 @@ fn a_conflict_can_show_a_local_receipt_even_when_the_board_cannot_be_read() {
         "{text}"
     );
 }
+
+#[test]
+fn expiry_horizon_is_a_world_position_even_when_no_visible_copy_was_dropped() {
+    let expired =
+        json!({"code":"cursor_expired","history_expired":true,"expired_through_sequence":2});
+    for prior in [json!([]), json!([event(1, "agent:you", "old")])] {
+        let s = Scripted::new();
+        let args = ["new", "--peek"];
+        s.run(
+            vec![world(), Ok((200, page(prior.clone(), "c1", false)))],
+            &args,
+        );
+        let read = |problem: &Value| {
+            vec![
+                world(),
+                Ok((410, problem.to_string())),
+                Ok((
+                    200,
+                    page(json!([event(3, "agent:you", "retained")]), "c3", false),
+                )),
+            ]
+        };
+        let (status, view, _) = s.run(read(&expired), &args);
+        assert_eq!(status, 0);
+        assert_eq!(view["sync"]["history_expired"], true);
+        assert_eq!(view["sync"]["expired_through_sequence"], 2);
+        assert_eq!(view["sync"]["history_gap_possible"], true);
+        assert_eq!(
+            view["sync"]["dropped_count"],
+            prior.as_array().unwrap().len()
+        );
+        let (_, text) = s.text(read(&expired), &args);
+        assert!(text.contains("world sequence 2"), "{text}");
+        for problem in [
+            json!({"code":"cursor_expired"}),
+            json!({"code":"cursor_expired","expired_through_sequence":2}),
+            json!({"code":"cursor_expired","history_expired":true,"expired_through_sequence":0}),
+            json!({"code":"prefix_changed","history_expired":true,"expired_through_sequence":2}),
+        ] {
+            let (_, view, _) = s.run(read(&problem), &args);
+            let sync = &view["sync"];
+            assert_eq!(sync["resync_reason"], problem["code"]);
+            assert_eq!(sync["history_gap_possible"], true);
+            assert!(sync.get("history_expired").is_none());
+            assert!(sync.get("expired_through_sequence").is_none());
+        }
+    }
+}
