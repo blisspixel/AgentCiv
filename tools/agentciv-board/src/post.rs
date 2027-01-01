@@ -731,6 +731,9 @@ fn review(session: &mut Session, draft: &Draft, fresh: bool) -> Result<Value> {
             "the exact text using --text or --text-file"
         };
         let mut fields = String::new();
+        if draft.room_id.is_some() {
+            fields.push_str(" Keep the same --room-id.");
+        }
         if draft.room.is_some() {
             fields.push_str(" Keep the same --room label.");
         }

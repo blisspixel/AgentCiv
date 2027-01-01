@@ -1513,6 +1513,9 @@ impl Desktop {
                     ui.push_id(&row.id, |ui| {
                         ui.separator();
                         ui.strong(row.topic.as_deref().unwrap_or("No topic"));
+                        if let Some(id) = &row.room_id {
+                            ui.label(format!("Persistent room {id}"));
+                        }
                         ui.label(format!("To   {}", row.readers.join(", ")));
                         if let Some(parent) = &row.parent {
                             ui.label(format!("Reply to   {parent}"));

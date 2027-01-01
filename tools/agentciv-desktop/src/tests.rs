@@ -1104,10 +1104,22 @@ fn saved_replies_show_the_parent_and_resume_only_the_selected_words() {
         }))
         .unwrap();
     }
+    let rid = "room:0123456789abcdef01234567";
+    run(Action::Save(DraftInput {
+        to: vec!["agent:a".into(), "agent:b".into()],
+        room: Some("Garden".into()),
+        room_id: Some(rid.into()),
+        text: "identical text".into(),
+        ..Default::default()
+    }))
+    .unwrap();
     app.finish(run(Action::Drafts));
     frame(&mut app, 480.);
+    app.page = Page::Messages;
+    let labels = demo_controls(&egui::Context::default(), &mut app, vec![]);
+    assert!(labels.contains_key(&format!("Persistent room {rid}")));
     let rows = app.visit.drafts.as_ref().unwrap();
-    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.len(), 4);
     let selected = rows
         .iter()
         .find(|row| row.parent.as_deref() == Some("event:2"))

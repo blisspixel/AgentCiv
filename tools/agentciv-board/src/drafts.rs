@@ -197,7 +197,7 @@ fn lookup(s: &Session, id: &str) -> Result<(DraftInput, bool)> {
 // Move only unsent material. An unresolved send stays in place, even when
 // editing a different conversation. Persist changes together with the preview.
 pub(crate) fn select(s: &mut Session, d: &Draft) -> Result<()> {
-    let id = key(&d.to, d.room.as_deref(), d.re.as_deref());
+    let id = slot_for_draft(d);
     if let Some(p) = &s.state.pending {
         if p.status != "draft" {
             return Err(locked());

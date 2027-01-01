@@ -1797,7 +1797,11 @@ fn compose(app: &mut App, mode: Mode, quote: bool) {
     }
     let selected = app.selected_post();
     let area = match (&app.view, &selected) {
-        (View::Conversation(conversation), _) => Some(conversation.area.clone()),
+        // A thread can cross from a hosted room into a direct conversation.
+        // Replies follow the selected parent. New posts stay in the open area.
+        (View::Conversation(conversation), _) if mode == Mode::Post => {
+            Some(conversation.area.clone())
+        }
         (_, Some(post)) => Some(post.area.clone()),
         (View::Areas { selected }, None) => app
             .areas(&board)
@@ -1809,10 +1813,13 @@ fn compose(app: &mut App, mode: Mode, quote: bool) {
         app.status = "Select a post to reply to first.".to_owned();
         return;
     }
-    let sample = selected.as_ref().or_else(|| {
-        area.as_deref()
-            .and_then(|key| board.posts.iter().find(|post| post.area == key))
-    });
+    let sample = selected
+        .as_ref()
+        .filter(|p| Some(&p.area) == area.as_ref())
+        .or_else(|| {
+            area.as_deref()
+                .and_then(|key| board.posts.iter().find(|post| post.area == key))
+        });
     let hosted_room_id = area
         .as_deref()
         .and_then(|k| k.strip_prefix("room_id:"))
@@ -1890,7 +1897,12 @@ fn compose(app: &mut App, mode: Mode, quote: bool) {
         .board_ref(&board.name)
         .and_then(|local| local.drafts.get(&key))
         .cloned();
-    if kept.as_ref().is_some_and(|d| !belongs(&board, &key, d)) {
+    // Legacy screen keys combine topic and room id in one string. A
+    // literal topic can match that string without naming the same room.
+    if kept
+        .as_ref()
+        .is_some_and(|d| !belongs(&board, &key, d) || d.room_id != hosted_room_id || d.room != room)
+    {
         app.status =
             "Conflicting saved draft. Nothing was replaced. Check the local screen file.".into();
         return;
@@ -2003,7 +2015,7 @@ fn key_for_draft(board: &BoardView, d: &SavedDraft) -> String {
     )
 }
 
-fn belongs(board: &BoardView, key: &str, d: &SavedDraft) -> bool {
+pub(super) fn belongs(board: &BoardView, key: &str, d: &SavedDraft) -> bool {
     !d.everyone && key == key_for_draft(board, d)
 }
 
@@ -2057,8 +2069,12 @@ fn drafts(app: &mut App, which: &str) {
         readers.sort();
         readers.dedup();
         lines.push(format!(
-            "{number}   {}   {}{}   | {text}",
+            "{number}   {}   {}{}{}   | {text}",
             plain(&readers.join(", "), false),
+            d.room_id
+                .as_deref()
+                .map(|id| format!("Persistent room {}   ", plain(id, false)))
+                .unwrap_or_default(),
             plain(d.room.as_deref().unwrap_or("(no topic)"), false),
             d.re.as_deref()
                 .map(|id| format!("   Reply to {}", plain(id, false)))

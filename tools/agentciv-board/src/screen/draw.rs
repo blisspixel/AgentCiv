@@ -804,18 +804,26 @@ fn area_lines<'a>(
             };
             let local = app.store.board_ref(&board.name);
             let saved = local.is_some_and(|data| {
+                if let Some(rid) = area.room_id.as_deref() {
+                    return data.drafts.iter().any(|(key, draft)| {
+                        draft.room_id.as_deref() == Some(rid)
+                            && super::model::belongs(board, key, draft)
+                    });
+                }
                 !data.drafts.is_empty()
                     && board.posts.iter().filter(|p| p.area == area.key).any(|p| {
                         let mut readers = p.to.clone();
                         readers.push(p.author_id.clone());
                         let saved = |to: &[String]| {
                             [None, Some(p.id.as_str())].into_iter().any(|parent| {
-                                data.drafts.contains_key(&super::model::draft_key(
-                                    board,
-                                    to,
-                                    p.room.as_deref(),
-                                    parent,
-                                ))
+                                data.drafts
+                                    .get(&super::model::draft_key(
+                                        board,
+                                        to,
+                                        p.room.as_deref(),
+                                        parent,
+                                    ))
+                                    .is_some_and(|d| d.room_id.is_none())
                             })
                         };
                         saved(&readers)

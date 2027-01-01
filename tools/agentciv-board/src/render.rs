@@ -1043,6 +1043,9 @@ pub fn render(result: &Value) -> String {
                             d["topic"].as_str().unwrap_or("(no topic)")
                         ),
                     );
+                    if let Some(id) = d["room_id"].as_str() {
+                        para(&mut lines, &format!("  Persistent room {id}"));
+                    }
                     if let Some(id) = d["parent"].as_str() {
                         para(&mut lines, &format!("  Reply to {id}"));
                     }

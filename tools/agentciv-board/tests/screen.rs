@@ -2173,6 +2173,18 @@ fn rooms_v1_screen_renders_badges_banners_and_room_composer() {
     room_post.room_id = Some(steward_id.clone());
     room_post.to = strings(&["agent:a", "agent:b"]);
     board.posts.push(room_post);
+    let mut direct = post(
+        "e10",
+        "mail:agent:b",
+        "agent:b",
+        "12-19 10:16",
+        "Direct followup",
+        false,
+    );
+    direct.parent = Some("e9".into());
+    direct.parent_visible = true;
+    direct.to = strings(&["agent:a", "agent:b"]);
+    board.posts.push(direct);
 
     let mut app = app_with(vec![board]);
     let selected_area = |app: &App| -> Option<String> {
@@ -2214,6 +2226,15 @@ fn rooms_v1_screen_renders_badges_banners_and_room_composer() {
     let conv = render(&app, 120, 30);
     assert!(conv.contains("addressed_at_send_time"), "{conv}");
 
+    let mut thread = app_with(vec![app.board().unwrap().clone()]);
+    thread.view = app.view.clone();
+    press(&mut thread, &[Key::Char('t'), Key::Down, Key::Char('r')]);
+    let Some(Overlay::Composer(reply)) = &thread.overlay else {
+        panic!("expected direct reply")
+    };
+    assert_eq!(reply.re.as_deref(), Some("e10"));
+    assert_eq!(reply.room_id, None);
+
     // `c` inside persistent room opens composer pre-bound to `room_id`.
     press(&mut app, &[Key::Char('c')]);
     let Some(Overlay::Composer(c)) = &app.overlay else {
@@ -2223,6 +2244,34 @@ fn rooms_v1_screen_renders_badges_banners_and_room_composer() {
     let comp_frame = render(&app, 100, 30);
     assert!(comp_frame.contains(&steward_id), "{comp_frame}");
     press(&mut app, &[Key::Esc]);
+
+    press(&mut app, &[Key::Char('c')]);
+    press(&mut app, &chars("studio words"));
+    press(&mut app, &[Key::Esc]);
+    press(&mut app, &chars(":drafts"));
+    press(&mut app, &[Key::Enter]);
+    assert!(
+        matches!(&app.overlay, Some(Overlay::Drafts { text, .. }) if text.contains(&format!("Persistent room {steward_id}")))
+    );
+    press(&mut app, &[Key::Esc]);
+
+    let has_badge = |app: &App| {
+        render(app, 185, 30)
+            .lines()
+            .any(|line| line.contains("[steward]") && line.contains(" *"))
+    };
+    assert!(has_badge(&app));
+    // A legacy key for a literal topic can equal the persistent room key.
+    // Opening the room must never import those words into its composer.
+    let drafts = &mut app.store.board("home").drafts;
+    let saved = drafts.values_mut().next().unwrap();
+    saved.room = saved.room_id.take();
+    let before = drafts.clone();
+    assert!(!has_badge(&app));
+    press(&mut app, &[Key::Char('c')]);
+    assert!(app.overlay.is_none());
+    assert!(app.status.contains("Conflicting saved draft"));
+    assert_eq!(app.store.board("home").drafts, before);
 
     // Move to invited-only room: `c` refuses composing because agent:a has not joined yet.
     press(&mut app, &[Key::Esc]);
