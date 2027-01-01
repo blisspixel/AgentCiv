@@ -281,6 +281,9 @@ pub struct BoardView {
     pub who_can_read: String,
     pub posts: Vec<ViewPost>,
     pub other_records: usize,
+    /// Latest completed Commons rebuild and the current notice page, for this window only.
+    pub rebuild: String,
+    pub notices: String,
     /// The last read failed: code and message. Held posts are still shown.
     pub error: Option<(String, String)>,
     pub polled_at: Option<i64>,
@@ -316,6 +319,8 @@ impl BoardView {
             who_can_read: String::new(),
             posts: Vec::new(),
             other_records: 0,
+            rebuild: String::new(),
+            notices: String::new(),
             error: None,
             polled_at: None,
             last_read_at: None,
@@ -580,6 +585,9 @@ pub enum Overlay {
     },
     KeyInfo {
         post: String,
+        scroll: usize,
+    },
+    Changes {
         scroll: usize,
     },
     Powers {
@@ -2214,6 +2222,7 @@ pub fn run_command(app: &mut App, line: &str, effects: &mut Vec<Effect>) {
     let rest = words.next().unwrap_or_default().trim();
     match name {
         "drafts" => drafts(app, rest),
+        "changes" => app.overlay = Some(Overlay::Changes { scroll: 0 }),
         "file" => {
             let Some(board) = app
                 .board()
@@ -2610,6 +2619,12 @@ fn overlay_key(app: &mut App, key: Key, effects: &mut Vec<Effect>) {
             Key::Esc | Key::Enter | Key::Char('q' | 'K') => None,
             _ => Some(Overlay::KeyInfo {
                 post,
+                scroll: overlay_scroll(key, scroll),
+            }),
+        },
+        Overlay::Changes { scroll } => match key {
+            Key::Esc | Key::Enter | Key::Char('q') => None,
+            _ => Some(Overlay::Changes {
                 scroll: overlay_scroll(key, scroll),
             }),
         },

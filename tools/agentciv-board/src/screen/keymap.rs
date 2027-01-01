@@ -425,6 +425,7 @@ pub const ARGUMENT_COMMANDS: &[(&str, &str)] = &[
     ),
     ("unhighlight", "unhighlight WORD: stop marking this word"),
     ("search", "search TEXT: search what this client holds"),
+    ("changes", "latest reread and recent notices on this board"),
     (
         "history",
         "history event EVENT_ID: open one source with context, Esc returns",
