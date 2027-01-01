@@ -214,6 +214,23 @@ def _advance_to_tail(origin: str, token: str, prefix_mode: bool) -> tuple[str | 
             return after, pages, {"status": 200, "events_on_last_page": len(doc.get("events", []))}
 
 
+def _prefix_limits(descriptor: dict[str, Any]) -> dict[str, int | None]:
+    """Preserve the difference between an unknown limit and no separate limit."""
+    limits = descriptor["limits"]
+    if not isinstance(limits, dict):
+        raise ValueError("expected discovery limits")
+    result: dict[str, int | None] = {}
+    for unit in ("events", "bytes"):
+        key = f"max_prefix_{unit}"
+        if key not in limits:
+            continue
+        value = limits[key]
+        if value is not None and (type(value) is not int or not 1 <= value <= 2**53 - 1):
+            raise ValueError(f"invalid {key}")
+        result[f"prefix_limit_{unit}"] = value
+    return result
+
+
 def measure_prefix_scaling(
     binary: Path,
     sizes: tuple[int, ...] = DEFAULT_PREFIX_SIZES,
@@ -222,6 +239,7 @@ def measure_prefix_scaling(
 ) -> dict[str, Any]:
     """Measure base vs prefix-validated tail reads across and past 4,096 events (#587)."""
     rows: list[dict[str, Any]] = []
+    observed: dict[str, int | None] | None = None
     cliff_reproduced = False
     past_4096_sizes = [n for n in sizes if n > DEFAULT_PREFIX_CAP]
     past_4096_succeeded = bool(past_4096_sizes)
@@ -247,6 +265,13 @@ def measure_prefix_scaling(
             seed_visible_events(db, "agent:reader", 1, initial)
 
             with running_host(binary, conf) as origin:
+                status, descriptor = _http_json(origin, "/.well-known/agentciv", reader_tok)
+                if status != 200:
+                    raise RuntimeError("discovery failed")
+                advertised = _prefix_limits(descriptor)
+                if observed is not None and observed != advertised:
+                    raise RuntimeError("inconsistent prefix limits between runs")
+                observed = advertised
                 base_cursor, _, _ = _advance_to_tail(origin, reader_tok, prefix_mode=False)
                 pref_cursor, pages, _ = _advance_to_tail(origin, reader_tok, prefix_mode=True)
                 last_pages = pages
@@ -259,13 +284,16 @@ def measure_prefix_scaling(
 
                 for _ in range(samples):
                     t0 = time.perf_counter()
-                    b_status, _ = _http_json(origin, base_path, reader_tok)
+                    b_status, b_doc = _http_json(origin, base_path, reader_tok)
                     base_ms_samples.append((time.perf_counter() - t0) * 1000.0)
-                    assert b_status == 200
+                    if b_status != 200 or len(b_doc["events"]) != n - initial:
+                        raise RuntimeError("unexpected base page")
 
                     t1 = time.perf_counter()
                     p_status, p_doc = _http_json(origin, pref_path, reader_tok)
                     prefix_ms_samples.append((time.perf_counter() - t1) * 1000.0)
+                    if p_status == 200 and p_doc["events"] != b_doc["events"]:
+                        raise RuntimeError("validated page differs from base")
                     last_status = p_status
                     last_code = str(p_doc["code"]) if "code" in p_doc else None
                     if p_status == 410 and last_code == "prefix_unavailable":
@@ -291,7 +319,7 @@ def measure_prefix_scaling(
 
     return {
         "issue": 587,
-        "prefix_limit_events": None,
+        **(observed or {}),
         "prior_cliff_events": DEFAULT_PREFIX_CAP,
         "cliff_reproduced_at_4100": cliff_reproduced,
         "past_4096_succeeded": past_4096_succeeded,

@@ -14,6 +14,7 @@ if str(SCALE_DIR) not in sys.path:
     sys.path.insert(0, str(SCALE_DIR))
 
 from measure_longevity import (  # noqa: E402
+    _prefix_limits,
     find_host_binary,
     main,
     measure_cursor_longevity,
@@ -30,10 +31,21 @@ class LongevityMeasurementTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.binary = find_host_binary()
 
+    def test_prefix_limit_disclosure(self) -> None:
+        self.assertEqual(_prefix_limits({"limits": {}}), {})
+        self.assertEqual(
+            _prefix_limits({"limits": {"max_prefix_events": 4096, "max_prefix_bytes": None}}),
+            {"prefix_limit_events": 4096, "prefix_limit_bytes": None},
+        )
+        for bad in (True, 0, -1, 2**53, 1.5, "unknown"):
+            with self.assertRaises(ValueError):
+                _prefix_limits({"limits": {"max_prefix_events": bad}})
+
     def test_prefix_scaling_past_4096_without_cliff(self) -> None:
         report = measure_prefix_scaling(self.binary, sizes=(200, 4100, 5000), samples=1)
         self.assertEqual(report["issue"], 587)
         self.assertIsNone(report["prefix_limit_events"])
+        self.assertIsNone(report["prefix_limit_bytes"])
         self.assertFalse(report["cliff_reproduced_at_4100"])
         self.assertTrue(report["past_4096_succeeded"])
         rows = report["rows"]
