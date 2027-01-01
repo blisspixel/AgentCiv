@@ -119,6 +119,7 @@ struct Entry<'w> {
     session: Option<Session<'w>>,
     open_error: Option<BoardError>,
     rebuild: String,
+    read_denial: Option<&'static str>,
 }
 
 /// Every board the screen shows, with its session.
@@ -162,6 +163,7 @@ impl<'w> Boards<'w> {
                 session: None,
                 open_error: None,
                 rebuild: String::new(),
+                read_denial: None,
             };
             boards.reopen(&mut entry, now);
             boards.entries.push(entry);
@@ -293,6 +295,7 @@ impl<'w> Boards<'w> {
                 session: None,
                 open_error: None,
                 rebuild: String::new(),
+                read_denial: None,
             },
         );
         if entry.session.is_none() {
@@ -328,14 +331,19 @@ impl<'w> Boards<'w> {
                     };
                     let hosted_rooms = if let Ok(info_val) = &info
                         && info_val.capabilities.persistent_rooms
-                    {
+                        && !matches!(
+                            synced.as_ref().err().map(|e| e.code),
+                            Some("authentication_required" | "forbidden")
+                        ) {
                         match session.backend.list_rooms() {
                             Ok(rooms) => rooms
                                 .into_iter()
                                 .map(HostedRoomView::from_descriptor)
                                 .collect(),
                             Err(err) => {
-                                if synced.is_ok() {
+                                if synced.is_ok()
+                                    || matches!(err.code, "authentication_required" | "forbidden")
+                                {
                                     synced = Err(err);
                                 }
                                 Vec::new()
@@ -355,6 +363,17 @@ impl<'w> Boards<'w> {
             }
         };
         view.rebuild.clone_from(&entry.rebuild);
+        // An unreachable host after a refusal has not restored read access.
+        // Hold this board's screen closed until a complete successful poll.
+        if let Some(code) = view.read_denial() {
+            entry.read_denial = Some(code);
+        } else if view.loaded && view.error.is_none() {
+            entry.read_denial = None;
+        }
+        if let Some(code) = entry.read_denial {
+            view.withhold(code);
+            entry.rebuild.clone_from(&view.rebuild);
+        }
         if view.error.is_none()
             && view.profile_binding.is_some()
             && view.other_records > 0
@@ -410,6 +429,13 @@ impl<'w> Boards<'w> {
             }
             Command::Notes { board } => {
                 let index = self.index(&board).expect("checked board");
+                // A note can include a quotation from the old view.
+                if self.entries[index].read_denial.is_some() {
+                    return vec![Event::History {
+                        board,
+                        text: super::model::READ_DENIED.into(),
+                    }];
+                }
                 let text = match self.entries[index].session.as_ref() {
                     Some(session)
                         if !matches!(self.entries[index].profile.target, Target::Square(_)) =>
@@ -661,6 +687,11 @@ impl<'w> Boards<'w> {
         })?;
         if matches!(self.entries[index].profile.target, Target::Square(_)) {
             return Err(error_pair(&refuse("posting_unavailable", POSTING_CLOSED)));
+        }
+        if !matches!(sends, Sends::Local)
+            && let Some(code) = self.entries[index].read_denial
+        {
+            return Err((code.into(), super::model::READ_DENIED.into()));
         }
         let session = self.entries[index].session.as_mut().ok_or_else(|| {
             (

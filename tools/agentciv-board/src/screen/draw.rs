@@ -790,7 +790,7 @@ fn area_lines<'a>(
         .map(|(index, area)| {
             let kind = match area.kind.as_str() {
                 "mail" => "note ",
-                "group" => "group",
+                "group" => "group ",
                 "square" => "",
                 _ => "room ",
             };
