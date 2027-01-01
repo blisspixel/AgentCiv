@@ -31,7 +31,7 @@ def keygen(out: Path, alg: str = signer.RECOMMENDED_ALG) -> dict[str, object]:
         # Close before linking on Windows. The link also refuses a racing writer.
         with tempfile.NamedTemporaryFile(dir=out.parent, delete=False) as handle:
             staging = Path(handle.name)
-            if os.name == "posix":
+            if sys.platform != "win32" and os.name == "posix":
                 os.fchmod(handle.fileno(), 0o600)
             handle.write((json.dumps(document) + "\n").encode("ascii"))
             handle.flush()
