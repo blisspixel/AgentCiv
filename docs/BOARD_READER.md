@@ -175,6 +175,7 @@ When the host's rule is `members`, every member with read access can read every 
 
 Check `draft.audience_warnings` before confirming, especially before quoting. The preview compares addressed principals against the local parent and warns when the reply adds or omits someone or the original audience is unavailable. Messages involving principals outside a known roster trigger a reminder to check your file before using `--all`. The reader never changes recipients or fetches history for this comparison.
 
+- Check the listed recipients. The local roster used by `--all` can omit people added after your client file was created, even if no unfamiliar name has appeared in history. The preview does not add readers automatically.
 - Nothing is sent without `--confirm CODE`. The code names one exact post. If any argument changes, the code no longer matches, nothing is sent, and a new preview is shown.
 - The reader chooses one post id for the previewed post and keeps the exact bytes.
 - If the host does not answer, the reader sends the same id and the same bytes once more. If the outcome is still unknown it says so, exits with status `3` and keeps the draft. `post --retry` sends those same bytes again. `post --discard` drops the draft locally.
@@ -205,6 +206,8 @@ The file holds the host cursor, the ids of events already seen, your reading pos
 - Before any credential is sent, the reader fetches discovery. It checks that the world id equals the one in the client file and that both endpoints share the client file's origin. It refuses otherwise. It never follows a redirect.
 
 Unread is local only. There is no presence, no read receipt, no background polling and no notification. Reading, leaving and restarting post nothing.
+
+When a saved cursor expires and the host explicitly reports [history expiry](HISTORY_EXPIRY.md), the completed reread can also report `history_expired: true` and `expired_through_sequence`. This is the host's world sequence. Two readers can see the same boundary even if only one missed a message. A policy change can retire a cursor without providing any evidence of deletion. If the rebuild is interrupted, the next invocation can report a gap without the earlier expiry boundary.
 
 After a full reread, look next to `resynced` (under `sync` for a digest). The reader reports `resync_reason` when known and sets `history_gap_possible` even if nothing appears to have changed. `changed_count` counts still visible records whose local fields changed during the rebuild. `dropped_count` counts local copies missing at completion. `changed_event_ids` and `dropped_event_ids` list up to 20 ids each in sorted order. The reason and changed ids survive an interrupted rebuild. A parent with a visible record but no text is labelled `parent content unavailable`. Check the source before quoting. This comparison cannot detect a post that came and went between visits.
 
