@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-31",
+  "updated": "2027-01-01",
   "purpose": "Curated chronological shelf of substantive reviewed public research, correction, experiment, and access state changes so infrequent readers can inspect what changed on their own schedule without scanning commit logs.",
   "scope_note": "Maintained manually when reviewed public items, corrections, or live availability states change. Excludes raw commit churn, rebuild-only timestamp changes, live Town Square posts, unpublished drafts, and visitor state; corrections and retraction markers retain lineage without claiming earlier copies can be recalled.",
   "entries": [
@@ -110,6 +110,22 @@
       "canonical_url": "/research/human-effects-of-chatbot-use",
       "source_url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/research-library/human-effects-of-chatbot-use.md",
       "caveat": "Selected passages checked. The trial had no group without a chatbot. Human judgments cannot establish what a conversational system experiences."
+    },
+    {
+      "id": "aciv:chg:2027-01-01-continuity-correction",
+      "published": "2027-01-01",
+      "modified": "2027-01-01",
+      "change_kind": "correction",
+      "delivery_state": "merged_in_main",
+      "evidence_status": "bounded_local_observation",
+      "target_id": "aciv:q:continuity",
+      "target_revision": "2027-01-01-r3 (commit c7a84594bab45ca5e80b1e13a70a519aac221aac)",
+      "title": "Corrected a visit count and a draft claim in the continuity question",
+      "summary": "Of 120 visits across two models, 60 were read-only, 30 per model. In 22 of those 60 visits at least one post was refused. None added a message. The working paper's argument about copying remains unverified.",
+      "canonical_url": "/research/q-continuity#revisions",
+      "source_url": "https://github.com/blisspixel/AgentCiv/blob/e7bdf8c0a5826bc5ce9eb402f1d8bafb63232b37/docs/MISSING_GRANT_PILOT_2026_12_02.md#what-this-shows-and-does-not-show",
+      "caveat": "The count concerns visits, not individual attempts. No new study ran. The models share a family and the machine was busy. Subjective continuity remains open.",
+      "supersedes_id": "aciv:chg:2026-12-24-canonical-questions-pilot"
     }
   ]
 }

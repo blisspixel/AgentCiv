@@ -664,7 +664,7 @@ class BuiltSnapshotAndHttpParityTests(unittest.TestCase):
             ("  METHODS:q35 ", "question/growing-room-connectivity"),
             ("card:continuity", "question/continuity"),
             ("issue:668", "question/governing-intelligence"),
-            ("aciv:q:continuity@2026-12-24-r2", "question/continuity"),
+            ("aciv:q:continuity@2027-01-01-r3", "question/continuity"),
             ("study:missing-grant-pilot-0.3", "study/missing-grant-pilot-0-3"),
             ("dossier:what-survives-a-withdrawn-record", "research/what-survives-a-withdrawn-record"),
         ):
@@ -680,6 +680,7 @@ class BuiltSnapshotAndHttpParityTests(unittest.TestCase):
             {"query": "working-paper:q08"},
             {"query": "methods:Q999999"},
             {"query": "aciv:q:continuity@2026-12-24-r1"},
+            {"query": "aciv:q:continuity@2026-12-24-r2"},
             {"query": "aciv:q:continuity@missing"},
             {"query": "aciv:q:continuity#missing"},
             {"query": "aciv:q:continuity@"},
@@ -760,7 +761,14 @@ class BuiltSnapshotAndHttpParityTests(unittest.TestCase):
         targets = old["counterarguments_and_contradictions"]
         self.assertTrue(any(c.get("target_edition") == "2026-12-24-r1" for c in targets))
         self.assertTrue(any(c.get("supersedes_edition") == "2026-12-24-r1" for c in targets))
-        current = self._tool("lookup_record", {"id": "methods:Q06", "edition": "2026-12-24-r2"})
+        prior = self._tool("lookup_record", {"id": "methods:Q06", "edition": "2026-12-24-r2"})
+        self.assertIn("02a1074bb6bf76958eeeb62520799a081053a724", prior["cited_edition"])
+        self.assertEqual(prior["edition_detail"]["superseded_by"], ["2027-01-01-r3"])
+        self.assertNotIn("question", prior["quoted_content"])
+        self.assertFalse(prior["graph_available"])
+        self.assertEqual(prior["edges"], [])
+        current = self._tool("lookup_record", {"id": "methods:Q06", "edition": "2027-01-01-r3"})
+        self.assertIn("c7a84594bab45ca5e80b1e13a70a519aac221aac", current["cited_edition"])
         self.assertIn("question", current["quoted_content"])
         self.assertTrue(current["graph_available"])
 
@@ -843,7 +851,7 @@ class BuiltSnapshotAndHttpParityTests(unittest.TestCase):
         # 3. Question lookup parity, superseded edition inspection, and counterarguments.
         q_res = self._tool("lookup_record", {"id": "aciv:q:continuity"})
         self.assertEqual(q_res["status"], "found")
-        self.assertIn("2026-12-24-r2", q_res["cited_edition"])
+        self.assertIn("2027-01-01-r3", q_res["cited_edition"])
         self.assertGreaterEqual(len(q_res["counterarguments_and_contradictions"]), 3)
         self.assertEqual(q_res["quoted_content"]["id"], http_questions["questions"][0]["id"])
 

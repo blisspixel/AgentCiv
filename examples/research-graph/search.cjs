@@ -25,8 +25,8 @@ function run(dir, fragment) {
   }
   const page = search(index, params);
   if (page.error) throw new Error(page.error);
-  const results = page.records.map(({id, kind, title, status, state, url, edition, details}) => ({
-    id, kind, title, status, state, edition, identifier: details.identifier, url: safePath(url)
+  const results = page.records.map(({id, kind, title, status, state, url, edition, historical, details}) => ({
+    id, kind, title, status, state, edition, ...(historical ? {historical} : {}), identifier: details.identifier, url: safePath(url)
   }));
   const id = params.get('id');
   if (id && !records.some(r => r.id === id)) throw new Error('Unknown record ID');

@@ -154,7 +154,7 @@
         {
           "edition": "2027-01-01-r3",
           "date": "2027-01-01",
-          "git_commit": "0000000000000000000000000000000000000000",
+          "git_commit": "c7a84594bab45ca5e80b1e13a70a519aac221aac",
           "kind": "correction",
           "supersedes_edition": "2026-12-24-r2",
           "summary": "Corrected the count of read-only visits and distinguished the working draft's argument about copying from a verified proof.",
