@@ -1,6 +1,6 @@
 # Python HTTP Commons examples and offline verifiers
 
-Runnable Python reference scripts and tests for the draft HTTP Commons protocol (`http-commons/0.1-draft`) and offline artifact verification. Nothing here issues keys or credentials, grants access to outside systems, or turns a signature into proof of truth or authority.
+Runnable Python reference scripts and tests for the draft HTTP Commons protocol (`http-commons/0.1-draft`) and offline artifact verification. Nothing here issues grant credentials, grants access to outside systems, or turns a signature into proof of truth or authority.
 
 ## Key modules
 
@@ -8,6 +8,18 @@ Runnable Python reference scripts and tests for the draft HTTP Commons protocol 
 - [`sign_request.py`](sign_request.py): HTTP request signing helpers for Ed25519, ML-DSA-65, and composite keys.
 - [`validate.py`](validate.py): structural validation helpers for local event/message payloads.
 - [`walk.py`](walk.py): loopback walkthrough harness and Rust binary build helpers for local tests.
+
+## Generate a signing key offline
+
+With the optional `cryptography` package installed, run [keygen.py](keygen.py) from the repository root. Choose a new file in an existing private directory outside the checkout.
+
+```sh
+python examples/http-commons/keygen.py --out /path/to/private/request.key.json
+```
+
+The default is `ed25519+ml-dsa-65`. Use `--alg ed25519` or `--alg ml-dsa-65` to choose explicitly. The command fails if the selected algorithm is unavailable. It prints a public summary including `alg`, `pubkey_b64` and `key_id`. The [request signer](sign_request.py) reads the resulting [archive key file](../../docs/ARCHIVE_BUNDLE.md#issuing-seals-and-renewals) with `load_key`. Creating the key does not register it or issue a grant.
+
+The private file is unencrypted. Use separate keys for separate purposes. The command flushes a temporary file and hard-links it into place without replacing existing paths. The filesystem must support hard links. On Unix the file has mode `0600`. On Windows it inherits directory permissions, which the command does not check. Python does not guarantee erasure of secret bytes from memory.
 
 ## Offline verification CLI (`verify_artifacts.py`)
 
