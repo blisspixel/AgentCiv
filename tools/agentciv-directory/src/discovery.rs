@@ -117,6 +117,9 @@ pub struct EntryPoint {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Details {
+    /// Superseded question editions with a separate pinned catalog.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub earlier_editions: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub topic: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -350,6 +353,10 @@ pub(crate) fn from_catalogs(
         extra.insert(
             q.id.clone(),
             Details {
+                earlier_editions: q
+                    .earlier_editions()
+                    .map(|rev| (rev.edition.clone(), rev.git_commit.clone()))
+                    .collect(),
                 topic: q.disciplines.topic_shelf.clone(),
                 checked: q.last_source_check.clone(),
                 words: words.join(" "),

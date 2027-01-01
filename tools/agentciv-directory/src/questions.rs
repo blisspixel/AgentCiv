@@ -139,6 +139,35 @@ pub struct QuestionRevision {
     pub old_citation_resolvable: bool,
 }
 
+impl QuestionRecord {
+    /// A correction demo can name two editions in a single Git snapshot.
+    /// Only its last edition has text there. Keep older entries as metadata.
+    pub(crate) fn earlier_editions(&self) -> impl Iterator<Item = &QuestionRevision> {
+        self.revisions
+            .iter()
+            .enumerate()
+            .filter_map(|(index, rev)| {
+                let later = &self.revisions[index + 1..];
+                (rev.old_citation_resolvable
+                    && rev.git_commit.len() == 40
+                    && !later.iter().any(|r| r.git_commit == rev.git_commit)
+                    && later
+                        .iter()
+                        .any(|r| r.supersedes_edition.as_deref() == Some(&rev.edition)))
+                .then_some(rev)
+            })
+    }
+}
+
+impl QuestionRevision {
+    fn catalog_url(&self) -> String {
+        format!(
+            "https://github.com/blisspixel/AgentCiv/blob/{}/website/research-questions.json",
+            self.git_commit
+        )
+    }
+}
+
 /// Rejected or withdrawn contribution recorded transparently without erasing history.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -272,6 +301,12 @@ fn validate_question(
     for rev in &q.revisions {
         if !date(&rev.date) {
             return Err(format!("{}: invalid revision date {}", q.id, rev.edition));
+        }
+        if rev.git_commit.bytes().all(|b| b == b'0') {
+            return Err(format!(
+                "{}: placeholder revision commit {}",
+                q.id, rev.edition
+            ));
         }
         check_text(&q.id, &rev.summary, 500)?;
         for conclusion in &rev.affected_conclusions {
@@ -845,6 +880,7 @@ pub fn render_question_html(
         ));
     }
 
+    let earlier: BTreeSet<_> = q.earlier_editions().map(|r| &r.edition).collect();
     let mut revisions_html = String::new();
     for rev in &q.revisions {
         let supersedes = match &rev.supersedes_edition {
@@ -863,8 +899,20 @@ pub fn render_question_html(
                     .join("; ")
             )
         };
+        let archive = if earlier.contains(&rev.edition) {
+            format!(
+                " <a href=\"{}\">Open the superseded {} catalog</a>.",
+                escape(&rev.catalog_url()),
+                escape(&rev.edition)
+            )
+        } else if rev.edition != q.edition {
+            " Revision metadata only. No separate text linked.".to_owned()
+        } else {
+            String::new()
+        };
         revisions_html.push_str(&format!(
-            "<li><code>{}</code> ({}, commit <code>{}</code>, {}{}): {} Old citation resolvable: {}.{}</li>",
+            "<li id=\"edition-{}\"><code>{}</code> ({}, commit <code>{}</code>, {}{}): {} Old citation resolvable: {}.{}{archive}</li>",
+            escape(&rev.edition),
             escape(&rev.edition),
             escape(&rev.date),
             escape(&rev.git_commit),
@@ -1094,6 +1142,7 @@ pub fn render_question_markdown(q: &QuestionRecord, catalog: &ResearchQuestionsC
         ));
     }
 
+    let earlier: BTreeSet<_> = q.earlier_editions().map(|r| &r.edition).collect();
     out.push_str("\n## Revision and correction history\n\n");
     for rev in &q.revisions {
         let supersedes = match &rev.supersedes_edition {
@@ -1123,6 +1172,15 @@ pub fn render_question_markdown(q: &QuestionRecord, catalog: &ResearchQuestionsC
             rev.old_citation_resolvable,
             affected,
         ));
+        if earlier.contains(&rev.edition) {
+            out.push_str(&format!(
+                "  [Open the superseded {} catalog]({}).\n",
+                rev.edition,
+                rev.catalog_url()
+            ));
+        } else if rev.edition != q.edition {
+            out.push_str("  Revision metadata only. No separate text linked.\n");
+        }
     }
 
     if !q.withdrawn_contributions.is_empty() {
@@ -1390,6 +1448,31 @@ mod tests {
             resolve_reference(&catalog, "does-not-exist"),
             ReferenceResolution::NotFound
         ));
+    }
+
+    #[test]
+    fn distinct_resolvable_archives_require_a_full_source_pin_and_a_successor() {
+        let mut catalog =
+            parse_research_questions(&serde_json::to_vec(&sample_questions()).unwrap()).unwrap();
+        let q = &mut catalog.questions[0];
+        assert_eq!(q.earlier_editions().count(), 0);
+        q.revisions[0].git_commit = "a".repeat(40);
+        assert_eq!(q.earlier_editions().count(), 1);
+        q.revisions[0].old_citation_resolvable = false;
+        assert_eq!(q.earlier_editions().count(), 0);
+        q.revisions[0].old_citation_resolvable = true;
+        q.revisions[1].git_commit = "a".repeat(40);
+        assert_eq!(q.earlier_editions().count(), 0);
+        q.revisions[1].git_commit = "b".repeat(40);
+        q.revisions[1].supersedes_edition = None;
+        assert_eq!(q.earlier_editions().count(), 0);
+        let mut draft = sample_questions();
+        draft["questions"][0]["revisions"][1]["git_commit"] = json!("0".repeat(40));
+        assert!(
+            parse_research_questions(&serde_json::to_vec(&draft).unwrap())
+                .unwrap_err()
+                .contains("placeholder revision commit")
+        );
     }
 
     #[test]
