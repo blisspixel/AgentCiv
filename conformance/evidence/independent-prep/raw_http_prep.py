@@ -1503,10 +1503,12 @@ def find_rust_host_binary(repo_root: Path, *, build_if_missing: bool = False) ->
     """Locate or build agentciv-host via subprocess without importing reference/ code."""
     exe_name = "agentciv-host.exe" if os.name == "nt" else "agentciv-host"
     env_bin = os.environ.get("AGENTCIV_HOST_BIN")
-    if env_bin:
+    if env_bin is not None:
         candidate = Path(env_bin)
-        if candidate.is_file():
-            return candidate
+        if not candidate.is_file():
+            raise ValueError("AGENTCIV_HOST_BIN must point to a host executable")
+        # A bare filename must not trigger a second search on PATH.
+        return candidate.absolute()
 
     target_dir_raw = os.environ.get("CARGO_TARGET_DIR")
     search_roots = (
@@ -1821,6 +1823,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.launch_host:
         hosts = ("python", "rust") if args.launch_host == "both" else (args.launch_host,)
+        if "rust" in hosts and "AGENTCIV_HOST_BIN" in os.environ:
+            try:
+                find_rust_host_binary(args.repo_root)
+            except ValueError as error:
+                parser.error(str(error))
         results = [
             run_managed_host_exercise(repo_root=args.repo_root, host_kind=kind)
             for kind in hosts

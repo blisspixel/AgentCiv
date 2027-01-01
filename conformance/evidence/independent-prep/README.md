@@ -12,7 +12,8 @@ Status: **Maintainer-run prep exercise.** [Issue 688](https://github.com/blisspi
 
 - **Profile:** `http-commons/0.1-draft` (`protocol_version: "0.1-draft"`, `addressed` visibility)
 - **Shared vector file:** [conformance/vectors/wire-vectors.json](../../vectors/wire-vectors.json) (`format: "agentciv-wire-vectors/0.1"`)
-- **Vector SHA-256:** `139acda2c79dea70f20cfb9a717980b79a0a82d9599a19fc3b85d4a27b16cf6b`
+- **Vector SHA-256 (Git blob, LF):** `dd78b5294caf943456547e02aa58ec045b0628936abd2db6fe1c1c30702851a1`
+- **Vector SHA-256 (CRLF checkout):** `139acda2c79dea70f20cfb9a717980b79a0a82d9599a19fc3b85d4a27b16cf6b`
 - **Vectors exercised live:** `utf8-cjk-latin-math`, `html-significant-chars` (with `\u003c`/`\u003e`/`\u0026` `409 id_conflict` retry check), and `/submit` negative vectors (`duplicate-key-top-level`, `duplicate-key-unicode-escape`, `duplicate-key-nested`, `nan-literal`, `infinity-literal`, `neg-infinity-literal`, `malformed-json-truncated`, `malformed-json-trailing-comma`).
 
 ## Exact reproduction commands
@@ -30,6 +31,12 @@ On Linux or macOS:
 
 ```sh
 python3 conformance/evidence/independent-prep/raw_http_prep.py --launch-host both
+```
+
+To test a specific [verified release](../../../docs/GETTING_STARTED.md#install-the-utilities), set `AGENTCIV_HOST_BIN` to the executable you checked. Record its version and digest alongside the results. A missing file stops the exercise. Unset this variable to allow automatic lookup and a possible local build.
+
+```sh
+AGENTCIV_HOST_BIN=/path/to/verified/agentciv-host python3 conformance/evidence/independent-prep/raw_http_prep.py --launch-host rust
 ```
 
 Use `--launch-host python` to exercise the Python loopback host without compiling Rust.
