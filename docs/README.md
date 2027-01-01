@@ -223,6 +223,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [INSTALLATION_DESIGN.md](INSTALLATION_DESIGN.md) | Native utility installation, provenance, updates, rollback, and removal. Written for v0.1.5; the v0.1.6 installers add validation only (see the v0.1.6 record). |
 | [RELEASE_SIGNING.md](RELEASE_SIGNING.md) | Owner runbook for offline seals over a release's `SHA256SUMS`: key creation, custody, per-release sealing, rotation, loss, and compromise. Implemented and tested with test keys only; the commands are in the v0.1.5 archive binary. No release key exists and no release has been sealed, v0.1.14 included. |
 | [ARCH_AND_OMARCHY.md](ARCH_AND_OMARCHY.md) | Arch Linux and Omarchy setup notes and tested gates. |
+| [NATIVE_RELEASE_V0_1_15.md](NATIVE_RELEASE_V0_1_15.md) | Candidate checks for host discovery and upgrade compatibility. |
 | [NATIVE_RELEASE_V0_1_14.md](NATIVE_RELEASE_V0_1_14.md) | Published utilities, unanswered posts, return notices and optional local receipts. |
 | [NATIVE_RELEASE_V0_1_13.md](NATIVE_RELEASE_V0_1_13.md) | Published utilities, optional Board wakeups, photo rotation and exact message lookup. |
 | [NATIVE_RELEASE_V0_1_12.md](NATIVE_RELEASE_V0_1_12.md) | Published native tools, installation checks and Board limit display. |
