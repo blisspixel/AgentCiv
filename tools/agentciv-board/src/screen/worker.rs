@@ -118,6 +118,7 @@ struct Entry<'w> {
     profile: BoardProfile,
     session: Option<Session<'w>>,
     open_error: Option<BoardError>,
+    rebuild: String,
 }
 
 /// Every board the screen shows, with its session.
@@ -160,6 +161,7 @@ impl<'w> Boards<'w> {
                 profile,
                 session: None,
                 open_error: None,
+                rebuild: String::new(),
             };
             boards.reopen(&mut entry, now);
             boards.entries.push(entry);
@@ -290,12 +292,13 @@ impl<'w> Boards<'w> {
                 profile: BoardProfile::built_in_square(),
                 session: None,
                 open_error: None,
+                rebuild: String::new(),
             },
         );
         if entry.session.is_none() {
             self.reopen(&mut entry, now);
         }
-        let view = match entry.session.as_mut() {
+        let mut view = match entry.session.as_mut() {
             None => {
                 let mut view = BoardView::waiting(&entry.profile.name, kind_of(&entry.profile));
                 view.error = entry.open_error.as_ref().map(error_pair);
@@ -316,7 +319,11 @@ impl<'w> Boards<'w> {
                 } else {
                     let info = session.info();
                     let mut synced = match &info {
-                        Ok(_) => session.sync().map(|_| ()),
+                        Ok(_) => session.sync().map(|report| {
+                            if report["history_gap_possible"] == true {
+                                entry.rebuild = rebuild_report(session, &report);
+                            }
+                        }),
                         Err(error) => Err(error.clone()),
                     };
                     let hosted_rooms = if let Ok(info_val) = &info
@@ -347,6 +354,14 @@ impl<'w> Boards<'w> {
                 }
             }
         };
+        view.rebuild.clone_from(&entry.rebuild);
+        if view.error.is_none()
+            && view.profile_binding.is_some()
+            && view.other_records > 0
+            && let Some(session) = &entry.session
+        {
+            view.notices = recent_notices(session);
+        }
         self.entries[index] = entry;
         view
     }
@@ -959,6 +974,63 @@ fn describe_metadata(
         view.addressed = false;
     }
     view
+}
+
+// Bound bytes as well as screen columns, including strings of combining marks.
+// The fields passed here are already single-line display strings.
+fn report_field(session: &Session, text: &str) -> String {
+    let shown = session.scrub(text);
+    if shown.len() > 256 {
+        format!("{}...", &shown[..shown.floor_char_boundary(256)])
+    } else {
+        shown
+    }
+}
+
+fn rebuild_report(session: &Session, report: &Value) -> String {
+    let reason = report["resync_reason"].as_str().unwrap_or("unknown");
+    let mut lines = vec![
+        format!("Latest reread: {reason}"),
+        "Some history may be missing. Check the source before quoting.".into(),
+    ];
+    if let Some(seq) = report["expired_through_sequence"].as_i64() {
+        lines.push(format!(
+            "Deletion through world sequence {seq}. This position cannot tell you how many posts you missed."
+        ));
+    }
+    for (label, count, ids) in [
+        ("Changed records", "changed_count", "changed_event_ids"),
+        ("Local copies dropped", "dropped_count", "dropped_event_ids"),
+    ] {
+        lines.push(format!("{label}: {} (up to 20 IDs)", report[count]));
+        if let Some(items) = report[ids].as_array() {
+            for id in items.iter().filter_map(Value::as_str).take(20) {
+                lines.push(format!("  | {}", report_field(session, id)));
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+fn recent_notices(session: &Session) -> String {
+    let (items, older) = session.notice_page(None);
+    let mut lines = vec!["Recent notices (latest 20)".to_owned()];
+    for item in items {
+        let field = |name: &str| report_field(session, item[name].as_str().unwrap_or_default());
+        lines.push(format!(
+            "  | {} {} by {} ({})",
+            item["sequence"],
+            field("kind"),
+            field("author"),
+            field("event_id")
+        ));
+    }
+    if let Some(seq) = older {
+        lines.push(format!(
+            "Earlier notices in the line client for this board:\nrooms --before-notice {seq}"
+        ));
+    }
+    lines.join("\n")
 }
 
 pub fn describe(profile: &BoardProfile, session: &Session, info: Option<&BoardInfo>) -> BoardView {

@@ -383,6 +383,14 @@ fn audience_warnings(session: &Session, draft: &Draft) -> Vec<&'static str> {
     {
         warnings.push("Your local history includes names outside this roster. Check the roster before using --all.");
     }
+    if draft.room_id.is_none()
+        && client.roster_known()
+        && client.members.iter().all(|name| draft.to.contains(name))
+    {
+        warnings.push(
+            "Your local roster may omit later joiners. Check the listed recipients before sending.",
+        );
+    }
     warnings
 }
 
@@ -841,7 +849,7 @@ fn attach_uncertain_next(result: &mut Value) -> Result<()> {
 /// Send the pending post. A retry always reuses the same id, and on a board that needs no
 /// fresh proof per attempt, the same bytes.
 pub fn send_pending(session: &mut Session) -> Result<Value> {
-    session.info()?;
+    let commons = session.info()?.kind == crate::profiles::KIND_HTTP_COMMONS;
     let pending = session.state.pending.clone().ok_or_else(|| {
         refuse(
             "nothing_pending",
@@ -969,6 +977,17 @@ pub fn send_pending(session: &mut Session) -> Result<Value> {
             if let Some(revision) = terms {
                 result["accepted_terms_revision"] = json!(revision);
             }
+            if commons {
+                session.state.remember_receipt(
+                    crate::state::Receipt {
+                        message_id: pending.id.clone(),
+                        event_id: event_id.clone(),
+                        sequence,
+                    },
+                    &session.client.token,
+                    std::env::var("AGENTCIV_KEEP_RECEIPTS").as_deref() == Ok("1"),
+                );
+            }
             session.state.pending = None;
             session.state.seen.insert(event_id.clone());
             session.state.save()?;
@@ -990,7 +1009,20 @@ pub fn send_pending(session: &mut Session) -> Result<Value> {
             attach_uncertain_next(&mut result)?;
             Ok(result)
         }
-        SubmitOutcome::IdConflict => conflict(session, &pending, result),
+        SubmitOutcome::IdConflict => {
+            let mut result = conflict(session, &pending, result)?;
+            if commons && let Some(receipt) = session.state.earlier_receipt(&pending.id) {
+                result["earlier_receipt"] = json!(receipt);
+                result["message"] = json!(format!(
+                    "{} Earlier local receipt for {}: event {}, sequence {}. This local history cannot establish current visibility, delivery or authority.",
+                    result["message"].as_str().unwrap_or_default(),
+                    receipt.message_id,
+                    receipt.event_id,
+                    receipt.sequence
+                ));
+            }
+            Ok(result)
+        }
         SubmitOutcome::NotRecorded { code, message } => {
             if code == "terms_changed" && terms.is_some() {
                 session.state.pending.as_mut().expect("pending post").status = "draft".to_owned();

@@ -573,6 +573,59 @@ class PostingTests(BoardCase):
         self.assertIn("no pending post", str(self.run_json(VISITOR, "post", "--discard")["message"]))
         self.assertEqual(self.run_json(WRITER, "new")["count"], 0)
 
+    @patch.dict(os.environ, {"AGENTCIV_KEEP_RECEIPTS": "1"})
+    def test_receipt_log_survives_restart_and_identifies_conflict_without_a_read(self) -> None:
+        arguments = ["post", "--all", "--text", "original draft"]
+        shown = self.run_json(VISITOR, *arguments)
+        pending = self.stored_state(VISITOR)["pending"]
+        assert isinstance(pending, dict)
+        done = self.run_json(VISITOR, *arguments, "--confirm", str(shown["confirm"]))
+        entry = {key: done[key] for key in ("message_id", "event_id", "sequence")}
+        state = self.stored_state(VISITOR)
+        self.assertEqual(state["receipts"], [entry])
+        self.run_json(WRITER, "new")
+        self.assertNotIn("receipts", self.stored_state(WRITER))
+
+        # Recreate a faulty retry with different bytes and the same message id.
+        pending.update(status="uncertain", request_utf8=str(pending["request_utf8"]).replace("original draft", "changed"))
+        state["pending"] = pending
+        self.state_file(VISITOR).write_text(json.dumps(state), encoding="ascii")
+        self.restart(self.visibility, grants=((VISITOR, False, True), *GRANTS[1:]))
+        conflict = self.run_json(VISITOR, "post", "--retry")
+        self.assertEqual(conflict["outcome"], "conflict")
+        self.assertEqual(conflict["earlier_receipt"], entry)
+        self.assertIn("could not be read", conflict["message"])
+        self.assertIn("Earlier local receipt", conflict["message"])
+        self.assertFalse(conflict["new_id_chosen"])
+        self.assertEqual(self.stored_state(VISITOR)["receipts"], [entry])
+        self.restart(self.visibility)
+        code, out = self.text(VISITOR, "post", "--retry")
+        self.assertEqual(code, 1)
+        self.assertIn("Earlier local receipt", flat(out))
+        self.assertIn(str(done["event_id"]), flat(out))
+
+    @patch.dict(os.environ, {"AGENTCIV_KEEP_RECEIPTS": ""})
+    def test_local_receipt_limit_and_malformed_state(self) -> None:
+        first = self.post(VISITOR, "--all", "--text", "first")
+        state = self.stored_state(VISITOR)
+        self.assertNotIn("receipts", state)
+        entries = [{"message_id": f"message:{i}", "event_id": f"event:{i}", "sequence": i} for i in range(32)]
+        state["receipts"] = entries
+        path = self.state_file(VISITOR)
+        path.write_text(json.dumps(state), encoding="ascii")
+        last = self.post(VISITOR, "--all", "--text", "last")
+        self.assertNotEqual(first["event_id"], last["event_id"])
+        self.assertEqual(self.stored_state(VISITOR)["receipts"], [
+            *entries[1:], {key: last[key] for key in ("message_id", "event_id", "sequence")},
+        ])
+        for broken in (None, [None], entries * 2, [dict(entries[0], sequence=True)],
+                       [dict(entries[0], event_id="x" * 1025)], [dict(entries[0], body="extra")],
+                       [dict(entries[0], message_id="x\ny")]):
+            state["receipts"] = broken
+            path.write_text(json.dumps(state), encoding="ascii")
+            self.assertEqual(self.run_json(VISITOR, "new")["code"], "invalid_state")
+        self.assertEqual(len(self.transport.posts()), 2)
+
     def test_id_conflict_never_picks_a_new_id_and_reports_the_earlier_attempt(self) -> None:
         arguments = ["post", "--all", "--text", "the original"]
         shown = self.run_json(VISITOR, *arguments)
@@ -980,6 +1033,8 @@ class Scripted(board.Transport):
         self.events = events
         self.capabilities = capabilities if capabilities is not None else ["events.read", "messages.submit"]
         self.generation = 0
+        self.expiry_problem: JsonObject = {}
+        self.history: JsonObject = {"visibility": "addressed", "retention_seconds": 60}
         self.calls: list[str] = []
         self.prefix_limit: int | None = None
         self.prefix_page_limit: int | None = None
@@ -995,7 +1050,7 @@ class Scripted(board.Transport):
             return 200, json.dumps({
                 "protocol_version": "0.1-draft", "profile": board.PROFILE, "type": "world", "id": WORLD, "title": "Scripted",
                 "capabilities": self.capabilities, "endpoints": {"events": self.origin + "/events", "submit": self.origin + "/submit"},
-                "history": {"visibility": "addressed", "retention_seconds": 60}, "limits": {"max_payload_bytes": 4096},
+                "history": self.history, "limits": {"max_payload_bytes": 4096},
             }).encode()
         if self.status is not None:
             return self.status, json.dumps({"status": self.status, "code": "Not A Safe Code"}).encode()
@@ -1010,7 +1065,7 @@ class Scripted(board.Transport):
             if not generation.isdigit():
                 return 400, json.dumps({"status": 400, "code": "invalid_cursor"}).encode()
             if int(generation) != self.generation:
-                return 410, json.dumps({"status": 410, "code": "cursor_expired"}).encode()
+                return 410, json.dumps({"status": 410, "code": "cursor_expired", **self.expiry_problem}).encode()
             start = int(offset)
         chunk = self.events[start:start + 2]
         if prefix and self.prefix_page_limit is not None and start + len(chunk) > self.prefix_page_limit:
@@ -1097,6 +1152,45 @@ class ScriptedCase(unittest.TestCase):
             self.assertEqual(caught.exception.code, code)
             self.assertNotIn("Not A Safe Code", caught.exception.message)
 
+    def test_advertised_expiry_requires_capability_and_valid_delay(self) -> None:
+        self.host.history["expiry"] = {"max_delay_seconds": 60}
+        self.assertEqual(board.cmd_welcome(self.session())["retention_notice"], board.RETENTION_NOTICE)
+        self.host.capabilities.append("history.expiry")
+        for delay in (1, 86_400, 0, 86_401, True):
+            self.host.history["expiry"] = {"max_delay_seconds": delay}
+            expected = delay if not isinstance(delay, bool) and 1 <= delay <= 86_400 else None
+            welcome = board.cmd_welcome(self.session())
+            self.assertEqual(welcome["expiry_max_delay_seconds"], expected)
+            self.assertEqual("advertises expiry" in flat(board.render(welcome)), expected is not None)
+            self.assertEqual(board.cmd_powers(self.session())["retention_notice"], welcome["retention_notice"])
+
+    def test_expiry_horizon_is_shared_even_if_no_local_copy_was_dropped(self) -> None:
+        third = board.Client(Scripted.origin, WORLD, THIRD, TOKENS[THIRD], tuple(ROSTER))
+        self.events[:] = [event(1, WRITER, "old", [VISITOR])]
+        board.cmd_new(self.session())
+        self.events.clear()
+        board.cmd_new(board.Session(third, self.directory / "state", self.host))
+        self.events[:] = [event(3, WRITER, "retained")]
+        self.host.generation += 1
+        self.host.expiry_problem = {"history_expired": True, "expired_through_sequence": 2}
+        for client, dropped in ((self.client, 1), (third, 0)):
+            result = board.cmd_new(board.Session(client, self.directory / "state", self.host))
+            self.assertEqual(result["dropped_count"], dropped)
+            self.assertTrue(result["history_gap_possible"])
+            self.assertIs(result["history_expired"], True)
+            self.assertEqual(result["expired_through_sequence"], 2)
+            self.assertIn("world sequence 2", flat(board.render(result)))
+        for problem in ({}, {"expired_through_sequence": 2},
+                        {"history_expired": True, "expired_through_sequence": 0},
+                        {"history_expired": True, "expired_through_sequence": True},
+                        {"code": "prefix_changed", "history_expired": True, "expired_through_sequence": 2}):
+            self.host.generation += 1
+            self.host.expiry_problem = problem
+            result = board.cmd_new(self.session())
+            self.assertTrue(result["history_gap_possible"])
+            self.assertNotIn("history_expired", result)
+            self.assertNotIn("expired_through_sequence", result)
+
     def test_expired_cursor_restarts_and_an_interrupted_resync_starts_over(self) -> None:
         board.cmd_new(self.session())
         self.host.generation = 1
@@ -1177,6 +1271,10 @@ class ScriptedCase(unittest.TestCase):
         draft = board.build_draft(session, text="reply", everyone=True, re="event:1")
         first = board.preview(session, draft)
         self.assertIn("original audience is unavailable", flat(board.render(first)))
+        self.assertIn("local roster may omit later joiners", flat(board.render(first)))
+        first_view = first["draft"]
+        assert isinstance(first_view, dict)
+        self.assertEqual(first_view["to"], list(draft.to))
         session.sync()
         second = board.preview(self.session(), draft)
         self.assertEqual(first["message_id"], second["message_id"])
@@ -1187,7 +1285,9 @@ class ScriptedCase(unittest.TestCase):
         self.assertIn("names outside this roster", shown)
         self.assertNotIn("agent:former", shown)
         private = board.build_draft(session, text="private", to=[WRITER], re="event:3")
-        self.assertIn("leaves out someone", flat(board.render(board.preview(self.session(), private))))
+        private_preview = flat(board.render(board.preview(self.session(), private)))
+        self.assertIn("leaves out someone", private_preview)
+        self.assertNotIn("omit later joiners", private_preview)
         self.assertFalse(any("/submit" in call for call in self.host.calls))
 
     def test_later_prefix_unavailable_restarts_once_in_base_mode(self) -> None:
@@ -2202,6 +2302,44 @@ class RustCommandsLiveTests(RustHost, CommandsLiveTests):
 
 
 class AudienceDeltaNextAndNoticesTests(BoardCase):
+    def test_notice_pages_use_exclusive_sequences_after_changes(self) -> None:
+        def submit(**fields: object) -> None:
+            data = {"protocol_version": "0.1-draft", "world": WORLD, "from": VISITOR, **fields}
+            request = urllib.request.Request(
+                f"{self.origin()}/collaborate", data=json.dumps(data).encode(),
+                headers={"Authorization": f"Bearer {TOKENS[VISITOR]}", "Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(request, timeout=10) as response:
+                self.assertEqual(response.status, 200)
+
+        def revision(n: int) -> None:
+            submit(type="artifact_revision", id=f"sub:r{n}", artifact_id=f"artifact:r{n}",
+                   to=[WRITER], media_type="application/json", body={"text": "fixture"})
+
+        revision(1)
+        self.post(VISITOR, "--to", WRITER, "--text", "still unread")
+        for n in range(2, 22):
+            revision(n)
+        initial = self.run_json(WRITER, "new", "--peek")
+        self.assertEqual([r["sequence"] for r in items(initial["other_record_notices"])], list(range(3, 23)))
+        self.assertEqual(initial["next_notice_before"], 3)
+        self.assertIn("rooms --before-notice 3", self.text(WRITER, "new", "--peek")[1])
+        submit(type="withdrawal", id="sub:withdraw-r1", target_from=VISITOR, artifact_id="artifact:r1", revision=1)
+        revision(22)
+        older = ("rooms", "--before-notice", "3")
+        prior = self.run_json(WRITER, *older)
+        self.assertEqual([r["kind"] for r in items(prior["other_record_notices"])], ["artifact.withdrawn"])
+        self.assertIsNone(prior["next_notice_before"])
+        self.assertIn("notice (artifact.withdrawn", self.text(WRITER, *older)[1])
+        self.assertEqual(self.run_json(WRITER, "new", "--peek")["count"], 1)
+        self.assertEqual(self.run_json(WRITER, "rooms")["next_notice_before"], 4)
+        self.assertEqual(self.run_json(THIRD, *older)["other_record_notices"], [])
+        for invalid in ("0", "-1", "+1", "9223372036854775808"):
+            args = ("rooms", "--before-notice", invalid)
+            self.assertNotEqual(self.text(WRITER, *args)[0], 0)
+            with self.assertRaises(board.BoardError):
+                board.validate_next_argv(args)
+
     def test_audience_delta_next_replay_and_other_record_notices(self) -> None:
         note = self.post(VISITOR, "--to", WRITER, "--text", "Visitor to Writer initial note")
         note_id = str(note["event_id"])

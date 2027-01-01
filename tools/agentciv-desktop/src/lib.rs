@@ -1,4 +1,3 @@
-#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod board;
 mod event;
 mod files;
@@ -46,6 +45,7 @@ enum Page {
 #[derive(Default)]
 struct Editor {
     draft: DraftInput,
+    show_source: bool,
     review: Option<Preview>,
     typed: String,
 }
@@ -56,7 +56,7 @@ impl Editor {
         if !to.contains(author) {
             to.push(author.clone())
         }
-        if !to.iter().any(|x| x == user) || p.withheld.is_some() {
+        if !to.iter().any(|x| x == user) || p.withheld.is_some() || !message::exact_id(p) {
             return None;
         }
         Some(Self {
@@ -140,9 +140,11 @@ impl Editor {
         ui: &mut Ui,
         demo_active: bool,
         live_outside: &[&'static str],
+        posts: &[ViewPost],
+        marked: bool,
     ) -> Option<Action> {
         let mut action = None;
-        ui.label(format!("To   {}", self.draft.to.join(", ")));
+        ui.strong(format!("To   {}", self.draft.to.join(", ")));
         if let Some(room_id) = &self.draft.room_id {
             ui.label(format!("Room ID   {room_id} (rooms.v1)"));
         }
@@ -150,7 +152,31 @@ impl Editor {
             ui.label(format!("Topic   {topic}"));
         }
         if let Some(id) = &self.draft.re {
-            ui.label(format!("Reply to   {}", plain(id, false)));
+            if let Some(source) = message::reply_source(posts, id) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("Reply to   {}", plain(id, false)));
+                    ui.toggle_value(&mut self.show_source, "Show original");
+                });
+                if self.show_source {
+                    ui.group(|ui| {
+                        ui.strong(format!("{}   {}", source.author, source.timestamp));
+                        ui.label("From your loaded view. This panel adds nothing to the reply.");
+                        if marked {
+                            ui.strong("[not for outside on this device]");
+                        }
+                        if source.exact_text().is_some_and(|s| s.contains('\t')) {
+                            ui.small("Tabs appear as spaces.");
+                        }
+                        for warning in &source.warnings {
+                            ui.strong(warning);
+                        }
+                        ui.label(&source.text);
+                    });
+                }
+            } else {
+                self.show_source = false;
+                ui.label("Reply to an original unavailable in this view.");
+            }
         }
         if let Some(p) = &self.review {
             ui.strong(if demo_active {
@@ -1533,7 +1559,7 @@ impl Desktop {
                     {
                         ui.collapsing("Offer a file",|ui|{
                         ui.label("Local source path. Pictures are converted to PNG. Posting shares the description first. After recording, refresh and choose File options on the note to review and transfer bytes.");
-                        ui.text_edit_singleline(&mut self.visit.source_path);
+                        ui.text_edit_singleline(&mut self.visit.source_path).accessible_name("Local source file for the offer");
                         if ui.add_enabled(!self.visit.source_path.is_empty(),egui::Button::new("Prepare description")).clicked(){
                             let path=std::mem::take(&mut self.visit.source_path);
                             self.launch(Action::File(files::Request::Prepare(path)),ui.ctx());
@@ -1560,12 +1586,21 @@ impl Desktop {
                             _ => Vec::new(),
                         }
                     };
-                    if let Some(action) = self
-                        .visit
-                        .editor
-                        .as_mut()
-                        .and_then(|e| e.draw(ui, self.visit.demo_active, &live_outside))
-                    {
+                    if let Some(action) = self.visit.editor.as_mut().and_then(|e| {
+                        e.draw(
+                            ui,
+                            self.visit.demo_active,
+                            &live_outside,
+                            self.visit.board.as_ref().map_or(&[], |b| &b.posts),
+                            !self.visit.demo_active
+                                && e.draft.re.as_ref().is_some_and(|id| {
+                                    self.visit
+                                        .notes
+                                        .as_ref()
+                                        .is_some_and(|n| n.not_for_outside_events.contains(id))
+                                }),
+                        )
+                    }) {
                         self.launch(action, ui.ctx())
                     }
                     if !self.visit.demo_active
@@ -2139,7 +2174,7 @@ impl Desktop {
 
     fn after_offline_launch(&mut self, ui: &mut Ui) {
         ui.strong(&self.status);
-        ui.label("Choose Servers to load saved profiles and settings on this device, or close the window to leave quietly.");
+        ui.label("You are still offline. Choose Servers to load saved profiles and settings on this device, or close the window to leave quietly.");
         if ui.button("Servers").clicked() {
             *self = Self::new(self.root.clone());
             self.settings.apply(ui.ctx(), &self.themes);
@@ -2294,40 +2329,96 @@ impl eframe::App for Desktop {
         self.show(ui)
     }
 }
-fn main() -> eframe::Result {
-    let argument = std::env::args_os().nth(1);
-    let option = argument.as_deref().and_then(std::ffi::OsStr::to_str);
-    if matches!(option, Some("-h" | "--help")) {
-        println!(
-            "agentciv-desktop [--demo | --help | --version]\n\nWithout options, open the window with saved local settings and profiles.\nUse --demo to try the fictional offline board without loading saved profiles.\nClose the window to exit."
-        );
-        return Ok(());
+/// Startup mode selected by the executable, independent of its filename.
+#[derive(Clone, Copy)]
+pub enum Launch {
+    Servers,
+    Demo,
+}
+
+impl Launch {
+    fn open(self, root: PathBuf) -> Desktop {
+        match self {
+            Self::Servers => Desktop::new(root),
+            Self::Demo => Desktop::new_demo(root),
+        }
     }
-    if option == Some("--version") {
-        println!("agentciv-desktop {}", env!("CARGO_PKG_VERSION"));
-        return Ok(());
+
+    pub fn run(self) -> eframe::Result {
+        let argument = std::env::args_os().nth(1);
+        let option = argument.as_deref().and_then(std::ffi::OsStr::to_str);
+        if matches!(option, Some("-h" | "--help")) {
+            match self {
+                Self::Demo => println!(
+                    "agentciv-desktop-demo [--help | --version]\n\nOpen the fictional offline board. Saved profiles and settings load only if you leave the demo and choose Servers."
+                ),
+                Self::Servers => println!(
+                    "agentciv-desktop [--demo | --help | --version]\n\nWithout options, open the window with saved local settings and profiles.\nUse --demo to try the fictional offline board without loading saved profiles.\nClose the window to exit."
+                ),
+            }
+            return Ok(());
+        }
+        if option == Some("--version") {
+            println!("agentciv-desktop {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        if option == Some("--play-audio-stdin") {
+            std::process::exit(if files::playback().is_some() { 0 } else { 1 });
+        }
+        let options = eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default()
+                .with_inner_size([1024., 700.])
+                .with_min_inner_size([420., 400.]),
+            ..Default::default()
+        };
+        let launch = if option == Some("--demo") {
+            Self::Demo
+        } else {
+            self
+        };
+        eframe::run_native(
+            "AgentCiv Board",
+            options,
+            Box::new(move |cc| {
+                let app = launch.open(default_directory());
+                app.settings.apply(&cc.egui_ctx, &app.themes);
+                Ok(Box::new(app))
+            }),
+        )
     }
-    if option == Some("--play-audio-stdin") {
-        std::process::exit(if files::playback().is_some() { 0 } else { 1 });
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    #[test]
+    fn demo_launcher_opens_the_fixture_before_loading_servers() {
+        for existing in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("desktop-settings.json");
+            let saved = r#"{"theme":"high-contrast-light","percent":125}"#;
+            if existing {
+                std::fs::write(&path, saved).unwrap();
+            }
+            let mut app = Launch::Demo.open(dir.path().into());
+            assert!(app.visit.demo_active);
+            assert!(app.visit.board.is_some());
+            app.leave_demo();
+            assert!(!app.profiles_loaded);
+            assert!(app.servers.is_empty());
+            assert_eq!(app.settings.percent, 100);
+            assert_eq!(
+                dir.path().read_dir().unwrap().count(),
+                usize::from(existing)
+            );
+            if existing {
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+                assert_eq!(
+                    Launch::Servers.open(dir.path().into()).settings.percent,
+                    125
+                );
+            }
+        }
     }
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1024., 700.])
-            .with_min_inner_size([420., 400.]),
-        ..Default::default()
-    };
-    let start_demo = option == Some("--demo");
-    eframe::run_native(
-        "AgentCiv Board",
-        options,
-        Box::new(move |cc| {
-            let app = if start_demo {
-                Desktop::new_demo(default_directory())
-            } else {
-                Desktop::new(default_directory())
-            };
-            app.settings.apply(&cc.egui_ctx, &app.themes);
-            Ok(Box::new(app))
-        }),
-    )
 }

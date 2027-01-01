@@ -33,6 +33,7 @@ struct Args {
     state_directory: Option<PathBuf>,
     json: bool,
     peek: bool,
+    before_notice: Option<i64>,
     with: Vec<String>,
     positional: Vec<String>,
     draft: DraftInput,
@@ -139,6 +140,12 @@ fn parse(arguments: &[String]) -> Result<Args> {
             "--keep-text" => args.keep_text = true,
             "--require-pq-tls" => args.require_pq_tls = true,
             "--peek" => args.peek = true,
+            "--before-notice" => {
+                args.before_notice = Some(
+                    crate::commands::notice_boundary(&value(argument)?)
+                        .ok_or_else(|| usage("--before-notice requires a positive sequence"))?,
+                );
+            }
             "--with" | "--with-literal" => {
                 let principal = value(argument)?;
                 if principal.trim().is_empty() || spec.flag(&principal).is_some() {
@@ -636,7 +643,7 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
             "history" => session.history_result(&args.positional),
             "new" => session.new_posts(args.peek),
             "digest" => session.digest(&args.digest),
-            "rooms" => session.rooms(),
+            "rooms" => session.rooms_before_notice(args.before_notice),
             "room" => match args.positional.first().map(String::as_str) {
                 Some("create") => session.room_op(RoomOp::Create {
                     name: &args.positional[1],

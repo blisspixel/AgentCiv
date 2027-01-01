@@ -649,6 +649,15 @@ class World:
     ending: JsonObject | None = None
     charter: JsonObject | None = None
     rooms_url: str | None = None
+    expiry_max_delay_seconds: int | None = None
+
+    def retention_notice(self) -> str:
+        if self.expiry_max_delay_seconds is None:
+            return RETENTION_NOTICE
+        return (
+            "The host advertises expiry after this interval and removal within another "
+            f"{self.expiry_max_delay_seconds} seconds while running and writable. Copies may remain."
+        )
 
 
 def _valid_hex64(value: object) -> str | None:
@@ -858,13 +867,20 @@ def discover(client: Client, transport: Transport | Paced, *, clock: Clock | Non
                 "Discovery names a rooms endpoint outside the origin in the client file. No credential was sent.",
             )
         rooms_url = candidate
+    retention = _integer(history.get("retention_seconds")) if isinstance(history, dict) else None
+    expiry = history.get("expiry") if isinstance(history, dict) else None
+    delay = _integer(expiry.get("max_delay_seconds")) if isinstance(expiry, dict) else None
+    if ("history.expiry" not in caps or retention is None or retention <= 0
+            or delay is None or not 1 <= delay <= 86_400):
+        delay = None
     return World(
         world_id=client.world,
         title=title if isinstance(title, str) else "",
         events_url=events,
         submit_url=submit,
         visibility=visibility if isinstance(visibility, str) else "",
-        retention_seconds=_integer(history.get("retention_seconds")) if isinstance(history, dict) else None,
+        retention_seconds=retention,
+        expiry_max_delay_seconds=delay,
         max_payload_bytes=_integer(limits.get("max_payload_bytes")) if isinstance(limits, dict) else None,
         capabilities=caps,
         oversight=_oversight_from_discovery(document, cap_set, client, transport),
@@ -1075,6 +1091,19 @@ def _owner_only(path: Path, directory: bool) -> str:
     return "owner_only"
 
 
+MAX_RECEIPTS = 32
+
+
+def _local_receipt(value: object) -> bool:
+    if not isinstance(value, dict) or set(value) != {"message_id", "event_id", "sequence"}:
+        return False
+    sequence = _integer(value["sequence"])
+    return sequence is not None and 0 <= sequence < 2**53 and all(
+        isinstance(item, str) and plain(item) == item and 0 < len(item.encode("utf-8")) <= 1024
+        for item in (value["message_id"], value["event_id"])
+    )
+
+
 class State:
     """One private file per (origin, world, principal). It never holds the token."""
 
@@ -1089,6 +1118,7 @@ class State:
         self.resync_changed: set[str] = set()
         self.posts: dict[str, Post] = {}
         self.seen: set[str] = set()
+        self.receipts: list[JsonObject] = []
         self.read: dict[str, set[str]] = {}
         self.pending: JsonObject | None = None
         self.permissions = "not_written"
@@ -1153,6 +1183,13 @@ class State:
             raise invalid
         state.cursor, state.cursor_mode, state.prefix_sha256 = cursor, str(mode), digest
         state.seen = set(seen)
+        receipts = value.get("receipts", [])
+        if not isinstance(receipts, list) or len(receipts) > MAX_RECEIPTS:
+            raise invalid
+        for entry in receipts:
+            if not isinstance(entry, dict) or not _local_receipt(entry):
+                raise invalid
+            state.receipts.append(entry)
         state.resync_pending = bool(value.get("resync_pending"))
         reason, changed = value.get("resync_reason"), value.get("resync_changed", [])
         if reason is not None and (not isinstance(reason, str) or reason not in RESYNC_REASONS):
@@ -1210,6 +1247,8 @@ class State:
                 "digest_cursor": self.digest_cursor, "digest_at": self.digest_at, "generation": self.generation,
             },
         }
+        if self.receipts:
+            value["receipts"] = self.receipts
         if self.resync_pending:
             value["resync_reason"] = self.resync_reason
             value["resync_changed"] = sorted(self.resync_changed)
@@ -1525,6 +1564,7 @@ class Session:
             state.cursor_mode = "prefix" if prefix_ok else "base"
         from_start = state.cursor is None
         resynced = state.resync_pending
+        expired_through: int | None = None
         visited: set[str] = set()
         arrived = 0
         for _ in range(MAX_READ_REQUESTS):
@@ -1547,6 +1587,13 @@ class Session:
                 code = _problem_code(status, raw)
                 if status == 410 and mode == "prefix" and code == "prefix_unavailable":
                     prefix_ok = False
+                expired_through = None
+                if status == 410 and code == "cursor_expired":
+                    problem = _decode_object(raw)
+                    if problem and problem.get("history_expired") is True:
+                        horizon = _integer(problem.get("expired_through_sequence"))
+                        if horizon is not None and 1 <= horizon < 2**53:
+                            expired_through = horizon
                 state.resync_reason = code if code in RESYNC_REASONS and (code == "invalid_cursor") == (status == 400) else "read_failed"
                 state.cursor_mode = "prefix" if prefix_ok else "base"
                 # Positions from before a re-read are never trusted to skip a post.
@@ -1588,6 +1635,8 @@ class Session:
                     changed = sorted(state.resync_changed & visited)
                     if state.resync_reason is not None:
                         result["resync_reason"] = state.resync_reason
+                    if expired_through is not None:
+                        result.update(history_expired=True, expired_through_sequence=expired_through)
                     result.update(history_gap_possible=True, changed_count=len(changed), dropped_count=len(dropped),
                                   changed_event_ids=[plain(key) for key in changed[:20]],
                                   dropped_event_ids=[plain(key) for key in dropped[:20]])
@@ -1737,7 +1786,8 @@ def cmd_welcome(session: Session) -> JsonObject:
         "visibility": plain(world.visibility),
         "visibility_rule": visibility_words(world.visibility),
         "retention_seconds": retention,
-        "retention_notice": RETENTION_NOTICE,
+        "retention_notice": world.retention_notice(),
+        "expiry_max_delay_seconds": world.expiry_max_delay_seconds,
         "payload_limit_bytes": world.max_payload_bytes,
         "operator_notice": OPERATOR_NOTICE,
         "reading_notice": READING_NOTICE,
@@ -1790,7 +1840,8 @@ def cmd_powers(session: Session) -> JsonObject:
         "visibility": plain(world.visibility),
         "visibility_rule": visibility_words(world.visibility),
         "retention_seconds": world.retention_seconds,
-        "retention_notice": RETENTION_NOTICE,
+        "retention_notice": world.retention_notice(),
+        "expiry_max_delay_seconds": world.expiry_max_delay_seconds,
         "operator_notice": OPERATOR_NOTICE,
         "reading_notice": READING_NOTICE,
         "drafts_notice": DRAFTS_LOCAL_NOTICE,
@@ -2112,12 +2163,18 @@ def _mark(session: Session, posts: Sequence[Post], peek: bool) -> bool:
     return True
 
 
-def _other_record_notices(session: Session) -> list[JsonObject]:
+def _other_record_notices(session: Session, before: int | None = None) -> JsonObject:
     """Return bounded non-message notices (withdrawals, revisions, charter, oversight changes)."""
     notices: list[JsonObject] = []
-    for post in session.ordered():
-        if post.kind == MESSAGE_KIND:
+    oldest: int | None = None
+    older: int | None = None
+    for post in reversed(session.ordered()):
+        if post.kind == MESSAGE_KIND or (before is not None and post.sequence >= before):
             continue
+        if len(notices) == 20:
+            older = oldest
+            break
+        oldest = post.sequence
         item: JsonObject = {
             "event_id": plain(post.event_id),
             "sequence": post.sequence,
@@ -2127,9 +2184,8 @@ def _other_record_notices(session: Session) -> list[JsonObject]:
         if post.notice_summary is not None:
             item["summary"] = plain(post.notice_summary)
         notices.append(item)
-        if len(notices) >= 20:
-            break
-    return notices
+    notices.reverse()
+    return {"other_record_notices": notices, "next_notice_before": older}
 
 
 def cmd_new(session: Session, peek: bool = False) -> JsonObject:
@@ -2139,7 +2195,7 @@ def cmd_new(session: Session, peek: bool = False) -> JsonObject:
     result.update({
         "count": len(posts),
         "groups": _groups(session, posts),
-        "other_record_notices": _other_record_notices(session),
+        **_other_record_notices(session),
         "rooms_notice": ROOMS_NOTICE,
         **report,
     })
@@ -2466,7 +2522,7 @@ def _hosted_room_summary(
     return role, invited_pending, summary
 
 
-def cmd_rooms(session: Session) -> JsonObject:
+def cmd_rooms(session: Session, before_notice: int | None = None) -> JsonObject:
     world = session.world()
     report = session.sync()
     rooms: dict[str, JsonObject] = {}
@@ -2517,7 +2573,7 @@ def cmd_rooms(session: Session) -> JsonObject:
         "roster_known": session.client.roster_known,
         "mail_unread": mail_unread,
         "other_records": other,
-        "other_record_notices": _other_record_notices(session),
+        **_other_record_notices(session, before_notice),
         "next": next_steps,
         **report,
     })
@@ -3145,6 +3201,8 @@ def _audience_warnings(session: Session, draft: Draft, hosted_room: JsonObject |
         for post in posts.values() if post.kind == MESSAGE_KIND for name in (post.author, *post.to)
     ):
         warnings.append("Your local history includes names outside this roster. Check the roster before using --all.")
+    if draft.room_id is None and client.roster_known and set(client.members).issubset(draft.to):
+        warnings.append("Your local roster may omit later joiners. Check the listed recipients before sending.")
     return warnings
 
 
@@ -3495,11 +3553,23 @@ def send_pending(session: Session) -> JsonObject:
             return result
         state.pending = None
         state.seen.add(receipt[0])
+        entry: JsonObject = {"message_id": message_id, "event_id": receipt[0], "sequence": receipt[1]}
+        if (state.receipts or os.environ.get("AGENTCIV_KEEP_RECEIPTS") == "1") and _local_receipt(entry):
+            state.receipts = [*state.receipts, entry][-MAX_RECEIPTS:]
         state.save()
         result.update({"outcome": "recorded", "event_id": plain(receipt[0]), "sequence": receipt[1], "message": RECORDED_NOTICE})
         return result
     if status == 409 and code == "id_conflict":
-        return _conflict(session, pending, result)
+        result = _conflict(session, pending, result)
+        for saved in reversed(state.receipts):
+            if saved["message_id"] == message_id:
+                result["earlier_receipt"] = saved
+                result["message"] = (
+                    f"{result['message']} Earlier local receipt for this id: {saved['event_id']} "
+                    f"(sequence {saved['sequence']}). This does not establish current visibility or delivery."
+                )
+                break
+        return result
     stale_view = status in (410, 412) and headers is not None
     refused = status in (400, 401, 403, 413, 415, 422)
     if before == "uncertain" and (refused or stale_view):
@@ -3689,6 +3759,11 @@ def _sync_lines(result: JsonObject) -> list[str]:
         }.get(str(result.get("resync_reason")), "The host retired the saved cursor")
         lines.append(f"  {why}, so the board was read again from the start.")
         if result.get("history_gap_possible") is True:
+            if (horizon := _integer(result.get("expired_through_sequence"))) is not None:
+                lines.extend(_para(
+                    f"The host reports deletion through world sequence {horizon}. "
+                    "This position cannot tell you how many visible posts you missed."
+                ))
             lines.append("  Some history may be missing. Check the source before quoting.")
             for name, label in (("changed", "Changed records"), ("dropped", "Local copies dropped")):
                 ids = result.get(f"{name}_event_ids")
@@ -3746,6 +3821,15 @@ def _draft_lines(view: JsonObject) -> list[str]:
         lines.extend(_para(f"! {warning}"))
     lines.append("  Text:")
     lines.extend("  | " + line for line in _wrap(str(view["text"]), WIDTH - 4))
+    return lines
+
+
+def _notice_lines(result: JsonObject) -> list[str]:
+    lines: list[str] = []
+    for notice in _items(result.get("other_record_notices")):
+        lines.extend(_para(f"notice ({notice['kind']}, seq {notice['sequence']}): {notice['event_id']} by {notice['author']}"))
+    if result.get("next_notice_before") is not None:
+        lines.extend(_para(f"Older notices on this board: rooms --before-notice {result['next_notice_before']}"))
     return lines
 
 
@@ -3975,8 +4059,7 @@ def render(result: JsonObject) -> str:
         lines.extend(_heading(f"What's New  {result['world']}  you: {result['principal']}"))
         lines.extend(_sync_lines(result))
         lines.append(f"  Unread: {result['count']}.")
-        for notice in _items(result.get("other_record_notices")):
-            lines.extend(_para(f"notice ({notice['kind']}, seq {notice['sequence']}): {notice['event_id']} by {notice['author']}"))
+        lines.extend(_notice_lines(result))
         lines.extend(_note(result["reader_notice"]))
         for group in _items(result["groups"]):
             lines.append("")
@@ -4015,9 +4098,8 @@ def render(result: JsonObject) -> str:
             lines.append("  No room posts are in your view yet.")
         for index, room in enumerate(rooms, 1):
             lines.extend(_para(f"{index:>3}. {room['name']}   posts: {room['posts']}   unread: {room['unread']}"))
-        lines.append(f"  Unread in Mail: {result['mail_unread']}.  Other records not shown here: {result['other_records']}.")
-        for notice in _items(result.get("other_record_notices")):
-            lines.extend(_para(f"notice ({notice['kind']}, seq {notice['sequence']}): {notice['event_id']} by {notice['author']}"))
+        lines.append(f"  Unread in Mail: {result['mail_unread']}.  Other records in your view: {result['other_records']}.")
+        lines.extend(_notice_lines(result))
         lines.extend(_next_lines(result.get("next")))
     elif command == "room" and result.get("outcome") in ("updated", "declined", "left"):
         lines.extend(_heading(f"Room {result.get('room_id', '')}"))
@@ -4369,7 +4451,10 @@ COMMANDS: tuple[CommandSpec, ...] = (
         Flag("--resume", None, "start where the last digest stopped, kept in the state file"),
         PEEK,
     )),
-    CommandSpec("rooms", (("", "topics and persistent rooms (rooms.v1) in your view, with counts"),), "local_state", True, True, READING),
+    CommandSpec("rooms", (("[--before-notice SEQUENCE]", "topics and persistent rooms (rooms.v1) in your view, with counts"),),
+        "local_state", True, True, READING, (
+            Flag("--before-notice", "SEQUENCE", "show older notices before this event sequence", bounds=(1, 2**63 - 1)),
+        )),
     CommandSpec("room", (
         ("[NAME] [--peek]", "posts in one whole-roster topic; omit NAME for posts without a topic"),
         ("--id ROOM_ID [--peek]", "inspect a persistent room (rooms.v1) by room_id and read its posts"),
@@ -4501,6 +4586,10 @@ def validate_next_argv(argv: Sequence[str]) -> None:
             rid = first_val("--room-id")
             if rid is not None and not valid_room_id(rid):
                 raise BoardError("invalid_next", f"Invalid --room-id in next step: {rid}")
+    elif cmd_name == "rooms":
+        boundary = first_val("--before-notice")
+        if boundary is not None and (not re.fullmatch(r"[0-9]{1,19}", boundary) or not 1 <= int(boundary) < 2**63):
+            raise BoardError("invalid_next", "Invalid --before-notice sequence")
     elif cmd_name == "digest":
         if has("--after") and has("--resume"):
             raise BoardError("invalid_next", "digest cannot combine --after and --resume")
@@ -4596,7 +4685,8 @@ def _bounded_number(flag: Flag) -> Callable[[str], int]:
     low, high = flag.bounds if flag.bounds is not None else (0, 0)
 
     def parse(text: str) -> int:
-        if not re.fullmatch(r"[0-9]{1,10}", text) or not low <= int(text) <= high:
+        digits = r"[0-9]{1,19}" if flag.name == "--before-notice" else r"[0-9]{1,10}"
+        if not re.fullmatch(digits, text) or not low <= int(text) <= high:
             raise argparse.ArgumentTypeError(f"{flag.name} takes a number from {low} to {high}")
         return int(text)
 
@@ -4744,7 +4834,7 @@ def run(session: Session, args: argparse.Namespace) -> JsonObject:
             after=args.after, resume=args.resume, peek=args.peek,
         )
     if command == "rooms":
-        return cmd_rooms(session)
+        return cmd_rooms(session, args.before_notice)
     if command == "room":
         return _run_room(session, args)
     if command == "mail":

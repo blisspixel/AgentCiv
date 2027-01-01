@@ -295,6 +295,17 @@ fn hint(app: &App, width: usize) -> String {
         help
     };
     let mut parts = String::new();
+    if let Some(board) = app.board()
+        && (!board.rebuild.is_empty() || !board.notices.is_empty())
+        && let Some(key) = shortcut(app, Palette, "")
+    {
+        let label = if board.rebuild.is_empty() {
+            "notices"
+        } else {
+            "! possible gap"
+        };
+        parts = format!("{}changes {label}  ", key.trim_end());
+    }
     for &(action, name) in choices {
         if let Some(item) = shortcut(app, action, name)
             && columns(&parts) + columns(&item) + 2 + columns(&tail) <= width
@@ -1374,6 +1385,35 @@ fn draw_overlay(
                 rect,
                 title,
                 lines.into_iter().skip(from).collect(),
+                set,
+            );
+        }
+        Overlay::Changes { scroll } => {
+            let rect = centered(area, width, area.height.saturating_sub(2));
+            let height = usize::from(rect.height.saturating_sub(2));
+            let mut lines = wrapped_lines(
+                &format!("Board: {}", safe(&board.name)),
+                inner,
+                styles.accent,
+            );
+            if !board.rebuild.is_empty() {
+                lines.extend(wrapped_lines(&board.rebuild, inner, styles.warning));
+            }
+            let notices = if board.error.is_some() {
+                "Refresh failed. Notices unavailable."
+            } else if board.notices.is_empty() {
+                "No recent notices to show."
+            } else {
+                &board.notices
+            };
+            lines.extend(wrapped_lines(notices, inner, styles.base));
+            let start = (*scroll).min(lines.len().saturating_sub(height));
+            boxed(
+                frame,
+                styles,
+                rect,
+                "CHANGES / pgup pgdn / Esc",
+                lines.into_iter().skip(start).take(height).collect(),
                 set,
             );
         }

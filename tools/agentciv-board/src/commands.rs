@@ -110,6 +110,13 @@ const fn flag(name: &'static str, value: Option<&'static str>, summary: &'static
     }
 }
 
+pub(crate) fn notice_boundary(value: &str) -> Option<i64> {
+    if value.len() > 19 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value.parse::<i64>().ok().filter(|n| *n > 0)
+}
+
 const PEEK: Flag = flag("--peek", None, "leave the posts shown unread");
 const READING: &[i32] = &[EXIT_DONE, EXIT_REFUSED, EXIT_USAGE, EXIT_WAIT];
 const LOCAL: &[i32] = &[EXIT_DONE, EXIT_REFUSED, EXIT_USAGE];
@@ -319,10 +326,14 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "rooms",
         forms: &[Form {
-            arguments: "",
+            arguments: "[--before-notice SEQUENCE]",
             summary: "topics and conversations in your view, with counts",
         }],
-        flags: &[],
+        flags: &[flag(
+            "--before-notice",
+            Some("SEQUENCE"),
+            "show older notices before this event sequence",
+        )],
         positional: (0, 0),
         writes: Writes::LocalState,
         network: true,
@@ -947,6 +958,14 @@ pub fn validate_next_argv(argv: &[String]) -> crate::Result<()> {
                         format!("Invalid --room-id in next step: {room_id}"),
                     ));
                 }
+            }
+        }
+        "rooms" => {
+            if first_val("--before-notice").is_some_and(|value| notice_boundary(value).is_none()) {
+                return Err(crate::refuse(
+                    "invalid_next",
+                    "Invalid --before-notice sequence",
+                ));
             }
         }
         "digest" => {

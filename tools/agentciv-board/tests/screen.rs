@@ -2561,3 +2561,165 @@ fn known_event_palette_returns_to_search_and_ignores_a_late_answer() {
     );
     assert_eq!(common::texts(&room.json("a", &["new", "--peek"])).len(), 2);
 }
+
+#[test]
+fn private_and_quoted_replies_preview_the_actual_parent_audience() {
+    use agentciv_board::profiles::{BoardProfile, KIND_HTTP_COMMONS, Target};
+    for (key, widen) in [('R', false), ('Q', false), ('Q', true)] {
+        let room = Room::start("addressed");
+        let parent = room.say("b", &["--text", "Check this note", "--all"]);
+        let profile = BoardProfile {
+            name: "home".into(),
+            kind: KIND_HTTP_COMMONS.into(),
+            target: Target::ClientFile(room.directory.path().join("client-a.json")),
+        };
+        let wire = agentciv_board::http::HttpWire::default();
+        let now = agentciv_board::time::now();
+        let mut boards = Boards::open(vec![profile], &room.state(), &wire, now);
+        let mut app = app_with(boards.poll(now));
+        press(&mut app, &[Key::Enter, Key::Enter, Key::Char(key)]);
+        press(&mut app, &chars("My answer"));
+        if widen {
+            // Exercise a changed audience as well as the unmodified quote.
+            let Some(Overlay::Composer(composer)) = &mut app.overlay else {
+                panic!()
+            };
+            composer.to.push("agent:r".into());
+        }
+        let Some(Effect::Command(command)) = press(&mut app, &[Key::Ctrl('s')]).pop() else {
+            panic!("missing preview for {key}")
+        };
+        let Command::Preview { input, .. } = &command else {
+            panic!("unexpected command")
+        };
+        assert_eq!(input.re.as_deref(), parent["event_id"].as_str());
+        assert_eq!(input.text.contains("> Check this note"), key == 'Q');
+        for event in boards.handle(command, now) {
+            step(&mut app, event);
+        }
+        let Some(Overlay::Preview(preview)) = &app.overlay else {
+            panic!()
+        };
+        let value = preview.result.as_ref().expect("worker preview");
+        assert_eq!(value["sent"], false);
+        let draft = &value["draft"];
+        let shown = render(&app, 100, 36);
+        let added = if widen { json!(["agent:r"]) } else { json!([]) };
+        assert_eq!(draft["audience_delta"]["added"], added);
+        assert_eq!(shown.contains("adds recipients"), widen, "{shown}");
+        if key == 'R' {
+            assert_eq!(draft["to"], json!(["agent:a", "agent:b"]));
+            assert_eq!(draft["audience_delta"]["removed"], json!(["agent:c"]));
+            assert!(shown.contains("leaves out someone"), "{shown}");
+        } else {
+            assert_eq!(draft["audience_delta"]["removed"], json!([]));
+            assert!(
+                shown.contains("local roster may omit later joiners"),
+                "{shown}"
+            );
+        }
+    }
+}
+
+#[test]
+fn screen_retains_latest_reread_and_only_current_notices_per_board() {
+    use agentciv_board::profiles::{BoardProfile, KIND_HTTP_COMMONS, Target};
+    use common::{SCRIPT_TOKEN, Script, Scripted, event, page, world};
+    let fixture = Scripted::new();
+    let profile = BoardProfile {
+        name: "home".into(),
+        kind: KIND_HTTP_COMMONS.into(),
+        target: Target::ClientFile(fixture.client.clone()),
+    };
+    let notice = |n: i64| {
+        json!({"id":format!("notice:{n}"),"world":"civ:script",
+        "sequence":n,"kind":"artifact.revised","actor":"agent:writer","body":{"text":"private body"}})
+    };
+    let mut fresh = vec![event(2, "agent:you", "changed")];
+    fresh.extend((3..=23).map(notice));
+    let mut later = notice(24);
+    later["actor"] = json!(format!("{}\u{1b}{}", SCRIPT_TOKEN, "é".repeat(300)));
+    later["kind"] = json!("artifact.withdrawn");
+    let wire = Script::new(vec![
+        world(),
+        Ok((
+            200,
+            page(
+                json!([
+                    event(1, "agent:you", "dropped"),
+                    event(2, "agent:you", "before")
+                ]),
+                "first",
+                false,
+            ),
+        )),
+        world(),
+        Ok((
+            410,
+            json!({"code":"cursor_expired","history_expired":true,"expired_through_sequence":1})
+                .to_string(),
+        )),
+        Ok((200, page(json!(fresh), "again", false))),
+        world(),
+        Ok((200, page(json!([later]), "next", false))),
+        world(),
+        Ok((403, "{}".into())),
+        world(),
+        Ok((410, json!({"code":"prefix_changed"}).to_string())),
+        Ok((200, page(json!([]), "empty", false))),
+    ]);
+    let mut boards = Boards::open(vec![profile], fixture.directory.path(), &wire, NOW);
+    let mut app = app_with(vec![boards.poll_one(0, NOW), square()]);
+    let update = |app: &mut App, boards: &mut Boards, t| {
+        step(app, Event::Board(Box::new(boards.poll_one(0, NOW + t))));
+    };
+    update(&mut app, &mut boards, 1);
+    assert!(render(&app, 44, 18).contains(":changes ! possible gap"));
+    assert!(press(&mut app, &chars(":changes")).is_empty());
+    assert!(press(&mut app, &[Key::Enter]).is_empty());
+    let report = render(&app, 80, 24);
+    for expected in [
+        "cursor_expired",
+        "world sequence 1",
+        "history may be missing",
+        "Changed records: 1",
+        "event:2",
+        "Local copies dropped: 1",
+        "event:1",
+        "artifact.revised",
+    ] {
+        assert!(report.contains(expected), "{report}");
+    }
+    update(&mut app, &mut boards, 2);
+    assert_eq!(app.board().unwrap().unread(), 1);
+    let mut shown = String::new();
+    for _ in 0..16 {
+        shown.push_str(&render(&app, 44, 18));
+        assert!(press(&mut app, &[Key::PageDown]).is_empty());
+    }
+    for expected in [
+        "cursor_expired",
+        "artifact.withdrawn",
+        "notice:24",
+        "--before-notice 5",
+    ] {
+        assert!(shown.contains(expected), "{expected}");
+    }
+    for hidden in ["private body", SCRIPT_TOKEN, "\u{1b}", "notice:4)"] {
+        assert!(!shown.contains(hidden));
+    }
+    update(&mut app, &mut boards, 3);
+    press(&mut app, &[Key::Home]);
+    let failed = render(&app, 80, 24);
+    assert!(failed.contains("cursor_expired") && failed.contains("Notices unavailable"));
+    assert!(!failed.contains("artifact."));
+    update(&mut app, &mut boards, 4);
+    let narrowed = render(&app, 80, 24);
+    assert!(narrowed.contains("prefix_changed"));
+    assert!(!narrowed.contains("world sequence") && !narrowed.contains("artifact."));
+    press(&mut app, &[Key::Esc, Key::Tab]);
+    press(&mut app, &chars(":changes"));
+    press(&mut app, &[Key::Enter]);
+    assert!(!render(&app, 80, 24).contains("prefix_changed"));
+    assert!(wire.answers.borrow().is_empty());
+}

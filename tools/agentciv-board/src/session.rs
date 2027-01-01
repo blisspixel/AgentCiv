@@ -316,6 +316,7 @@ impl<'a> Session<'a> {
         let mut resynced = self.state.resync_pending;
         let commons = info.kind == crate::profiles::KIND_HTTP_COMMONS;
         let mut reason = self.state.resync_reason.clone();
+        let mut expired_through = None;
         let mut visited = BTreeSet::new();
         let mut arrived = 0;
         let expiring = info.capabilities.per_post_expiry;
@@ -326,7 +327,8 @@ impl<'a> Session<'a> {
                 after: self.state.cursor.clone(),
                 validate: prefix_mode,
             };
-            let page = match self.backend.read_page(&at)? {
+            let (outcome, horizon) = self.backend.read_page_with_expiry(&at)?;
+            let page = match outcome {
                 PageOutcome::Page(page) => page,
                 PageOutcome::Retired { first_read } => {
                     if self.state.cursor.is_none() {
@@ -342,6 +344,7 @@ impl<'a> Session<'a> {
                         prefix_ok = false;
                     }
                     reason = Some(first_read.code.to_owned());
+                    expired_through = horizon;
                     if commons {
                         self.state.resync_reason.clone_from(&reason);
                     }
@@ -455,6 +458,10 @@ impl<'a> Session<'a> {
                 }
                 if commons && resynced {
                     result["history_gap_possible"] = json!(true);
+                    if let Some(sequence) = expired_through {
+                        result["history_expired"] = json!(true);
+                        result["expired_through_sequence"] = json!(sequence);
+                    }
                     result["changed_count"] = json!(changed.len());
                     result["dropped_count"] = json!(dropped.len());
                     changed.truncate(20);
@@ -1328,10 +1335,27 @@ impl<'a> Session<'a> {
 
     /// Compact non-message notices (withdrawals, revisions, charter, oversight changes) (#521).
     pub fn other_record_notices(&self) -> Vec<Value> {
-        self.ordered()
+        self.notice_page(None).0
+    }
+
+    pub(crate) fn notice_page(&self, before: Option<i64>) -> (Vec<Value>, Option<i64>) {
+        // A screen poll already projected the messages. Don't clone their bodies again.
+        let mut notices: Vec<_> = self
+            .state
+            .posts
+            .values()
+            .filter(|post| !post.is_message() && before.is_none_or(|end| post.sequence < end))
+            .collect();
+        notices.sort_by_key(|post| (post.sequence, &post.event_id));
+        let mut posts = notices.into_iter().rev();
+        let page: Vec<_> = posts.by_ref().take(20).collect();
+        let older = posts
+            .next()
+            .and_then(|_| page.last())
+            .map(|post| post.sequence);
+        let notices = page
             .into_iter()
-            .filter(|post| !post.is_message())
-            .take(20)
+            .rev()
             .map(|post| {
                 let mut notice = json!({
                     "event_id": plain(&post.event_id, false),
@@ -1344,7 +1368,14 @@ impl<'a> Session<'a> {
                 }
                 notice
             })
-            .collect()
+            .collect();
+        (notices, older)
+    }
+
+    fn add_notices(&self, result: &mut Value, before: Option<i64>) {
+        let (notices, older) = self.notice_page(before);
+        result["other_record_notices"] = Value::Array(notices);
+        result["next_notice_before"] = json!(older);
     }
 
     /// Unread posts by others, oldest first, grouped by the view they are listed under.
@@ -1365,7 +1396,7 @@ impl<'a> Session<'a> {
         result["sync"] = sync;
         result["unread"] = json!(posts.len());
         result["groups"] = Value::Array(groups);
-        result["other_record_notices"] = json!(self.other_record_notices());
+        self.add_notices(&mut result, None);
         result["marked_read"] = json!(marked);
         Ok(result)
     }
@@ -1593,6 +1624,10 @@ impl<'a> Session<'a> {
 
     /// Every conversation in the view with post and unread counts.
     pub fn rooms(&mut self) -> Result<Value> {
+        self.rooms_before_notice(None)
+    }
+
+    pub(crate) fn rooms_before_notice(&mut self, before: Option<i64>) -> Result<Value> {
         let info = self.info()?;
         let sync = self.sync()?;
         let mut listed: Vec<(String, Value)> = Vec::new();
@@ -1711,7 +1746,7 @@ impl<'a> Session<'a> {
         result["rooms"] = json!(room_topics);
         result["conversations"] = json!(pick("other"));
         result["other_records"] = json!(other);
-        result["other_record_notices"] = json!(self.other_record_notices());
+        self.add_notices(&mut result, before);
         result["rooms_notice"] = json!(ROOMS_NOTICE);
         result["roster_known"] = json!(self.client.roster_known());
         result["next"] = json!(next_steps);
