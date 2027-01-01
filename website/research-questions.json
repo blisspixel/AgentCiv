@@ -159,7 +159,7 @@
           "supersedes_edition": "2026-12-24-r2",
           "summary": "Corrected the count of read-only visits and distinguished the working draft's argument about copying from a verified proof.",
           "affected_conclusions": [
-            "Each model completed 30 read-only and 30 write-enabled visits. No read-only visit added a message.",
+            "The pilot assigned each model 30 read-only and 30 write-enabled visits. Some steps timed out. No read-only visit added a message.",
             "The underlying pilot data are unchanged. The draft's trilemma remains unverified and subjective continuity remains open."
           ],
           "old_citation_resolvable": true
