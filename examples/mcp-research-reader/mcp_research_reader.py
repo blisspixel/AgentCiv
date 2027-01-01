@@ -32,6 +32,7 @@ SERVER_NAME = "agentciv-research-reader"
 SERVER_VERSION = "0.3.0"
 
 MAX_QUERY_CHARS = 200
+MAX_QUERY_TERMS = 16
 MAX_ID_CHARS = 200
 DEFAULT_PAGE_SIZE = 10
 MAX_PAGE_SIZE = 50
@@ -74,7 +75,7 @@ JSONRPC_METHOD_NOT_FOUND = -32601
 JSONRPC_INVALID_PARAMS = -32602
 MCP_RESOURCE_NOT_FOUND = -32002
 
-_WORD_RE = re.compile(r"[a-z0-9]+")
+_WORD_RE = re.compile(r"[^\W_]+")  # Unicode letters and numbers, like the static search.
 # Same qualified series as website/research-search.js. Mixed prose stays lexical.
 _QUALIFIED_SEARCH_RE = re.compile(r"(?:aciv|dossier|methods|working-paper|card|issue|study):\S*")
 # A single numbered edition is a reference, even when it occurs in a
@@ -1526,10 +1527,10 @@ class CatalogSnapshot:
                     why,
                     edition,
                     " ".join(legacy_aliases),
-                    json.dumps(q.get("disciplines", {}), ensure_ascii=True),
-                    json.dumps(q.get("perspectives", []), ensure_ascii=True),
-                    json.dumps(q.get("source_notes", []), ensure_ascii=True),
-                    json.dumps(q.get("withdrawn_contributions", []), ensure_ascii=True),
+                    json.dumps(q.get("disciplines", {}), ensure_ascii=False),
+                    json.dumps(q.get("perspectives", []), ensure_ascii=False),
+                    json.dumps(q.get("source_notes", []), ensure_ascii=False),
+                    json.dumps(q.get("withdrawn_contributions", []), ensure_ascii=False),
                 ]
                 # Match the revision fields selected by agentciv-directory/discovery.rs.
                 # A historical summary is a lead to the current question, not its old text.
@@ -1605,7 +1606,7 @@ class CatalogSnapshot:
                         prompt,
                         _str_field(inv, "why_interesting", required=False),
                         limits,
-                        json.dumps(worked, ensure_ascii=True),
+                        json.dumps(worked, ensure_ascii=False),
                     ]
                 ).lower()
                 _register_item(
@@ -1823,7 +1824,7 @@ class CatalogSnapshot:
                     identifier,
                     establishes,
                     does_not,
-                    json.dumps(quoted_src, ensure_ascii=True),
+                    json.dumps(quoted_src, ensure_ascii=False),
                 ]
             ).lower()
             _register_item(
@@ -2228,6 +2229,7 @@ class CatalogSnapshot:
         cursor: str | None,
         as_of: date,
         stale_after_days: int,
+        require_all_terms: bool = False,
     ) -> dict[str, object]:
         q_clean = query.strip()
         if not q_clean:
@@ -2241,8 +2243,13 @@ class CatalogSnapshot:
         offset = _parse_cursor(cursor)
 
         resolved_lens = self._resolve_lens_filter(lens) if lens and lens.strip() else None
-        tokens = list(dict.fromkeys(_WORD_RE.findall(q_clean.lower())))
         q_lower = q_clean.lower()
+        words = _WORD_RE.findall(q_lower)
+        if not words:
+            raise ParamsError("Query must contain a letter or number")
+        if len(words) > MAX_QUERY_TERMS:
+            raise ParamsError(f"Query exceeds maximum of {MAX_QUERY_TERMS} terms")
+        tokens = list(dict.fromkeys(words))
         ambiguous = q_lower in self.ambiguous_aliases
         qualified = ambiguous or _QUALIFIED_SEARCH_RE.fullmatch(q_lower) is not None
         edition = re.compile(r"\b" + re.escape(q_lower) + r"\b") if _EDITION_QUERY_RE.fullmatch(q_lower) else None
@@ -2272,12 +2279,11 @@ class CatalogSnapshot:
                 score += 6
             if q_lower in item.search_blob:
                 score += 4
-            if tokens:
-                hits = len(_matched_terms(item.search_blob, tokens))
-                if hits == len(tokens):
-                    score += 3 + hits
-                elif hits > 0 and len(tokens) > 1 and hits >= (len(tokens) + 1) // 2:
-                    score += hits
+            hits = len(_matched_terms(item.search_blob, tokens))
+            if hits == len(tokens):
+                score += 3 + hits
+            elif not require_all_terms and hits >= (len(tokens) + 1) // 2:
+                score += hits
             if score > 0:
                 scored.append((score, item))
 
@@ -2289,6 +2295,7 @@ class CatalogSnapshot:
 
         payload: dict[str, object] = {
             "query": q_clean,
+            "require_all_terms": require_all_terms,
             "kind": kind,
             "lens": resolved_lens,
             **self._base_meta(),
@@ -3472,7 +3479,14 @@ class ReadOnlyMcpServer:
                     "additionalProperties": False,
                     "required": ["query"],
                     "properties": {
-                        "query": {"type": "string", "minLength": 1, "maxLength": MAX_QUERY_CHARS},
+                        "query": {
+                            "type": "string", "minLength": 1, "maxLength": MAX_QUERY_CHARS,
+                            "description": f"Use 1 to {MAX_QUERY_TERMS} terms of letters or numbers.",
+                        },
+                        "require_all_terms": {
+                            "type": "boolean", "default": False,
+                            "description": "Exclude partial lexical leads before ranking and pagination.",
+                        },
                         "kind": {"type": "string", "enum": list(VALID_SEARCH_KINDS), "default": "all"},
                         "lens": {"type": "string", "maxLength": MAX_ID_CHARS},
                         "limit": {"type": "integer", "minimum": 1, "maximum": MAX_SEARCH_LIMIT, "default": DEFAULT_SEARCH_LIMIT},
@@ -3574,7 +3588,10 @@ class ReadOnlyMcpServer:
 
     def _call_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if name == "search_catalog":
-            _reject_extra_args(args, {"query", "kind", "lens", "limit", "cursor"})
+            _reject_extra_args(args, {"query", "kind", "lens", "limit", "cursor", "require_all_terms"})
+            require_all_terms = args.get("require_all_terms", False)
+            if not isinstance(require_all_terms, bool):
+                raise ParamsError("arguments.require_all_terms must be a boolean")
             query = _str_param(args, "query", max_len=MAX_QUERY_CHARS)
             kind = _opt_str_param(args, "kind") or "all"
             lens = _opt_str_param(args, "lens")
@@ -3583,6 +3600,7 @@ class ReadOnlyMcpServer:
             offset = _parse_cursor(cursor)
             payload = self.snapshot.search_catalog(
                 query,
+                require_all_terms=require_all_terms,
                 kind=kind,
                 lens=lens,
                 limit=limit,

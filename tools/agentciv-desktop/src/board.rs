@@ -947,13 +947,21 @@ fn perform(
             }
         })?;
         let status = match result["outcome"].as_str() {
-            Some("recorded") => format!(
-                "Recorded on board as {}.",
-                s.scrub(&plain(
+            Some("recorded") => {
+                let event = s.scrub(&plain(
                     result["event_id"].as_str().unwrap_or("an event"),
-                    false
-                ))
-            ),
+                    false,
+                ));
+                if info.file_limit.is_some()
+                    && agentciv_board::attachments::Offer::parse(&input.text).is_some()
+                {
+                    format!(
+                        "File description recorded as {event}. No file uploaded. Refresh the board and open File options on your message to review the upload."
+                    )
+                } else {
+                    format!("Recorded on board as {event}.")
+                }
+            }
             Some("not_recorded" | "refused") => "Not recorded. Review the draft again.".to_owned(),
             _ => return Err(UNKNOWN),
         };

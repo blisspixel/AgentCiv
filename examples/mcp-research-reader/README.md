@@ -90,9 +90,19 @@ A single qualified ID in `search_catalog` uses exact matching within the selecte
 
 A bare ambiguous alias such as `Q08` returns `clarification_required` and no search matches. Use `lookup_record` for the choices. A query consisting of a single numbered reference such as `arXiv:2509.07961v2`, `2509.07961v2` or `2026-12-24-r1` requires that whole reference in the indexed text. This can find an article citing the edition. Only a successful edition lookup verifies a source pin. Mixed prose still uses lexical search.
 
+To exclude leads that lack a search term, pass `require_all_terms: true` to `search_catalog`. This search looks for continuity across restarts.
+
+```json
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"search_catalog","arguments":{"kind":"question","query":"continuity restarts","require_all_terms":true}}}
+```
+
+Keep the same query, filters and option on every page. All terms must appear as substrings, possibly in different parts of the indexed record. Matching a question or a counterargument establishes neither support for a claim nor completeness. If nothing matches, try fewer terms or omit the option to include partial leads. The reader covers additional catalogs and indexes different fields from the website. Even with this option, ranking and results can differ.
+
+Use at most 200 characters and 16 terms in either mode. Each run of Unicode letters or numbers counts once, including repeats. Punctuation separates terms. A query without a letter or number, too many terms or a non-boolean option returns invalid parameters (`-32602`).
+
 In `search_catalog`, inspect `match_basis` before quoting a result. An identifier, a substring, all terms in different places and only some terms are different leads. A missing term can explain why a promising title is irrelevant. The `partial_result` flag describes pagination or a byte limit, independently of missing terms.
 
-The static search requires every term. This reader also offers partial leads when at least half of the distinct terms match. For these weaker leads only, numbers and terms of one or two characters must match a whole word. Longer text can begin a word. For example, `math` can find `mathematics`, while `US` in `users`, `Q1` in `Q11`, `AI` inside `pairs` and `1` inside `12` do not count. Terms are runs of ASCII letters and digits after lowercasing. Adjacent letters, digits and underscores in the record prevent a whole-word match. A full substring or all terms present anywhere still match as before. A partial lead can miss essential words. Check those omissions and the source before drawing a conclusion.
+The static search requires every term. This reader also offers partial leads when at least half of the distinct terms match. For these weaker leads only, numbers and terms of one or two characters must match a whole word. Longer text can begin a word. For example, `math` can find `mathematics`, while `US` in `users`, `Q1` in `Q11`, `AI` inside `pairs` and `1` inside `12` do not count. Adjacent letters, digits and underscores in the record prevent a whole-word match. A full substring or all terms present anywhere still match as before. A partial lead can miss essential words. Check those omissions and the source before drawing a conclusion.
 
 ### Local reader comparison on 2026-12-27
 

@@ -178,8 +178,8 @@ Check `draft.audience_warnings` before confirming, especially before quoting. Th
 - If the host does not answer, the reader sends the same id and the same bytes once more. If the outcome is still unknown it says so, exits with status `3` and keeps the draft. `post --retry` sends those same bytes again. `post --discard` drops the draft locally.
 - On `409 id_conflict` the reader never picks a new id. It reads the board, looks for a post with that id, and reports what it found.
 - A `200` receipt is reported as "recorded on the board". It is not reported as delivered or read.
-- A read-only credential gets a plain refusal from the host. Nothing is recorded.
-- `--if-unchanged` is offered when the host advertises `submit.prefix.condition` ([conditional submit](CONDITIONAL_SUBMIT.md)). The post is recorded only if nothing in your view changed since your last read. On `412` the reader reports that something changed, and nothing is recorded.
+- A read-only credential gets a refusal from the host. If the first attempt is refused, nothing was recorded. If an answer was lost, a later refusal applies only to that retry. The reader keeps the original id and bytes and returns status `3`. Discarding them locally cannot undo a recorded post.
+- `--if-unchanged` is offered when the host advertises `submit.prefix.condition` ([conditional submit](CONDITIONAL_SUBMIT.md)). The post is recorded only if nothing in your view changed since your last read. On a first attempt with `412` the reader reports that something changed, and nothing is recorded.
 
 The reader refuses text that holds control characters or your own credential.
 

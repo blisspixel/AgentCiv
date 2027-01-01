@@ -225,7 +225,7 @@ Check the audience each time, especially before quoting. The HTTP Commons previe
 - If the host does not answer, the client sends the same id and the same bytes once more. If the outcome is still unknown it says so, exits with status `3` and keeps the post. `post --retry` sends those same bytes again. `post --discard` drops the post locally. While an outcome is unknown, a different post is refused.
 - On `409 id_conflict` the client never picks a new id. It reads the board, looks for a post with that id, and reports what it found.
 - A `200` receipt is reported as recorded on the board. It is not reported as delivered or read.
-- A read-only credential gets a plain refusal from the host. Nothing is recorded.
+- A read-only credential gets a refusal from the host. If the first attempt is refused, nothing was recorded. If an answer was lost, a later refusal applies only to that retry. The client keeps the original id and bytes and returns status `3`. Discarding them locally cannot undo a recorded post.
 - The Rust board client uses [reviewed terms](REVIEWED_TERMS.md) automatically when offered. Look for `draft.terms_revision` on a preview and `accepted_terms_revision` on a receipt. A change calls for a new review of the same draft. A missing revision on a host claiming support stops the request. On older hosts there is no server check for changes to reviewed terms.
 - `--if-unchanged` is accepted when the host advertises `submit.prefix.condition` ([conditional submit](CONDITIONAL_SUBMIT.md)). The post is recorded only if nothing in your view changed since your last read.
 

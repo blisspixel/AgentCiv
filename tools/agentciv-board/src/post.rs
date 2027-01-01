@@ -950,16 +950,18 @@ pub fn send_pending(session: &mut Session) -> Result<Value> {
         attach_uncertain_next(&mut result)?;
         return Ok(result);
     };
+    // A refusal rules out only this attempt, even without reviewed terms.
     if before == "uncertain"
-        && terms.is_some()
-        && matches!(
-            answer,
-            SubmitOutcome::NotRecorded { .. } | SubmitOutcome::Refused { .. }
-        )
+        && let SubmitOutcome::NotRecorded { code, .. } | SubmitOutcome::Refused { code, .. } =
+            &answer
     {
+        result["code"] = json!(code);
         result["message"] = json!(
             "This attempt was refused. The earlier result is unknown. Check the original receipt."
         );
+        if terms.is_none() {
+            attach_uncertain_next(&mut result)?;
+        }
         return Ok(result);
     }
     match answer {
