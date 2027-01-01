@@ -21,7 +21,7 @@ _NEXT = {
 }
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Turn:
     """Local facts from the current authorized view, never a peer's grant claim.
 
@@ -45,7 +45,7 @@ class Turn:
     simulated_role: str | None = None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Portrait:
     """An independently reviewed original PNG offer. No renderer instructions."""
 
@@ -58,7 +58,7 @@ class Portrait:
     rights: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Review:
     turn: Turn
     choice: str
@@ -70,26 +70,57 @@ def _event(value: str) -> bool:
     return type(value) is str and re.fullmatch("event:[0-9a-f]{32}", value) is not None
 
 
+def _id(value: str) -> bool:
+    # Conservative local subset, never an admission rule for Commons.
+    return (type(value) is str and len(value) <= 160
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*(?::[A-Za-z0-9._-]+)*", value) is not None)
+
+
+def _text(value: str) -> bool:
+    if type(value) is not str or len(value) > 1_048_576:
+        return False
+    try:
+        return len(value.encode()) <= 1_048_576
+    except UnicodeError:
+        return False
+
+
 def _visible(turn: Turn) -> bool:
-    return bool(turn.binding and turn.viewer and turn.author and turn.viewer in turn.audience)
+    if type(turn) is not Turn or not _event(turn.event):
+        return False
+    if type(turn.room) is not str or not re.fullmatch("room:[a-f0-9]{16,32}", turn.room):
+        return False
+    if not all(_id(item) for item in (turn.world, turn.author, turn.viewer, turn.turn,
+                                      turn.revision, turn.terms_revision, turn.binding)):
+        return False
+    # Board Post.audience() includes the author first, then recipients once
+    # in recorded order. Do not sort, coerce or repair an untrusted scope.
+    names = turn.audience
+    return (
+        type(names) is tuple and 1 <= len(names) <= 128 and all(_id(name) for name in names)
+        and names[0] == turn.author and len(set(names)) == len(names) and turn.viewer in names
+        and _text(turn.text) and _text(turn.caption)
+        and all(label is None or _text(label) for label in (turn.display_label, turn.simulated_role))
+    )
 
 
 def _availability(review: Review) -> str:
-    if not _visible(review.turn):
+    if type(review) is not Review or not _visible(review.turn):
         return "unavailable"
+    if type(review.choice) is not str:
+        return "invalid"
     if review.choice in ("text_only", "declined", "removed"):
         return review.choice
     if review.choice != "chosen" or review.attachments is not True:
         return "unsupported"
     image = review.portrait
-    if image is None or image.reviewed_for != review.turn:
+    if type(image) is not Portrait or not _visible(image.reviewed_for) or image.reviewed_for != review.turn:
         return "unbound"
-    if image.origin != "participant_original" or image.rights != "display_to_audience":
+    if (type(image.origin) is not str or type(image.rights) is not str
+            or image.origin != "participant_original" or image.rights != "display_to_audience"):
         return "unqualified"
-    if (not _event(review.turn.event) or not _event(image.attachment_event)
+    if (not _event(image.attachment_event)
             or review.turn.event == image.attachment_event
-            or not all((review.turn.world, review.turn.room, review.turn.revision,
-                        review.turn.terms_revision, review.turn.turn))
             or type(image.size) is not int or not 1 <= image.size <= MAX_PNG
             or type(image.content_sha256) is not str or not re.fullmatch("[0-9a-f]{64}", image.content_sha256)
             or type(image.locale) is not str or not re.fullmatch("[A-Za-z0-9-]{1,35}", image.locale)):
@@ -97,7 +128,7 @@ def _availability(review: Review) -> str:
     return "available"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Ticket:
     """Fresh attempt, including after interruption. This is never a grant."""
 
@@ -129,20 +160,20 @@ class Receiver:
             self._finish("interrupted")
 
     def refresh(self, current: Review | None) -> None:
-        if self._review != current:
+        # Validate before equality. For example, True compares equal to 1.
+        if current is None or _availability(current) != "available" or self._review != current:
             self.stop()
 
     def request(self, current: Review) -> Ticket:
         """Explicit local opt-in after fresh review, never a receipt from a peer."""
         self.refresh(current)
-        image = current.portrait
-        if self._ticket is not None or image is None or _availability(current) != "available":
+        if self._ticket is not None or _availability(current) != "available" or current.portrait is None:
             raise ValueError("request_unavailable")
         turn = current.turn
         ticket = Ticket(
             secrets.token_hex(16), turn.event, turn.turn, turn.revision,
             sha256(turn.text.encode()).hexdigest(), sha256(turn.caption.encode()).hexdigest(),
-            image.content_sha256,
+            current.portrait.content_sha256,
         )
         self._review, self._ticket, self.status = current, ticket, "requested"
         return ticket
@@ -152,8 +183,11 @@ class Receiver:
     ) -> bool:
         """Check a local callback. Only ready can carry already obtained bytes."""
         self.refresh(current)
-        if (current is None or self._ticket is None or self._ticket != ticket
-                or status not in _NEXT[self.status]):
+        if (current is None or self._ticket is None or type(ticket) is not Ticket
+                or not all(type(field) is str for field in (
+                    ticket.attempt, ticket.event, ticket.turn, ticket.revision, ticket.text_sha256,
+                    ticket.caption_sha256, ticket.content_sha256))
+                or self._ticket != ticket or type(status) is not str or status not in _NEXT[self.status]):
             return False
         if status == "ready":
             image = current.portrait
@@ -172,7 +206,7 @@ class Receiver:
 
 def project(current: Review | None) -> dict[str, object]:
     """Read-only. Never substitute generated prose or use a cached turn."""
-    if current is None or not _visible(current.turn):
+    if type(current) is not Review or not _visible(current.turn):
         return {"format": FORMAT, "access": "unavailable"}
     turn = current.turn
     status = _availability(current)
