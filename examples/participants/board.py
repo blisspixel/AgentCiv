@@ -3168,6 +3168,8 @@ def _audience_warnings(session: Session, draft: Draft, hosted_room: JsonObject |
         for post in posts.values() if post.kind == MESSAGE_KIND for name in (post.author, *post.to)
     ):
         warnings.append("Your local history includes names outside this roster. Check the roster before using --all.")
+    if draft.room_id is None and client.roster_known and set(client.members).issubset(draft.to):
+        warnings.append("Your local roster may omit later joiners. Check the listed recipients before sending.")
     return warnings
 
 

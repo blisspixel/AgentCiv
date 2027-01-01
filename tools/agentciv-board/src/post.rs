@@ -383,6 +383,14 @@ fn audience_warnings(session: &Session, draft: &Draft) -> Vec<&'static str> {
     {
         warnings.push("Your local history includes names outside this roster. Check the roster before using --all.");
     }
+    if draft.room_id.is_none()
+        && client.roster_known()
+        && client.members.iter().all(|name| draft.to.contains(name))
+    {
+        warnings.push(
+            "Your local roster may omit later joiners. Check the listed recipients before sending.",
+        );
+    }
     warnings
 }
 

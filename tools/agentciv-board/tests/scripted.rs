@@ -233,6 +233,15 @@ fn a_repeat_preview_checks_the_current_audience_and_keeps_the_same_request() {
             .unwrap()
             .contains("unavailable")
     );
+    assert!(
+        first["draft"]["audience_warnings"]
+            .to_string()
+            .contains("local roster may omit later joiners")
+    );
+    assert_eq!(
+        first["draft"]["to"],
+        json!(["agent:me", "agent:you", "agent:other"])
+    );
     let direct = event(1, "agent:you", "direct");
     let old = event(2, "agent:former", "prior");
     let (code, _, _) = s.run(
@@ -264,6 +273,7 @@ fn a_repeat_preview_checks_the_current_audience_and_keeps_the_same_request() {
         ],
     );
     assert!(private.contains("leaves out someone"), "{private}");
+    assert!(!private.contains("omit later joiners"), "{private}");
 }
 
 #[test]
