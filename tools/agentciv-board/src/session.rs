@@ -316,6 +316,7 @@ impl<'a> Session<'a> {
         let mut resynced = self.state.resync_pending;
         let commons = info.kind == crate::profiles::KIND_HTTP_COMMONS;
         let mut reason = self.state.resync_reason.clone();
+        let mut expired_through = None;
         let mut visited = BTreeSet::new();
         let mut arrived = 0;
         let expiring = info.capabilities.per_post_expiry;
@@ -326,7 +327,8 @@ impl<'a> Session<'a> {
                 after: self.state.cursor.clone(),
                 validate: prefix_mode,
             };
-            let page = match self.backend.read_page(&at)? {
+            let (outcome, horizon) = self.backend.read_page_with_expiry(&at)?;
+            let page = match outcome {
                 PageOutcome::Page(page) => page,
                 PageOutcome::Retired { first_read } => {
                     if self.state.cursor.is_none() {
@@ -342,6 +344,7 @@ impl<'a> Session<'a> {
                         prefix_ok = false;
                     }
                     reason = Some(first_read.code.to_owned());
+                    expired_through = horizon;
                     if commons {
                         self.state.resync_reason.clone_from(&reason);
                     }
@@ -455,6 +458,10 @@ impl<'a> Session<'a> {
                 }
                 if commons && resynced {
                     result["history_gap_possible"] = json!(true);
+                    if let Some(sequence) = expired_through {
+                        result["history_expired"] = json!(true);
+                        result["expired_through_sequence"] = json!(sequence);
+                    }
                     result["changed_count"] = json!(changed.len());
                     result["dropped_count"] = json!(dropped.len());
                     changed.truncate(20);

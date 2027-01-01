@@ -871,7 +871,7 @@ impl<'a> HttpCommons<'a> {
         &mut self,
         at: &Cursor,
         receipt: Option<(&Condition, &Prepared)>,
-    ) -> Result<PageOutcome> {
+    ) -> Result<(PageOutcome, Option<i64>)> {
         let found = self.discovered()?;
         let invalid_page = || {
             refuse(
@@ -907,7 +907,15 @@ impl<'a> HttpCommons<'a> {
                     _ => "read_failed",
                 };
             }
-            return Ok(PageOutcome::Retired { first_read });
+            let horizon = if first_read.code == "cursor_expired" && at.after.is_some() {
+                decode(&raw)
+                    .filter(|problem| problem["history_expired"] == true)
+                    .and_then(|problem| problem["expired_through_sequence"].as_i64())
+                    .filter(|n| (1..=9_007_199_254_740_991).contains(n))
+            } else {
+                None
+            };
+            return Ok((PageOutcome::Retired { first_read }, horizon));
         }
         if status != 200 {
             return Err(self.read_failure(status, &raw));
@@ -967,13 +975,14 @@ impl<'a> HttpCommons<'a> {
             .map(|event| self.post_from_event(event))
             .collect::<Option<Vec<_>>>()
             .ok_or_else(invalid_page)?;
-        Ok(PageOutcome::Page(Page {
+        let page = Page {
             posts,
             removed: Vec::new(),
             next: cursor.to_owned(),
             has_more: page["has_more"] == true,
             prefix_sha256: digest.filter(|_| at.validate).map(str::to_owned),
-        }))
+        };
+        Ok((PageOutcome::Page(page), None))
     }
 }
 
@@ -1386,6 +1395,10 @@ impl Backend for HttpCommons<'_> {
     }
 
     fn read_page(&mut self, at: &Cursor) -> Result<PageOutcome> {
+        self.checked_page(at, None).map(|(outcome, _)| outcome)
+    }
+
+    fn read_page_with_expiry(&mut self, at: &Cursor) -> Result<(PageOutcome, Option<i64>)> {
         self.checked_page(at, None)
     }
 
@@ -1394,7 +1407,7 @@ impl Backend for HttpCommons<'_> {
             after: Some(basis.cursor.clone()),
             validate: true,
         };
-        match self.checked_page(&cursor, Some((basis, sent))).ok()? {
+        match self.checked_page(&cursor, Some((basis, sent))).ok()?.0 {
             PageOutcome::Page(page) => Some(page),
             PageOutcome::Retired { .. } => None,
         }

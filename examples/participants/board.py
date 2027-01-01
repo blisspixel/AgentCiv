@@ -649,6 +649,15 @@ class World:
     ending: JsonObject | None = None
     charter: JsonObject | None = None
     rooms_url: str | None = None
+    expiry_max_delay_seconds: int | None = None
+
+    def retention_notice(self) -> str:
+        if self.expiry_max_delay_seconds is None:
+            return RETENTION_NOTICE
+        return (
+            "The host advertises expiry after this interval and removal within another "
+            f"{self.expiry_max_delay_seconds} seconds while running and writable. Copies may remain."
+        )
 
 
 def _valid_hex64(value: object) -> str | None:
@@ -858,13 +867,20 @@ def discover(client: Client, transport: Transport | Paced, *, clock: Clock | Non
                 "Discovery names a rooms endpoint outside the origin in the client file. No credential was sent.",
             )
         rooms_url = candidate
+    retention = _integer(history.get("retention_seconds")) if isinstance(history, dict) else None
+    expiry = history.get("expiry") if isinstance(history, dict) else None
+    delay = _integer(expiry.get("max_delay_seconds")) if isinstance(expiry, dict) else None
+    if ("history.expiry" not in caps or retention is None or retention <= 0
+            or delay is None or not 1 <= delay <= 86_400):
+        delay = None
     return World(
         world_id=client.world,
         title=title if isinstance(title, str) else "",
         events_url=events,
         submit_url=submit,
         visibility=visibility if isinstance(visibility, str) else "",
-        retention_seconds=_integer(history.get("retention_seconds")) if isinstance(history, dict) else None,
+        retention_seconds=retention,
+        expiry_max_delay_seconds=delay,
         max_payload_bytes=_integer(limits.get("max_payload_bytes")) if isinstance(limits, dict) else None,
         capabilities=caps,
         oversight=_oversight_from_discovery(document, cap_set, client, transport),
@@ -1548,6 +1564,7 @@ class Session:
             state.cursor_mode = "prefix" if prefix_ok else "base"
         from_start = state.cursor is None
         resynced = state.resync_pending
+        expired_through: int | None = None
         visited: set[str] = set()
         arrived = 0
         for _ in range(MAX_READ_REQUESTS):
@@ -1570,6 +1587,13 @@ class Session:
                 code = _problem_code(status, raw)
                 if status == 410 and mode == "prefix" and code == "prefix_unavailable":
                     prefix_ok = False
+                expired_through = None
+                if status == 410 and code == "cursor_expired":
+                    problem = _decode_object(raw)
+                    if problem and problem.get("history_expired") is True:
+                        horizon = _integer(problem.get("expired_through_sequence"))
+                        if horizon is not None and 1 <= horizon < 2**53:
+                            expired_through = horizon
                 state.resync_reason = code if code in RESYNC_REASONS and (code == "invalid_cursor") == (status == 400) else "read_failed"
                 state.cursor_mode = "prefix" if prefix_ok else "base"
                 # Positions from before a re-read are never trusted to skip a post.
@@ -1611,6 +1635,8 @@ class Session:
                     changed = sorted(state.resync_changed & visited)
                     if state.resync_reason is not None:
                         result["resync_reason"] = state.resync_reason
+                    if expired_through is not None:
+                        result.update(history_expired=True, expired_through_sequence=expired_through)
                     result.update(history_gap_possible=True, changed_count=len(changed), dropped_count=len(dropped),
                                   changed_event_ids=[plain(key) for key in changed[:20]],
                                   dropped_event_ids=[plain(key) for key in dropped[:20]])
@@ -1760,7 +1786,8 @@ def cmd_welcome(session: Session) -> JsonObject:
         "visibility": plain(world.visibility),
         "visibility_rule": visibility_words(world.visibility),
         "retention_seconds": retention,
-        "retention_notice": RETENTION_NOTICE,
+        "retention_notice": world.retention_notice(),
+        "expiry_max_delay_seconds": world.expiry_max_delay_seconds,
         "payload_limit_bytes": world.max_payload_bytes,
         "operator_notice": OPERATOR_NOTICE,
         "reading_notice": READING_NOTICE,
@@ -1813,7 +1840,8 @@ def cmd_powers(session: Session) -> JsonObject:
         "visibility": plain(world.visibility),
         "visibility_rule": visibility_words(world.visibility),
         "retention_seconds": world.retention_seconds,
-        "retention_notice": RETENTION_NOTICE,
+        "retention_notice": world.retention_notice(),
+        "expiry_max_delay_seconds": world.expiry_max_delay_seconds,
         "operator_notice": OPERATOR_NOTICE,
         "reading_notice": READING_NOTICE,
         "drafts_notice": DRAFTS_LOCAL_NOTICE,
@@ -3724,6 +3752,11 @@ def _sync_lines(result: JsonObject) -> list[str]:
         }.get(str(result.get("resync_reason")), "The host retired the saved cursor")
         lines.append(f"  {why}, so the board was read again from the start.")
         if result.get("history_gap_possible") is True:
+            if (horizon := _integer(result.get("expired_through_sequence"))) is not None:
+                lines.extend(_para(
+                    f"The host reports deletion through world sequence {horizon}. "
+                    "This position cannot tell you how many visible posts you missed."
+                ))
             lines.append("  Some history may be missing. Check the source before quoting.")
             for name, label in (("changed", "Changed records"), ("dropped", "Local copies dropped")):
                 ids = result.get(f"{name}_event_ids")

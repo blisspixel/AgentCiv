@@ -1033,6 +1033,8 @@ class Scripted(board.Transport):
         self.events = events
         self.capabilities = capabilities if capabilities is not None else ["events.read", "messages.submit"]
         self.generation = 0
+        self.expiry_problem: JsonObject = {}
+        self.history: JsonObject = {"visibility": "addressed", "retention_seconds": 60}
         self.calls: list[str] = []
         self.prefix_limit: int | None = None
         self.prefix_page_limit: int | None = None
@@ -1048,7 +1050,7 @@ class Scripted(board.Transport):
             return 200, json.dumps({
                 "protocol_version": "0.1-draft", "profile": board.PROFILE, "type": "world", "id": WORLD, "title": "Scripted",
                 "capabilities": self.capabilities, "endpoints": {"events": self.origin + "/events", "submit": self.origin + "/submit"},
-                "history": {"visibility": "addressed", "retention_seconds": 60}, "limits": {"max_payload_bytes": 4096},
+                "history": self.history, "limits": {"max_payload_bytes": 4096},
             }).encode()
         if self.status is not None:
             return self.status, json.dumps({"status": self.status, "code": "Not A Safe Code"}).encode()
@@ -1063,7 +1065,7 @@ class Scripted(board.Transport):
             if not generation.isdigit():
                 return 400, json.dumps({"status": 400, "code": "invalid_cursor"}).encode()
             if int(generation) != self.generation:
-                return 410, json.dumps({"status": 410, "code": "cursor_expired"}).encode()
+                return 410, json.dumps({"status": 410, "code": "cursor_expired", **self.expiry_problem}).encode()
             start = int(offset)
         chunk = self.events[start:start + 2]
         if prefix and self.prefix_page_limit is not None and start + len(chunk) > self.prefix_page_limit:
@@ -1149,6 +1151,45 @@ class ScriptedCase(unittest.TestCase):
                 self.session().sync()
             self.assertEqual(caught.exception.code, code)
             self.assertNotIn("Not A Safe Code", caught.exception.message)
+
+    def test_advertised_expiry_requires_capability_and_valid_delay(self) -> None:
+        self.host.history["expiry"] = {"max_delay_seconds": 60}
+        self.assertEqual(board.cmd_welcome(self.session())["retention_notice"], board.RETENTION_NOTICE)
+        self.host.capabilities.append("history.expiry")
+        for delay in (1, 86_400, 0, 86_401, True):
+            self.host.history["expiry"] = {"max_delay_seconds": delay}
+            expected = delay if not isinstance(delay, bool) and 1 <= delay <= 86_400 else None
+            welcome = board.cmd_welcome(self.session())
+            self.assertEqual(welcome["expiry_max_delay_seconds"], expected)
+            self.assertEqual("advertises expiry" in flat(board.render(welcome)), expected is not None)
+            self.assertEqual(board.cmd_powers(self.session())["retention_notice"], welcome["retention_notice"])
+
+    def test_expiry_horizon_is_shared_even_if_no_local_copy_was_dropped(self) -> None:
+        third = board.Client(Scripted.origin, WORLD, THIRD, TOKENS[THIRD], tuple(ROSTER))
+        self.events[:] = [event(1, WRITER, "old", [VISITOR])]
+        board.cmd_new(self.session())
+        self.events.clear()
+        board.cmd_new(board.Session(third, self.directory / "state", self.host))
+        self.events[:] = [event(3, WRITER, "retained")]
+        self.host.generation += 1
+        self.host.expiry_problem = {"history_expired": True, "expired_through_sequence": 2}
+        for client, dropped in ((self.client, 1), (third, 0)):
+            result = board.cmd_new(board.Session(client, self.directory / "state", self.host))
+            self.assertEqual(result["dropped_count"], dropped)
+            self.assertTrue(result["history_gap_possible"])
+            self.assertIs(result["history_expired"], True)
+            self.assertEqual(result["expired_through_sequence"], 2)
+            self.assertIn("world sequence 2", flat(board.render(result)))
+        for problem in ({}, {"expired_through_sequence": 2},
+                        {"history_expired": True, "expired_through_sequence": 0},
+                        {"history_expired": True, "expired_through_sequence": True},
+                        {"code": "prefix_changed", "history_expired": True, "expired_through_sequence": 2}):
+            self.host.generation += 1
+            self.host.expiry_problem = problem
+            result = board.cmd_new(self.session())
+            self.assertTrue(result["history_gap_possible"])
+            self.assertNotIn("history_expired", result)
+            self.assertNotIn("expired_through_sequence", result)
 
     def test_expired_cursor_restarts_and_an_interrupted_resync_starts_over(self) -> None:
         board.cmd_new(self.session())

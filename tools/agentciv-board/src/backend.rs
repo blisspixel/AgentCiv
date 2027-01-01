@@ -374,6 +374,11 @@ pub trait Backend {
     }
     /// Read one page after `at`.
     fn read_page(&mut self, at: &Cursor) -> Result<PageOutcome>;
+    /// Read one page together with any deletion horizon reported for that cursor.
+    /// The position belongs to the whole world, not the caller's visible history.
+    fn read_page_with_expiry(&mut self, at: &Cursor) -> Result<(PageOutcome, Option<i64>)> {
+        self.read_page(at).map(|outcome| (outcome, None))
+    }
     /// An optional one-page check after a receipt. Only the exact submitted
     /// message on the validated old prefix can advance the reading position.
     /// Any other result leaves the receipt and the old reading position intact.

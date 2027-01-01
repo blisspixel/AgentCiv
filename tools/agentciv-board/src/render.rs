@@ -418,6 +418,14 @@ fn sync_lines(lines: &mut Vec<String>, sync: &Value) {
         };
         para(lines, &format!("{why}, so the whole view was read again."));
         if sync["history_gap_possible"] == true {
+            if let Some(sequence) = sync["expired_through_sequence"].as_i64() {
+                para(
+                    lines,
+                    &format!(
+                        "The host reports deletion through world sequence {sequence}. This position cannot tell you how many visible posts you missed."
+                    ),
+                );
+            }
             para(
                 lines,
                 "Some history may be missing. Check the source before quoting.",
