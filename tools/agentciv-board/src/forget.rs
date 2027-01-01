@@ -40,7 +40,7 @@ pub fn candidates(directory: &Path, client: &ClientFile) -> Vec<(PathBuf, &'stat
     vec![
         (
             state.clone(),
-            "reading state: read marks, local copies of posts, drafts, pending post, key record",
+            "reading state: read marks, local copies of posts, drafts, pending post, receipts, key record",
         ),
         (state.with_extension("lock"), "state lock file"),
         (

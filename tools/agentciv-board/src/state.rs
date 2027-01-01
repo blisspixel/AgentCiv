@@ -14,6 +14,26 @@ pub const STATE_FORMAT: &str = "agentciv-board-state/0.4-draft";
 /// Write this version only when there are additional unsent conversations.
 const WITH_DRAFTS: &str = "agentciv-board-state/0.5-draft";
 const WITH_REPLIES: &str = "agentciv-board-state/0.6-draft";
+const WITH_RECEIPTS: &str = "agentciv-board-state/0.7-draft";
+const MAX_RECEIPTS: usize = 32;
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Receipt {
+    pub message_id: String,
+    pub event_id: String,
+    pub sequence: i64,
+}
+
+impl Receipt {
+    fn valid(&self, token: &str) -> bool {
+        (0..=9_007_199_254_740_991).contains(&self.sequence)
+            && [&self.message_id, &self.event_id].iter().all(|id| {
+                crate::text::clean_line(id, 1024) && (token.is_empty() || !id.contains(token))
+            })
+    }
+}
+
 /// The last format without a summary for an interrupted rebuild.
 pub const STATE_FORMAT_V3: &str = "agentciv-board-state/0.3-draft";
 const ADDED_IN_V4: [&str; 2] = ["resync_reason", "resync_changed"];
@@ -167,6 +187,8 @@ pub struct State {
     pub read: BTreeSet<String>,
     pub posts: BTreeMap<String, Post>,
     pub pending: Option<Pending>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    receipts: Vec<Receipt>,
     /// Parked words and readers only. Only pending can carry a send attempt.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub drafts: BTreeMap<String, crate::post::DraftInput>,
@@ -354,6 +376,7 @@ impl State {
             read: BTreeSet::new(),
             posts: BTreeMap::new(),
             pending: None,
+            receipts: Vec::new(),
             drafts: BTreeMap::new(),
             keys: BTreeMap::new(),
             visit: Visit::default(),
@@ -370,6 +393,25 @@ impl State {
         let mut state = Self::fresh(PathBuf::new(), client);
         state.in_memory = true;
         state
+    }
+
+    pub(crate) fn remember_receipt(&mut self, receipt: Receipt, token: &str, opt_in: bool) {
+        if !self.ephemeral && (opt_in || !self.receipts.is_empty()) && receipt.valid(token) {
+            if self.receipts.len() == MAX_RECEIPTS {
+                self.receipts.remove(0);
+            }
+            self.receipts.push(receipt);
+        }
+    }
+
+    pub(crate) fn earlier_receipt(&self, id: &str) -> Option<&Receipt> {
+        if self.ephemeral {
+            return None;
+        }
+        self.receipts
+            .iter()
+            .rev()
+            .find(|receipt| receipt.message_id == id)
     }
 
     /// Load the state for this client, or start an empty one. A file that names another
@@ -398,19 +440,35 @@ impl State {
         let format = value["format"].as_str().ok_or_else(not_ours)?.to_owned();
         let older = [STATE_FORMAT_V1, STATE_FORMAT_V2].contains(&format.as_str());
         if !older
-            && ![STATE_FORMAT_V3, STATE_FORMAT, WITH_DRAFTS, WITH_REPLIES]
-                .contains(&format.as_str())
+            && ![
+                STATE_FORMAT_V3,
+                STATE_FORMAT,
+                WITH_DRAFTS,
+                WITH_REPLIES,
+                WITH_RECEIPTS,
+            ]
+            .contains(&format.as_str())
         {
             return Err(unusable(&format!(
                 "the file has another format ({}); this client reads {STATE_FORMAT_V1}, \
-                 {STATE_FORMAT_V2}, {STATE_FORMAT_V3}, {STATE_FORMAT}, {WITH_DRAFTS} and {WITH_REPLIES}, and leaves the file in place",
+                 {STATE_FORMAT_V2}, {STATE_FORMAT_V3}, {STATE_FORMAT}, {WITH_DRAFTS}, {WITH_REPLIES} and {WITH_RECEIPTS}, and leaves the file in place",
                 crate::text::shorten(&crate::text::plain(&format, false), 64)
             )));
         }
         if older && ADDED_IN_V3.iter().any(|member| value.get(member).is_some()) {
             return Err(not_ours());
         }
-        if matches!(format.as_str(), WITH_DRAFTS | WITH_REPLIES) != value.get("drafts").is_some() {
+        if format == WITH_RECEIPTS {
+            if !value["receipts"].as_array().is_some_and(|rows| {
+                (1..=MAX_RECEIPTS).contains(&rows.len())
+                    && rows.iter().all(serde_json::Value::is_object)
+            }) {
+                return Err(not_ours());
+            }
+        } else if value.get("receipts").is_some()
+            || matches!(format.as_str(), WITH_DRAFTS | WITH_REPLIES)
+                != value.get("drafts").is_some()
+        {
             return Err(not_ours());
         }
         if (older || format == STATE_FORMAT_V3)
@@ -418,7 +476,22 @@ impl State {
         {
             return Err(not_ours());
         }
-        let mut state: Self = serde_json::from_value(value).map_err(|_| not_ours())?;
+        let mut state: Self = if format == WITH_RECEIPTS {
+            // Deserialize the original bytes so duplicate receipt fields cannot be
+            // silently collapsed by the shape check above.
+            drop(value);
+            serde_json::from_slice(&bytes)
+        } else {
+            serde_json::from_value(value)
+        }
+        .map_err(|_| not_ours())?;
+        if state
+            .receipts
+            .iter()
+            .any(|receipt| !receipt.valid(&client.token))
+        {
+            return Err(not_ours());
+        }
         if (!state.resync_pending
             && (state.resync_reason.is_some() || !state.resync_changed.is_empty()))
             || !matches!(
@@ -478,7 +551,9 @@ impl State {
         }
         let failed = || unusable("it could not be written");
         let mut value = serde_json::to_value(self).map_err(|_| failed())?;
-        if !self.drafts.is_empty() {
+        if !self.ephemeral && !self.receipts.is_empty() {
+            value["format"] = serde_json::json!(WITH_RECEIPTS);
+        } else if !self.drafts.is_empty() {
             value["format"] = serde_json::json!(if self
                 .drafts
                 .values()
@@ -496,6 +571,7 @@ impl State {
             value["prefix_sha256"] = serde_json::Value::Null;
             value["resync_pending"] = serde_json::json!(false);
             if let Some(object) = value.as_object_mut() {
+                object.remove("receipts");
                 object.remove("resync_reason");
                 object.remove("resync_changed");
             }
@@ -693,6 +769,84 @@ mod tests {
     }
 
     #[test]
+    fn receipts_are_bounded_private_and_excluded_from_ephemeral_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = client("agent:a");
+        let state = State::load(dir.path(), &a).unwrap();
+        state.save().unwrap();
+        let mut state = State::load(dir.path(), &a).unwrap();
+        for sequence in 0..33 {
+            state.remember_receipt(
+                Receipt {
+                    message_id: format!("message:{sequence}"),
+                    event_id: format!("event:{sequence}"),
+                    sequence,
+                },
+                &a.token,
+                sequence == 0,
+            );
+        }
+        state.save().unwrap();
+        let mut state = State::load(dir.path(), &a).unwrap();
+        assert_eq!(state.receipts.len(), 32);
+        assert!(state.earlier_receipt("message:0").is_none());
+        assert_eq!(state.earlier_receipt("message:1").unwrap().sequence, 1);
+        assert!(
+            State::load(dir.path(), &client("agent:b"))
+                .unwrap()
+                .receipts
+                .is_empty()
+        );
+        state.ephemeral = true;
+        assert!(state.earlier_receipt("message:1").is_none());
+        state.save().unwrap();
+        assert!(State::load(dir.path(), &a).unwrap().receipts.is_empty());
+    }
+
+    #[test]
+    fn malformed_local_receipts_are_refused_without_rewriting() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = client("agent:a");
+        let state = State::load(dir.path(), &a).unwrap();
+        let mut doc = serde_json::to_value(&state).unwrap();
+        let row = json!({"message_id":"m","event_id":"e","sequence":0});
+        doc["format"] = json!(WITH_RECEIPTS);
+        for bad in [
+            json!([]),
+            json!(vec![row.clone(); 33]),
+            json!([["m", "e", 0]]),
+            json!([{"message_id":"m","event_id":"e","sequence":-1}]),
+            json!([{"message_id":"m","event_id":"e","sequence":1,"text":"secret"}]),
+            json!([{"message_id":"m","event_id":"e\nforged","sequence":1}]),
+            json!([{"message_id":"m","event_id":a.token,"sequence":1}]),
+        ] {
+            doc["receipts"] = bad;
+            let bytes = serde_json::to_vec(&doc).unwrap();
+            std::fs::write(&state.path, &bytes).unwrap();
+            assert_eq!(
+                State::load(dir.path(), &a).unwrap_err().code,
+                "state_unusable"
+            );
+            assert_eq!(std::fs::read(&state.path).unwrap(), bytes);
+        }
+        doc["receipts"] = json!([row]);
+        let duplicate = doc
+            .to_string()
+            .replace(r#""sequence":0"#, r#""sequence":1,"sequence":0"#);
+        std::fs::write(&state.path, duplicate).unwrap();
+        assert_eq!(
+            State::load(dir.path(), &a).unwrap_err().code,
+            "state_unusable"
+        );
+        doc["format"] = json!(STATE_FORMAT);
+        std::fs::write(&state.path, doc.to_string()).unwrap();
+        assert_eq!(
+            State::load(dir.path(), &a).unwrap_err().code,
+            "state_unusable"
+        );
+    }
+
+    #[test]
     fn state_round_trips_without_the_token_and_refuses_a_mismatch() {
         let directory = tempfile::tempdir().unwrap();
         let nested = directory.path().join("made").join("here");
@@ -850,14 +1004,14 @@ mod tests {
             "state_unusable"
         );
         // A newer file with members this client does not know is named by its format.
-        newer["format"] = serde_json::json!("agentciv-board-state/0.7-draft");
+        newer["format"] = serde_json::json!("agentciv-board-state/0.8-draft");
         std::fs::write(&path, newer.to_string()).unwrap();
         let refused = State::load(directory.path(), &a).unwrap_err();
         assert_eq!(refused.code, "state_unusable");
         assert!(
             refused
                 .message
-                .contains("another format (agentciv-board-state/0.7-draft)")
+                .contains("another format (agentciv-board-state/0.8-draft)")
                 && refused.message.contains(STATE_FORMAT_V2),
             "{}",
             refused.message

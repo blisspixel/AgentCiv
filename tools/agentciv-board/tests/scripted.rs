@@ -1389,3 +1389,79 @@ fn known_event_requires_a_safe_route_and_a_consistent_window() {
         assert!(!answer.to_string().contains("fictional"));
     }
 }
+
+#[test]
+fn a_conflict_can_show_a_local_receipt_even_when_the_board_cannot_be_read() {
+    use agentciv_board::{client::load_client, state::State};
+    // Exercise both process settings without changing the environment of other tests.
+    let Ok(mode) = std::env::var("AGENTCIV_TEST_RECEIPT_MODE") else {
+        for mode in ["default", "opt_in"] {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child
+                .args([
+                    "--exact",
+                    "a_conflict_can_show_a_local_receipt_even_when_the_board_cannot_be_read",
+                ])
+                .env("AGENTCIV_TEST_RECEIPT_MODE", mode)
+                .env_remove("AGENTCIV_KEEP_RECEIPTS");
+            if mode == "opt_in" {
+                child.env("AGENTCIV_KEEP_RECEIPTS", "1");
+            }
+            assert!(child.status().unwrap().success());
+        }
+        return;
+    };
+    let s = Scripted::new();
+    let client = load_client(&s.client).unwrap();
+    let dir = s.directory.path().join("state");
+    let mut args = vec!["post", "--to", "agent:you", "--text", "hello"];
+    let (_, preview, _) = s.run(vec![world()], &args);
+    let original = State::load(&dir, &client).unwrap().pending;
+    args.extend(["--confirm", preview["confirm"].as_str().unwrap()]);
+    let receipt = json!({"protocol_version":"0.1-draft","type":"receipt","world":"civ:script","event_id":"event:1",
+        "record_id":preview["message_id"],"sequence":1,"status":"recorded"});
+    let (_, recorded, _) = s.run(vec![world(), Ok((200, receipt.to_string()))], &args);
+    assert_eq!(recorded["outcome"], "recorded");
+    let mut state = State::load(&dir, &client).unwrap();
+    let saved: Value = serde_json::from_slice(&std::fs::read(&state.path).unwrap()).unwrap();
+    if mode == "default" {
+        assert_eq!(saved["format"], agentciv_board::state::STATE_FORMAT);
+        assert!(saved.get("receipts").is_none());
+        return;
+    }
+    assert_eq!(saved["format"], "agentciv-board-state/0.7-draft");
+    let local = json!({"message_id":preview["message_id"],"event_id":"event:1","sequence":1});
+    assert_eq!(
+        serde_json::to_value(&state).unwrap()["receipts"],
+        json!([local])
+    );
+    // Model reuse of the original id without asking the client to generate one.
+    state.pending = original;
+    state.save().unwrap();
+    let conflict = || Ok((409, json!({"code":"id_conflict"}).to_string()));
+    let (_, failed, _) = s.run(vec![world(), conflict(), Ok((500, String::new()))], &args);
+    assert_eq!(failed["outcome"], "conflict");
+    assert_eq!(failed["earlier_receipt"], local);
+    assert!(failed.get("earlier_event_id").is_none());
+    assert!(
+        failed["message"]
+            .as_str()
+            .unwrap()
+            .contains("could not be read")
+    );
+    let (_, text) = s.text(
+        vec![world(), conflict(), Ok((200, page(json!([]), "c1", false)))],
+        &["post", "--retry"],
+    );
+    let text = text
+        .split_whitespace()
+        .filter(|word| *word != "+")
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(text.contains("Earlier local receipt"), "{text}");
+    assert!(text.contains("event:1, sequence 1"), "{text}");
+    assert!(
+        text.contains("no post with that id is in your view"),
+        "{text}"
+    );
+}
