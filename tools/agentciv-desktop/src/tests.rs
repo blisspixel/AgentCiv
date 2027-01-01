@@ -3083,6 +3083,10 @@ fn demo_controls(
 
 fn click_demo_control(ctx: &egui::Context, app: &mut Desktop, label: &str) {
     let pos = demo_controls(ctx, app, vec![])[label];
+    click_demo_position(ctx, app, pos);
+}
+
+fn click_demo_position(ctx: &egui::Context, app: &mut Desktop, pos: egui::Pos2) {
     for pressed in [true, false] {
         demo_controls(
             ctx,
@@ -3098,6 +3102,95 @@ fn click_demo_control(ctx: &egui::Context, app: &mut Desktop, label: &str) {
             ],
         );
     }
+}
+
+#[test]
+fn settings_gear_and_label_share_one_keyboard_and_pointer_target() {
+    let d = tempfile::tempdir().unwrap();
+    let mut app = Desktop::new_demo(d.path().into());
+    let mut editor = Editor::new_note("agent:visitor");
+    editor.draft.to.push("agent:mira".into());
+    editor.draft.text = "Keep this preview".into();
+    let preview = board::preview_demo(editor.draft.clone()).unwrap();
+    let original_id = preview.id.clone();
+    editor.review = Some(preview);
+    app.visit.editor = Some(editor);
+    let ctx = egui::Context::default();
+    app.settings.apply(&ctx, &app.themes);
+    ctx.all_styles_mut(|style| style.animation_time = 0.);
+    ctx.enable_accesskit();
+    let key = |key| {
+        [true, false]
+            .map(|pressed| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            })
+            .to_vec()
+    };
+    let label = demo_controls(&ctx, &mut app, vec![])["Settings"];
+    let mut gear = None;
+    for _ in 0..8 {
+        let out = ctx.run_ui(
+            egui::RawInput {
+                events: key(egui::Key::Tab),
+                ..Default::default()
+            },
+            |ui| app.show(ui),
+        );
+        let tree = out.platform_output.accesskit_update.unwrap();
+        if tree.nodes.iter().any(|(id, node)| {
+            *id == tree.focus
+                && node.role() == egui::Role::Button
+                && node.label() == Some("Settings")
+        }) {
+            let id = ctx.memory(|m| m.focused()).unwrap();
+            let target = ctx.read_response(id).unwrap().interact_rect;
+            assert!(target.contains(label));
+            gear = out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Circle(circle)
+                    if target.contains(circle.center) && circle.center.x < label.x =>
+                {
+                    Some(circle.center)
+                }
+                _ => None,
+            });
+            break;
+        }
+    }
+    let gear = gear.expect("tabbing to Settings must focus both the label and the gear");
+    demo_controls(&ctx, &mut app, key(egui::Key::Enter));
+    assert!(demo_controls(&ctx, &mut app, vec![]).contains_key("Appearance"));
+    demo_controls(&ctx, &mut app, key(egui::Key::ArrowDown));
+    demo_controls(&ctx, &mut app, vec![]);
+    let focus = ctx.memory(|m| m.focused()).expect("menu focus");
+    let response = ctx.read_response(focus).unwrap();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.show(ui));
+    output.textures_delta.clear();
+    assert!(output.shapes.iter().any(|s| matches!(&s.shape,
+        egui::Shape::Rect(r) if r.rect == response.rect && r.stroke.width >= 2.
+            && r.stroke.color == ctx.global_style().visuals.text_color()
+    )));
+    let appearance = demo_controls(&ctx, &mut app, vec![])["Appearance"];
+    assert!(
+        response.rect.contains(appearance),
+        "{:?} {appearance:?}",
+        response.rect
+    );
+    demo_controls(&ctx, &mut app, key(egui::Key::Enter));
+    assert!(app.page == Page::Settings);
+    demo_controls(&ctx, &mut app, key(egui::Key::Escape));
+    assert!(app.page == Page::Messages);
+    click_demo_position(&ctx, &mut app, gear);
+    assert!(demo_controls(&ctx, &mut app, vec![]).contains_key("Appearance"));
+    demo_controls(&ctx, &mut app, key(egui::Key::Escape));
+    assert!(!egui::Popup::is_any_open(&ctx));
+    let editor = app.visit.editor.unwrap();
+    assert_eq!(editor.review.unwrap().id, original_id);
+    assert_eq!(editor.draft.text, "Keep this preview");
+    assert!(std::fs::read_dir(d.path()).unwrap().next().is_none());
 }
 
 #[test]
@@ -3586,4 +3679,74 @@ fn original_message_is_local_and_disappears_with_the_loaded_source() {
     editor.draft.re = Some(post.id.clone());
     editor.show_source = true;
     assert!(!render(&mut editor, &[post]));
+}
+
+#[test]
+fn system_appearance_tracks_window_input_and_explicit_choices_stay_fixed() {
+    use agentciv_board::screen::theme::{Tone, contrast};
+    use egui::Theme::{Dark, Light};
+    let d = tempfile::tempdir().unwrap();
+    let mut app = Desktop::new(d.path().into());
+    let ctx = egui::Context::default();
+    let frame = |system_theme| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                system_theme,
+                ..Default::default()
+            },
+            |_| {},
+        );
+        output.textures_delta.clear();
+        let v = &ctx.global_style().visuals;
+        let tone = |c: egui::Color32| Tone::Rgb(c.r(), c.g(), c.b());
+        let ratio = |c| contrast(tone(c), tone(v.panel_fill)).unwrap();
+        assert!(ratio(v.text_color()) >= 4.5);
+        assert!(ratio(v.hyperlink_color) >= 4.5);
+        assert!(contrast(tone(v.text_color()), tone(v.selection.bg_fill)).unwrap() >= 4.5);
+        for state in [v.widgets.inactive, v.widgets.active, v.widgets.hovered] {
+            assert!(contrast(tone(state.bg_stroke.color), tone(state.bg_fill)).unwrap() >= 3.);
+            assert!(ratio(state.bg_stroke.color) >= 3.);
+            assert!(contrast(tone(v.text_color()), tone(state.weak_bg_fill)).unwrap() >= 4.5);
+        }
+        (ctx.theme(), v.panel_fill)
+    };
+    app.settings.apply(&ctx, &app.themes);
+    let dark = frame(None);
+    assert_eq!(dark.0, Dark);
+    let light = frame(Some(Light));
+    assert_eq!(light.0, Light);
+    assert_ne!(dark.1, light.1);
+    assert_eq!(frame(Some(Dark)), dark);
+    for (name, expected) in [("native/light", light), ("native/dark", dark)] {
+        app.settings.theme = name.into();
+        app.settings.save(d.path()).unwrap();
+        let saved = Settings::load(d.path(), &app.themes);
+        assert_eq!(saved.theme, name);
+        saved.apply(&ctx, &app.themes);
+        assert_eq!(frame(Some(Dark)), expected);
+        assert_eq!(frame(Some(Light)), expected);
+    }
+    app.settings.theme = "terminal".into();
+    app.settings.apply(&ctx, &app.themes);
+    assert_eq!(ctx.theme(), Dark);
+    Settings::default().apply(&ctx, &app.themes);
+    assert_eq!(frame(Some(Light)), light);
+    assert_eq!(frame(Some(Dark)), dark);
+}
+
+#[test]
+fn native_appearance_buttons_in_demo_leave_preferences_untouched() {
+    let d = tempfile::tempdir().unwrap();
+    let mut app = Desktop::new_demo(d.path().into());
+    let ctx = egui::Context::default();
+    app.page = Page::Settings;
+    for label in ["Light", "Dark", "System"] {
+        click_demo_control(&ctx, &mut app, label);
+        assert_eq!(
+            app.visit.demo_settings.theme,
+            format!("native/{}", label.to_lowercase())
+        );
+        assert_eq!(app.settings.theme, "native/system");
+        assert!(std::fs::read_dir(d.path()).unwrap().next().is_none());
+    }
 }

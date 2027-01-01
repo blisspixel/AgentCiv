@@ -558,12 +558,7 @@ impl Desktop {
                 // preference writes stay outside the fictional visit.
                 self.visit.demo_settings.percent = self.settings.percent;
                 self.visit.demo_themes = agentciv_board::screen::theme::built_in();
-                if self
-                    .visit
-                    .demo_themes
-                    .iter()
-                    .any(|t| t.name == self.settings.theme)
-                {
+                if self.settings.available(&self.visit.demo_themes) {
                     self.visit
                         .demo_settings
                         .theme
@@ -1394,35 +1389,44 @@ impl Desktop {
     }
 
     fn settings_menu(&mut self, ui: &mut Ui) {
-        // Draw a gear without requiring an icon font. Keep the keyboard and
-        // accessibility target named even when the symbol cannot be seen.
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 3.;
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(16., 18.), egui::Sense::hover());
-            let center = rect.center();
-            let stroke = egui::Stroke::new(1.8, ui.visuals().text_color());
+        // Paint inside the named button so the gear shares its hit target
+        // and tab stop without requiring an icon font.
+        let gear = egui::Atom::paint(egui::vec2(16., 18.), |ui, args| {
+            let center = args.rect.center();
+            let stroke = egui::Stroke::new(1.8, args.fallback_text_color);
             ui.painter().circle_stroke(center, 4.6, stroke);
             for i in 0..8 {
                 let v = egui::Vec2::angled(i as f32 * std::f32::consts::FRAC_PI_4);
                 ui.painter()
                     .line_segment([center + v * 5., center + v * 7.5], stroke);
             }
-            ui.menu_button("Settings", |ui| {
-                for (page, label) in [
-                    (Page::Settings, "Appearance"),
-                    (Page::Account, "Account"),
-                    (Page::Help, "Help"),
-                ] {
-                    if page == Page::Account && self.visit.board.is_none() {
-                        continue;
-                    }
-                    if ui.selectable_label(self.page == page, label).clicked() {
-                        self.visit.settings_return.get_or_insert(self.page);
-                        self.page = page;
-                        ui.close();
-                    }
+        });
+        ui.menu_button((gear, "Settings"), |ui| {
+            for (page, label) in [
+                (Page::Settings, "Appearance"),
+                (Page::Account, "Account"),
+                (Page::Help, "Help"),
+            ] {
+                if page == Page::Account && self.visit.board.is_none() {
+                    continue;
                 }
-            });
+                let item = ui.selectable_label(self.page == page, label);
+                // Popup styling removes ordinary widget outlines. Draw a
+                // keyboard focus cue even on the currently selected page.
+                if item.has_focus() {
+                    ui.painter().rect_stroke(
+                        item.rect,
+                        3.,
+                        egui::Stroke::new(2., ui.visuals().text_color()),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                if item.clicked() {
+                    self.visit.settings_return.get_or_insert(self.page);
+                    self.page = page;
+                    ui.close();
+                }
+            }
         });
     }
 
@@ -1457,6 +1461,14 @@ impl Desktop {
         let mut changed = ui
             .add(egui::Slider::new(&mut settings.percent, 80..=180).text("Text size (%)"))
             .changed();
+        ui.horizontal_wrapped(|ui| {
+            for (name, label) in settings::NATIVE {
+                changed |= ui
+                    .selectable_value(&mut settings.theme, name.to_owned(), label)
+                    .changed();
+            }
+        });
+        ui.label("Board palettes");
         for t in themes {
             changed |= ui
                 .selectable_value(&mut settings.theme, t.name.clone(), &t.title)

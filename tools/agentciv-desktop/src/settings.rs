@@ -36,7 +36,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            theme: "terminal".into(),
+            theme: "native/system".into(),
             percent: 100,
         }
     }
@@ -184,10 +184,23 @@ fn color(tone: Tone) -> Option<Color32> {
     }
 }
 
+// Slashes cannot occur in Board palette names. Existing local themes named
+// "system", "light" or "dark" therefore keep their meaning.
+pub const NATIVE: [(&str, &str); 3] = [
+    ("native/system", "System"),
+    ("native/light", "Light"),
+    ("native/dark", "Dark"),
+];
+
 impl Settings {
+    pub fn available(&self, themes: &[Theme]) -> bool {
+        NATIVE.iter().any(|(name, _)| *name == self.theme)
+            || themes.iter().any(|t| t.name == self.theme)
+    }
+
     pub fn load(root: &Path, themes: &[Theme]) -> Self {
         file::<Self>(&root.join("desktop-settings.json"))
-            .filter(|s| (80..=180).contains(&s.percent) && themes.iter().any(|t| t.name == s.theme))
+            .filter(|s| (80..=180).contains(&s.percent) && s.available(themes))
             .unwrap_or_default()
     }
     pub fn save(&self, root: &Path) -> std::io::Result<()> {
@@ -200,24 +213,66 @@ impl Settings {
     pub fn apply(&self, ctx: &egui::Context, themes: &[Theme]) {
         ctx.set_zoom_factor(f32::from(self.percent) / 100.);
         if let Some(t) = themes.iter().find(|t| t.name == self.theme) {
-            let p = t.palette;
-            let mut v = if theme::luminance(p.background).unwrap_or(0.) > 0.35 {
-                egui::Visuals::light()
+            let v = visuals(t);
+            ctx.set_theme(if v.dark_mode {
+                egui::Theme::Dark
             } else {
-                egui::Visuals::dark()
-            };
-            if let Some(bg) = color(p.background) {
-                v.panel_fill = bg;
-                v.window_fill = bg;
-                v.extreme_bg_color = bg
-            }
-            v.override_text_color = color(p.text);
-            if let Some(accent) = color(p.accent) {
+                egui::Theme::Light
+            });
+            ctx.set_visuals(v);
+            return;
+        }
+        // Reset both slots so a previous custom palette cannot reappear
+        // when the window receives a system preference change.
+        for (mode, name) in [
+            (egui::Theme::Light, "catppuccin-latte"),
+            (egui::Theme::Dark, "nord"),
+        ] {
+            if let Some(t) = themes.iter().find(|t| t.built_in && t.name == name) {
+                let mut v = visuals(t);
+                let ink = v.text_color();
+                let accent = v.hyperlink_color.lerp_to_gamma(ink, 0.35);
                 v.hyperlink_color = accent;
                 v.selection.stroke.color = accent;
-                v.selection.bg_fill = accent.gamma_multiply(0.20)
+                v.selection.bg_fill = v.panel_fill.lerp_to_gamma(accent, 0.16);
+                for (state, tint, width) in [
+                    (&mut v.widgets.inactive, 0.04, 1.),
+                    (&mut v.widgets.hovered, 0.08, 2.),
+                    (&mut v.widgets.active, 0.12, 2.),
+                ] {
+                    state.bg_fill = v.panel_fill.lerp_to_gamma(accent, tint);
+                    state.weak_bg_fill = state.bg_fill;
+                    state.fg_stroke.color = ink;
+                    state.bg_stroke = egui::Stroke::new(width, accent);
+                }
+                ctx.set_visuals_of(mode, v);
             }
-            ctx.set_visuals(v);
         }
+        ctx.set_theme(match self.theme.as_str() {
+            "native/light" => egui::ThemePreference::Light,
+            "native/dark" => egui::ThemePreference::Dark,
+            _ => egui::ThemePreference::System,
+        });
     }
+}
+
+fn visuals(t: &Theme) -> egui::Visuals {
+    let p = t.palette;
+    let mut v = if theme::luminance(p.background).unwrap_or(0.) > 0.35 {
+        egui::Visuals::light()
+    } else {
+        egui::Visuals::dark()
+    };
+    if let Some(bg) = color(p.background) {
+        v.panel_fill = bg;
+        v.window_fill = bg;
+        v.extreme_bg_color = bg
+    }
+    v.override_text_color = color(p.text);
+    if let Some(accent) = color(p.accent) {
+        v.hyperlink_color = accent;
+        v.selection.stroke.color = accent;
+        v.selection.bg_fill = accent.gamma_multiply(0.20)
+    }
+    v
 }
