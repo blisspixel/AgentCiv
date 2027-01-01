@@ -1338,12 +1338,16 @@ impl<'a> Session<'a> {
         self.notice_page(None).0
     }
 
-    fn notice_page(&self, before: Option<i64>) -> (Vec<Value>, Option<i64>) {
-        let mut posts = self
-            .ordered()
-            .into_iter()
-            .rev()
-            .filter(|post| !post.is_message() && before.is_none_or(|end| post.sequence < end));
+    pub(crate) fn notice_page(&self, before: Option<i64>) -> (Vec<Value>, Option<i64>) {
+        // A screen poll already projected the messages. Don't clone their bodies again.
+        let mut notices: Vec<_> = self
+            .state
+            .posts
+            .values()
+            .filter(|post| !post.is_message() && before.is_none_or(|end| post.sequence < end))
+            .collect();
+        notices.sort_by_key(|post| (post.sequence, &post.event_id));
+        let mut posts = notices.into_iter().rev();
         let page: Vec<_> = posts.by_ref().take(20).collect();
         let older = posts
             .next()
