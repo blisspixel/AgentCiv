@@ -320,6 +320,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.sizes is not None and any(size < 1 for size in args.sizes):
         parser.error("--sizes must be positive")
 
+    if args.mode in ("rust", "all") and args.sizes and min(args.sizes) <= measure_longevity.TAIL_BATCH:
+        parser.error(f"Rust sizes must exceed the {measure_longevity.TAIL_BATCH}-event tail")
+
     payload: dict[str, Any] = {"mode": args.mode}
     if args.mode == "python-cost":
         sizes = tuple(args.sizes) if args.sizes else QUICK_SIZES

@@ -32,7 +32,10 @@ fn absent() -> BoardError {
         "File unavailable. Check access or try again later.",
     )
 }
-fn local(s: &mut Session, path: &Path) -> Result<(Offer, Vec<u8>)> {
+/// Prepare a description and its exact checked bytes in one read. A client
+/// can preview the normalized picture without opening the source twice.
+/// Upload still reads the selected path again and checks the recorded offer.
+pub fn prepare_local(s: &mut Session, path: &Path) -> Result<(Offer, Vec<u8>)> {
     let info = s.info()?;
     let cap = info
         .file_limit
@@ -51,7 +54,7 @@ fn local(s: &mut Session, path: &Path) -> Result<(Offer, Vec<u8>)> {
     Ok((file, bytes))
 }
 pub fn offer(s: &mut Session, path: &Path) -> Result<Offer> {
-    local(s, path).map(|v| v.0)
+    prepare_local(s, path).map(|v| v.0)
 }
 fn transfer(s: &mut Session, id: &str, op: Operation<'_>) -> Result<Vec<u8>> {
     let range = matches!(op, Operation::Range(..));
@@ -247,7 +250,7 @@ fn perform(s: &mut Session, op: &str, id: &str, tail: &[String], mut v: Value) -
             {
                 return Err(crate::drafts::locked());
             }
-            let (local, data) = local(s, Path::new(path))?;
+            let (local, data) = prepare_local(s, Path::new(path))?;
             if file != local {
                 return Err(invalid());
             }

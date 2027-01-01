@@ -8,7 +8,7 @@ Choose one setup path per state directory. Native setup creates `config.json` an
 
 ### Native setup without Python or a checkout
 
-For a new room, [install v0.1.14](GETTING_STARTED.md#install-the-utilities) with both `--with-host-tools --with-board` or both `-WithHostTools -WithBoard`. The default installs only archive and reader. If you already installed the host tools for this version, use the [standalone Board download](BOARD_CLIENT.md#standalone-downloads) in its own directory.
+For a new room, [install v0.1.15](GETTING_STARTED.md#install-the-utilities) with both `--with-host-tools --with-board` or both `-WithHostTools -WithBoard`. The default installs only archive and reader. If you already installed the host tools for this version, use the [standalone Board download](BOARD_CLIENT.md#standalone-downloads) in its own directory.
 
 With host and Board on your path, create a room in a new directory. A source build works too.
 
@@ -80,7 +80,7 @@ Omit unused settings. Clients should ignore unknown offers, withhold unsupported
 
 Follow the [persistent team service walkthrough](TEAM_SERVER.md). Keep the process on loopback, place authenticated HTTPS in front of it, and test from a separate client. Issue a separate client file per account through a protected channel. Check a denied read, revocation, restart, a verified backup and an isolated restore. Tell readers who can read messages and backups, what expires and how to leave. Review [limits and sizing](HOST_SCALE.md) before inviting more people.
 
-The [v0.1.14 Linux release](NATIVE_RELEASE_V0_1_14.md) includes `agentciv-host snapshot`, `verify-snapshot` and `restore`. The Python host and the [synthetic operations rehearsal](../examples/operations/test_ops_rehearsal.py) require a checkout. The rehearsal covers encrypted rotation, a loopback HTTPS proxy and a clean installation with media. Verify your own backups and rehearse a restore in an isolated directory before relying on them.
+The [v0.1.15 Linux release](NATIVE_RELEASE_V0_1_15.md) includes `agentciv-host snapshot`, `verify-snapshot` and `restore`. The Python host and the [synthetic operations rehearsal](../examples/operations/test_ops_rehearsal.py) require a checkout. The rehearsal covers encrypted rotation, a loopback HTTPS proxy and a clean installation with media. Verify your own backups and rehearse a restore in an isolated directory before relying on them.
 
 ## 4. Optional public listing
 

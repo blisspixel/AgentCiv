@@ -10,10 +10,12 @@ from __future__ import annotations
 import argparse
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
+import hashlib
 import http.client
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import sqlite3
@@ -194,7 +196,23 @@ def _write_host_config(
         path.chmod(0o600)
 
 
-def _advance_to_tail(origin: str, token: str, prefix_mode: bool) -> tuple[str | None, int, dict[str, Any]]:
+def _check_prefix(page: dict[str, Any], previous: str) -> str:
+    """Check the advertised digest chain without reserializing event spans."""
+    digest = page.get("prefix_sha256")
+    if (
+        page.get("prefix_validation") != "prefix-view/0.1-experimental"
+        or page.get("validated_prefix_sha256") != previous
+        or not isinstance(digest, str)
+        or not re.fullmatch("[0-9a-f]{64}", digest)
+        or digest == previous
+    ):
+        raise RuntimeError("invalid prefix chain on a nonempty page")
+    return digest
+
+
+def _advance_to_tail(origin: str, token: str, prefix_mode: bool, depth: int) -> tuple[str, int, str]:
+    previous = hashlib.sha256(b"agentciv-prefix/0.1\0").hexdigest()
+    seen = 0
     after: str | None = None
     pages = 0
     while True:
@@ -206,12 +224,20 @@ def _advance_to_tail(origin: str, token: str, prefix_mode: bool) -> tuple[str | 
         else:
             path = "/events"
         status, doc = _http_json(origin, path, token)
-        if status != 200:
-            return None, pages, {"status": status, "error": doc}
+        if status != 200 or not doc.get("events"):
+            raise RuntimeError("unexpected history page")
+        end = seen + len(doc["events"])
+        if end > depth or [event["sequence"] for event in doc["events"]] != list(range(seen + 1, end + 1)):
+            raise RuntimeError("unexpected history sequence")
+        seen = end
+        if prefix_mode:
+            previous = _check_prefix(doc, previous)
         pages += 1
         after = str(doc["next_cursor"])
-        if not doc.get("has_more"):
-            return after, pages, {"status": 200, "events_on_last_page": len(doc.get("events", []))}
+        if doc.get("has_more") is not (seen < depth):
+            raise RuntimeError("unexpected history boundary")
+        if seen == depth:
+            return after, pages, previous
 
 
 def _prefix_limits(descriptor: dict[str, Any]) -> dict[str, int | None]:
@@ -238,6 +264,8 @@ def measure_prefix_scaling(
     tail_batch: int = TAIL_BATCH,
 ) -> dict[str, Any]:
     """Measure base vs prefix-validated tail reads across and past 4,096 events (#587)."""
+    if samples < 1 or not 1 <= tail_batch <= 100 or any(n <= tail_batch for n in sizes):
+        raise ValueError("need positive samples, a 1 to 100 event tail and a nonempty history")
     rows: list[dict[str, Any]] = []
     observed: dict[str, int | None] | None = None
     cliff_reproduced = False
@@ -247,11 +275,9 @@ def measure_prefix_scaling(
     for n in sizes:
         base_ms_samples: list[float] = []
         prefix_ms_samples: list[float] = []
-        last_status = 200
-        last_code: str | None = None
-        last_pages = 0
-
-        initial = max(100, n - tail_batch)
+        outcome: tuple[int, str | None] | None = None
+        tail_digest: str | None = None
+        initial = n - tail_batch
         with tempfile.TemporaryDirectory(prefix=f"longevity-p-{n}-") as tmp:
             root = Path(tmp)
             db = root / "world.sqlite"
@@ -272,10 +298,8 @@ def measure_prefix_scaling(
                 if observed is not None and observed != advertised:
                     raise RuntimeError("inconsistent prefix limits between runs")
                 observed = advertised
-                base_cursor, _, _ = _advance_to_tail(origin, reader_tok, prefix_mode=False)
-                pref_cursor, pages, _ = _advance_to_tail(origin, reader_tok, prefix_mode=True)
-                last_pages = pages
-                assert base_cursor is not None and pref_cursor is not None
+                base_cursor, _, _ = _advance_to_tail(origin, reader_tok, False, initial)
+                pref_cursor, pages, previous = _advance_to_tail(origin, reader_tok, True, initial)
 
                 seed_visible_events(db, "agent:reader", initial + 1, n)
 
@@ -286,21 +310,37 @@ def measure_prefix_scaling(
                     t0 = time.perf_counter()
                     b_status, b_doc = _http_json(origin, base_path, reader_tok)
                     base_ms_samples.append((time.perf_counter() - t0) * 1000.0)
-                    if b_status != 200 or len(b_doc["events"]) != n - initial:
+                    if (
+                        b_status != 200
+                        or b_doc.get("has_more") is not False
+                        or [event["sequence"] for event in b_doc["events"]] != list(range(initial + 1, n + 1))
+                    ):
                         raise RuntimeError("unexpected base page")
 
                     t1 = time.perf_counter()
                     p_status, p_doc = _http_json(origin, pref_path, reader_tok)
                     prefix_ms_samples.append((time.perf_counter() - t1) * 1000.0)
-                    if p_status == 200 and p_doc["events"] != b_doc["events"]:
-                        raise RuntimeError("validated page differs from base")
-                    last_status = p_status
-                    last_code = str(p_doc["code"]) if "code" in p_doc else None
-                    if p_status == 410 and last_code == "prefix_unavailable":
+                    # Retain the historical 410 comparison, but never mix refusals
+                    # and successful reads in a median or mask an earlier failure.
+                    current = (p_status, p_doc.get("code"))
+                    if outcome is not None and current != outcome:
+                        raise RuntimeError("inconsistent prefix tail outcomes")
+                    outcome = current
+                    if current == (410, "prefix_unavailable"):
                         cliff_reproduced = True
-                    if n > DEFAULT_PREFIX_CAP and p_status != 200:
-                        past_4096_succeeded = False
+                        if n > DEFAULT_PREFIX_CAP:
+                            past_4096_succeeded = False
+                        continue
+                    if current != (200, None):
+                        raise RuntimeError("unexpected prefix tail outcome")
+                    if p_doc.get("has_more") is not False or p_doc.get("events") != b_doc["events"]:
+                        raise RuntimeError("validated page differs from base")
+                    digest = _check_prefix(p_doc, previous)
+                    if tail_digest is not None and digest != tail_digest:
+                        raise RuntimeError("inconsistent prefix tail digest")
+                    tail_digest = digest
 
+        assert outcome is not None
         base_med = round(statistics.median(base_ms_samples), 3)
         pref_med = round(statistics.median(prefix_ms_samples), 3)
         ratio = round(pref_med / max(base_med, 0.001), 2)
@@ -308,12 +348,12 @@ def measure_prefix_scaling(
             {
                 "visible_events": n,
                 "tail_batch": tail_batch,
-                "pages_before_tail": last_pages,
+                "pages_before_tail": pages,
                 "base_tail_median_ms": base_med,
                 "prefix_tail_median_ms": pref_med,
                 "prefix_to_base_ratio": ratio,
-                "prefix_tail_status": last_status,
-                "prefix_tail_code": last_code,
+                "prefix_tail_status": outcome[0],
+                "prefix_tail_code": outcome[1],
             }
         )
 

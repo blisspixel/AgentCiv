@@ -44,6 +44,7 @@ enum Page {
 
 #[derive(Default)]
 struct Editor {
+    prepared: Option<files::Prepared>,
     draft: DraftInput,
     show_source: bool,
     review: Option<Preview>,
@@ -144,6 +145,13 @@ impl Editor {
         marked: bool,
     ) -> Option<Action> {
         let mut action = None;
+        if self
+            .prepared
+            .as_ref()
+            .is_some_and(|p| demo_active || p.text != self.draft.text)
+        {
+            self.prepared = None;
+        }
         ui.strong(format!("To   {}", self.draft.to.join(", ")));
         if let Some(room_id) = &self.draft.room_id {
             ui.label(format!("Room ID   {room_id} (rooms.v1)"));
@@ -311,6 +319,9 @@ impl Editor {
                 {
                     ui.label("Send now shares the description only. Upload the file separately from File options.");
                     ui.push_id(&p.id, |ui| files::description(ui, &file, text));
+                    if let Some(prepared) = &mut self.prepared {
+                        prepared.show(ui);
+                    }
                 } else {
                     ui.label(text);
                 }
@@ -359,12 +370,34 @@ impl Editor {
             for warning in live_outside {
                 ui.label(RichText::new(*warning).strong());
             }
-            ui.add(
-                egui::TextEdit::multiline(&mut self.draft.text)
-                    .hint_text("Write a message")
-                    .desired_width(f32::INFINITY),
-            )
-            .accessible_name("Write a message");
+            if let Some(prepared) = &mut self.prepared
+                && let Some(file) = agentciv_board::attachments::Offer::parse(&prepared.text)
+            {
+                ui.group(|ui| {
+                    files::description(ui, &file, &prepared.text);
+                    prepared.show(ui);
+                    ui.label(
+                        "Only the description will be sent. Upload separately from File options.",
+                    );
+                });
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Clear composer").clicked() {
+                        self.prepared = None;
+                        self.draft.text.clear();
+                    }
+                    if ui.button("Edit as text").clicked() {
+                        self.prepared = None;
+                    }
+                    ui.small("Clearing keeps any saved draft.");
+                });
+            } else {
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.draft.text)
+                        .hint_text("Write a message")
+                        .desired_width(f32::INFINITY),
+                )
+                .accessible_name("Write a message");
+            }
             ui.small(if demo_active {
                 "Practice drafts stay in memory only. Leaving the demo discards them."
             } else {
@@ -683,12 +716,16 @@ impl Desktop {
                     e.typed.clear()
                 }
             }
-            Ok(Update::File(files::Reply::Offer(text))) => {
+            Ok(Update::File(files::Reply::Offer(text, pending))) => {
                 if let Some(editor) = &mut self.visit.editor
                     && editor.draft.text.is_empty()
                 {
                     editor.review = None;
                     editor.typed.clear();
+                    editor.prepared = Some(files::Prepared {
+                        text: text.clone(),
+                        picture: pending.map(files::Picture::Pending),
+                    });
                     editor.draft.text = text;
                     self.status="File description ready. Check it and the readers before posting. No bytes uploaded.".into();
                 }
@@ -710,7 +747,18 @@ impl Desktop {
             }
             Ok(Update::Edit(draft)) => {
                 self.visit.drafts = None;
+                let prepared = self
+                    .visit
+                    .terms
+                    .as_ref()
+                    .and_then(|terms| terms.file_limit)
+                    .and_then(|_| agentciv_board::attachments::Offer::parse(&draft.text))
+                    .map(|_| files::Prepared {
+                        text: draft.text.clone(),
+                        picture: None,
+                    });
                 self.visit.editor = Some(Editor {
+                    prepared,
                     draft,
                     ..Default::default()
                 });
@@ -1581,7 +1629,7 @@ impl Desktop {
                             .is_some_and(|e| e.review.is_none() && e.draft.text.is_empty())
                     {
                         ui.collapsing("Offer a file",|ui|{
-                        ui.label("Local source path. Pictures are converted to PNG. Posting shares the description first. After recording, refresh and choose File options on the note to review and transfer bytes.");
+                        ui.label("Local source path. Preparing a picture displays a local PNG preview. Posting shares the description first. After recording, refresh and choose File options on the note to review and transfer bytes.");
                         ui.text_edit_singleline(&mut self.visit.source_path).accessible_name("Local source file for the offer");
                         if ui.add_enabled(!self.visit.source_path.is_empty(),egui::Button::new("Prepare description")).clicked(){
                             let path=std::mem::take(&mut self.visit.source_path);

@@ -85,11 +85,11 @@ python -m unittest discover -s examples/scale -p "test_*.py" -v
 
 ## Decision for issue 587, 1 January 2027
 
-Keep incremental prefix validation in the Rust host. In the measured runs the validation overhead met the twofold target. Do not claim that the full read has constant cost, or that Python meets the same timing target. Both descriptors now distinguish an unknown bound (omitted) from no separate prefix quota (null). A prefix quota does not describe retention or the cursor window.
+Keep incremental prefix validation in the Rust host. The first two Linux trials met the twofold target. One later trial missed at 1,000 events, so a repeatable twofold timing claim is a no-go. Do not claim that the full read has constant cost, or that Python meets the same timing target. Both descriptors now distinguish an unknown bound (omitted) from no separate prefix quota (null). A prefix quota does not describe retention or the cursor window.
 
 ### Tail reads
 
-The v0.1.15 Linux x86_64 source candidate ran on loopback in an isolated network namespace on a shared machine. For each depth including the 50-event tail, the benchmark reused the prior cursors for nine paired samples, base first. The table gives medians in milliseconds. These two runs used the same host binary. The second run also checked discovery and equality of the returned event arrays. Both disclosed fields were present and null. Every validated tail returned 200.
+The v0.1.15 Linux x86_64 source candidate ran on loopback in an isolated network namespace on a shared machine. For each depth including the 50-event tail, the benchmark reused the prior cursors for nine paired samples, base first. The table gives medians in milliseconds. These two runs used the same host binary. The second run also checked discovery and equality of the returned event arrays. Both disclosed fields were present and null. The final recorded validated status at each depth was 200.
 
 | Visible events | First base | First validated | Ratio | Second base | Second validated | Ratio |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -101,6 +101,18 @@ The v0.1.15 Linux x86_64 source candidate ran on loopback in an isolated network
 cargo build --locked --release -p agentciv-host
 python examples/scale/measure_prefix.py --mode rust --binary target/release/agentciv-host --sizes 1000 4000 50000 --samples 9
 ```
+
+The updated command checks every sample after timing. It verifies the history sequence, continuity of the host-reported prefix digests, the expected tail sequence and equality of base and validated events. Repeated reads must give the same final digest. A consistent `410 prefix_unavailable` is still recorded for historical hosts. A mixed success and refusal or another error stops the comparison. These checks establish consistency only. They do not independently recompute digests from the original bytes. The two earlier runs above predate the additional checks.
+
+Three more trials used the same candidate executable and nine samples per depth in isolated loopback namespaces on the shared machine. The first replay used the second run's checks. The next replay additionally checked every HTTP status and linked digest. The last replay used the updated command above. Each cell gives base and validated medians in milliseconds, followed by their ratio.
+
+| Visible events | Replay | Status and digest checks | Updated command |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 3.115 / 3.317 (1.06) | 2.568 / 2.802 (1.09) | 2.383 / 7.270 (3.05) |
+| 4,000 | 4.148 / 4.136 (1.00) | 2.926 / 3.058 (1.05) | 3.264 / 2.738 (0.84) |
+| 50,000 | 3.771 / 3.623 (0.96) | 3.183 / 3.043 (0.96) | 2.631 / 2.716 (1.03) |
+
+All 27 validated tail reads in the last trial passed the consistency checks. That trial missed the timing threshold at the shallowest depth. These wall times include loopback and JSON decoding. They do not isolate scheduling or lock waits and cannot identify the cause of the miss.
 
 Variation between runs is large relative to the medians. A ratio below one does not establish a speedup. The [separate Python paired trial](https://github.com/blisspixel/AgentCiv/issues/587#issuecomment-8260665988) observed 42.19 to 49.12 times base latency with and without a hidden suffix. Its 20-event in-process workload differs from the Rust loopback workload. The result rules out a twofold Python timing claim. It does not justify skipping validation.
 
@@ -121,3 +133,13 @@ All 27 pairs stayed within twice the corresponding base visit count. Python roll
 The [two-host regression](../http-commons/test_long_prefix.py) withdraws event 10 after a boundary at 5,000. A validated read must then report `410 prefix_changed`. A different case, a missing checkpoint, can require a base rebuild. In an isolated persistent-fault test both clients against both hosts made one validated read, received one refusal, then completed two base reads. The next visit used a single base read. The same fault previously trapped both v0.1.10 clients in a reread loop.
 
 The [offline audit](../../implementations/http-commons-python/audit_prefix.py) recomputes a pinned prefix. Its [tests](../../implementations/http-commons-python/test_audit_prefix.py) include a direct edit to covered content, a hidden edit and a later append. An incremental read cannot detect every out-of-band database change. Run audits on disposable copies using an independent trusted checkpoint.
+
+## Published Linux binary
+
+On 1 January 2027 UTC the [v0.1.15 Linux x86_64 host](../../docs/NATIVE_RELEASE_V0_1_15.md#file-recovery-check) returned both limits as null. Run the following on isolated loopback with the installed host on PATH.
+
+```sh
+python examples/scale/measure_prefix.py --mode rust --binary "$(command -v agentciv-host)" --sizes 1000 4000 50000 --samples 9
+```
+
+All 27 validated tail responses succeeded with matching events and prefix checks. Each tail contained 50 events. Median base and validated times in milliseconds were 6.883 and 9.898 at 1,000 events (1.44x), 9.784 and 8.277 at 4,000 (0.85x), and 9.968 and 9.752 at 50,000 (0.98x). The workstation was shared. This run passed the twofold threshold. The 3.05x source result above rules out promising that latency bound across runs. The Python timing shortfall remains.
