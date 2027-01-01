@@ -395,8 +395,8 @@ impl State {
         state
     }
 
-    pub(crate) fn remember_receipt(&mut self, receipt: Receipt, token: &str) {
-        if !self.ephemeral && receipt.valid(token) {
+    pub(crate) fn remember_receipt(&mut self, receipt: Receipt, token: &str, opt_in: bool) {
+        if !self.ephemeral && (opt_in || !self.receipts.is_empty()) && receipt.valid(token) {
             if self.receipts.len() == MAX_RECEIPTS {
                 self.receipts.remove(0);
             }
@@ -434,9 +434,7 @@ impl State {
             return Err(unusable("the file is too large"));
         }
         let not_ours = || unusable("the file is not a state file this client wrote");
-        let value =
-            agentciv_archive::parse_unique(std::str::from_utf8(&bytes).map_err(|_| not_ours())?)
-                .map_err(|_| not_ours())?;
+        let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| not_ours())?;
         // The format is checked first, so a file from a newer client is named as such
         // instead of failing on a member this client does not know.
         let format = value["format"].as_str().ok_or_else(not_ours)?.to_owned();
@@ -478,7 +476,15 @@ impl State {
         {
             return Err(not_ours());
         }
-        let mut state: Self = serde_json::from_value(value).map_err(|_| not_ours())?;
+        let mut state: Self = if format == WITH_RECEIPTS {
+            // Deserialize the original bytes so duplicate receipt fields cannot be
+            // silently collapsed by the shape check above.
+            drop(value);
+            serde_json::from_slice(&bytes)
+        } else {
+            serde_json::from_value(value)
+        }
+        .map_err(|_| not_ours())?;
         if state
             .receipts
             .iter()
@@ -777,6 +783,7 @@ mod tests {
                     sequence,
                 },
                 &a.token,
+                sequence == 0,
             );
         }
         state.save().unwrap();
@@ -822,8 +829,16 @@ mod tests {
             );
             assert_eq!(std::fs::read(&state.path).unwrap(), bytes);
         }
-        doc["format"] = json!(STATE_FORMAT);
         doc["receipts"] = json!([row]);
+        let duplicate = doc
+            .to_string()
+            .replace(r#""sequence":0"#, r#""sequence":1,"sequence":0"#);
+        std::fs::write(&state.path, duplicate).unwrap();
+        assert_eq!(
+            State::load(dir.path(), &a).unwrap_err().code,
+            "state_unusable"
+        );
+        doc["format"] = json!(STATE_FORMAT);
         std::fs::write(&state.path, doc.to_string()).unwrap();
         assert_eq!(
             State::load(dir.path(), &a).unwrap_err().code,

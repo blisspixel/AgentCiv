@@ -977,6 +977,7 @@ pub fn send_pending(session: &mut Session) -> Result<Value> {
                         sequence,
                     },
                     &session.client.token,
+                    std::env::var("AGENTCIV_KEEP_RECEIPTS").as_deref() == Ok("1"),
                 );
             }
             session.state.pending = None;
