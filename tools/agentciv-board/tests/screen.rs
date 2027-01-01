@@ -2561,3 +2561,62 @@ fn known_event_palette_returns_to_search_and_ignores_a_late_answer() {
     );
     assert_eq!(common::texts(&room.json("a", &["new", "--peek"])).len(), 2);
 }
+
+#[test]
+fn private_and_quoted_replies_preview_the_actual_parent_audience() {
+    use agentciv_board::profiles::{BoardProfile, KIND_HTTP_COMMONS, Target};
+    for (key, widen) in [('R', false), ('Q', false), ('Q', true)] {
+        let room = Room::start("addressed");
+        let parent = room.say("b", &["--text", "Check this note", "--all"]);
+        let profile = BoardProfile {
+            name: "home".into(),
+            kind: KIND_HTTP_COMMONS.into(),
+            target: Target::ClientFile(room.directory.path().join("client-a.json")),
+        };
+        let wire = agentciv_board::http::HttpWire::default();
+        let now = agentciv_board::time::now();
+        let mut boards = Boards::open(vec![profile], &room.state(), &wire, now);
+        let mut app = app_with(boards.poll(now));
+        press(&mut app, &[Key::Enter, Key::Enter, Key::Char(key)]);
+        press(&mut app, &chars("My answer"));
+        if widen {
+            // Exercise a changed audience as well as the unmodified quote.
+            let Some(Overlay::Composer(composer)) = &mut app.overlay else {
+                panic!()
+            };
+            composer.to.push("agent:r".into());
+        }
+        let Some(Effect::Command(command)) = press(&mut app, &[Key::Ctrl('s')]).pop() else {
+            panic!("missing preview for {key}")
+        };
+        let Command::Preview { input, .. } = &command else {
+            panic!("unexpected command")
+        };
+        assert_eq!(input.re.as_deref(), parent["event_id"].as_str());
+        assert_eq!(input.text.contains("> Check this note"), key == 'Q');
+        for event in boards.handle(command, now) {
+            step(&mut app, event);
+        }
+        let Some(Overlay::Preview(preview)) = &app.overlay else {
+            panic!()
+        };
+        let value = preview.result.as_ref().expect("worker preview");
+        assert_eq!(value["sent"], false);
+        let draft = &value["draft"];
+        let shown = render(&app, 100, 36);
+        let added = if widen { json!(["agent:r"]) } else { json!([]) };
+        assert_eq!(draft["audience_delta"]["added"], added);
+        assert_eq!(shown.contains("adds recipients"), widen, "{shown}");
+        if key == 'R' {
+            assert_eq!(draft["to"], json!(["agent:a", "agent:b"]));
+            assert_eq!(draft["audience_delta"]["removed"], json!(["agent:c"]));
+            assert!(shown.contains("leaves out someone"), "{shown}");
+        } else {
+            assert_eq!(draft["audience_delta"]["removed"], json!([]));
+            assert!(
+                shown.contains("local roster may omit later joiners"),
+                "{shown}"
+            );
+        }
+    }
+}

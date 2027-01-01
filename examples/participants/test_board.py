@@ -1271,6 +1271,10 @@ class ScriptedCase(unittest.TestCase):
         draft = board.build_draft(session, text="reply", everyone=True, re="event:1")
         first = board.preview(session, draft)
         self.assertIn("original audience is unavailable", flat(board.render(first)))
+        self.assertIn("local roster may omit later joiners", flat(board.render(first)))
+        first_view = first["draft"]
+        assert isinstance(first_view, dict)
+        self.assertEqual(first_view["to"], list(draft.to))
         session.sync()
         second = board.preview(self.session(), draft)
         self.assertEqual(first["message_id"], second["message_id"])
@@ -1281,7 +1285,9 @@ class ScriptedCase(unittest.TestCase):
         self.assertIn("names outside this roster", shown)
         self.assertNotIn("agent:former", shown)
         private = board.build_draft(session, text="private", to=[WRITER], re="event:3")
-        self.assertIn("leaves out someone", flat(board.render(board.preview(self.session(), private))))
+        private_preview = flat(board.render(board.preview(self.session(), private)))
+        self.assertIn("leaves out someone", private_preview)
+        self.assertNotIn("omit later joiners", private_preview)
         self.assertFalse(any("/submit" in call for call in self.host.calls))
 
     def test_later_prefix_unavailable_restarts_once_in_base_mode(self) -> None:
