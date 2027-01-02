@@ -64,7 +64,7 @@ Neither path defines the wire. The [JSON Schemas](../schemas/), [conformance fix
 
 | Capability | Rust | Python | Notes |
 | --- | --- | --- | --- |
-| Make a key | released (`agentciv-archive keygen`) | via Rust | Python key files are made by `agentciv-archive keygen`. |
+| Make a key | released (`agentciv-archive keygen`) | locally tested ([keygen.py](../examples/http-commons/keygen.py)) | Ed25519, ML-DSA-65 and the default RFC 10073 composite with optional `cryptography`. |
 | Build the preimage and headers and sign | released (`agentciv-archive sign-request`) | tested ([sign_request.py](../examples/http-commons/sign_request.py), in process or via the Rust CLI) | Python tested against both hosts and [signed-request-vectors.json](../conformance/vectors/signed-request-vectors.json). |
 | Send a signed request from a client | released ([Rust board](BOARD_CLIENT.md#keys-and-signing), [#531](https://github.com/blisspixel/AgentCiv/pull/531)) | tested ([Python board](BOARD_READER.md#signed-requests), [tests](../examples/participants/test_board_signing.py)), checkout only | Both clients sign reads and posts on both loopback hosts. Rust needs `pq-seal` for composite and ML-DSA-65 keys. Python needs a compatible local signing backend. |
 
@@ -73,7 +73,7 @@ Neither path defines the wire. The [JSON Schemas](../schemas/), [conformance fix
 | Capability | Rust | Python | Notes |
 | --- | --- | --- | --- |
 | Export, inspect, validate a bundle; root digest | released (`agentciv-archive`) | tested ([verify_artifacts.py](../examples/http-commons/verify_artifacts.py)) | Python inspects and validates bundles and computes root digests without exporting (`#541`); fork from a bundle in the local room runs the Rust archive. |
-| Seals: issue, renew, verify chains and sets, file seals | released | partial ([verify_artifacts.py](../examples/http-commons/verify_artifacts.py)) | Python verifies archive seals, renewal chains, seal sets, time anchors, and file seals using Ed25519, ML-DSA-65, RFC 10073 composite, and pure-stdlib FIPS 205 `slh-dsa-sha2-128s` (`#541`). Issuing and keygen stay Rust-only (`#542`). |
+| Seals: issue, renew, verify chains and sets, file seals | released | partial ([verify_artifacts.py](../examples/http-commons/verify_artifacts.py)) | Python verifies archive seals, renewal chains, seal sets, time anchors, and file seals using Ed25519, ML-DSA-65, RFC 10073 composite, and pure-stdlib FIPS 205 `slh-dsa-sha2-128s` (`#541`). Seal issuance and SLH-DSA key generation stay Rust-only (`#542`). |
 | Grant credentials: sign and narrow | released | missing | |
 | Grant credentials: verify a signed chain | released | tested ([grant_records.py](../examples/participants/grant_records.py)) | Tested against [grant-credential-vectors.json](../conformance/vectors/grant-credential-vectors.json). |
 
@@ -134,6 +134,6 @@ Neither path defines the wire. The [JSON Schemas](../schemas/), [conformance fix
 8. **Python offline verifiers** for peer lists, room key rotations, referrals, WebFinger lookups, `locate_room`, `follow_peers`, and RFC 9162 checkpoint heads: verification, proof checking, and bounded discovery are implemented and locally tested in [verify_artifacts.py](../examples/http-commons/verify_artifacts.py) ([#540](https://github.com/blisspixel/AgentCiv/issues/540)); signing and issuing stay in Rust (`#542`).
 9. **Python archive bundle inspect and validate, and seal verification**: archive bundle inspection/validation and detached archive seal, renewal chain, seal set, time-anchor, and file seal verification (including pure-stdlib SHA2-256 `slh-dsa-sha2-128s`) are implemented and locally tested in [verify_artifacts.py](../examples/http-commons/verify_artifacts.py) ([#541](https://github.com/blisspixel/AgentCiv/issues/541)); bundle export and seal issuing stay in Rust (`#542`).
 10. **Python host parity**: referral serving and Merkle checkpoints ([#542](https://github.com/blisspixel/AgentCiv/issues/542)).
-11. **Python key generation and grant issuance** (`keygen`, `sign-grant`, `narrow-grant`) ([#542](https://github.com/blisspixel/AgentCiv/issues/542)).
+11. **Python key generation and grant issuance**. [Key generation](../examples/http-commons/README.md#generate-a-signing-key-offline) is locally tested against the signed-request and grant credential vectors. `sign-grant` and `narrow-grant` remain open ([#542](https://github.com/blisspixel/AgentCiv/issues/542)).
 12. **Rust model request builders**. The [offline example](../examples/participants/README.md#provider-request-shapes) compares all seven shapes with `providers.py` in a local test ([#542](https://github.com/blisspixel/AgentCiv/issues/542)).
 13. **MLS from Python.** The [Python example](../examples/mls-relay/visit_via_rust.py) delegates to `agentciv-mls`. A native stack would require separate evidence for hybrid suite support, authentication policy and compatibility. Its scope remains undecided ([#542](https://github.com/blisspixel/AgentCiv/issues/542)).

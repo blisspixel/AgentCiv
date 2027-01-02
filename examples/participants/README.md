@@ -2,6 +2,23 @@
 
 These files are examples for tests and for exploring how another runtime could speak [HTTP Commons](../../PROTOCOL.md). The profile remains the JSON records and the HTTP operations. A provider, a harness, and a scripted draft sit outside that profile.
 
+## Interrupting a local presentation
+
+Try the [offline turn example](turn_presentation.py) for [#836](https://github.com/blisspixel/AgentCiv/issues/836). From the checkout root run:
+
+```sh
+python -m unittest discover -s examples/participants -p test_turn_presentation.py -v
+```
+
+The [exercise](test_turn_presentation.py) reuses the original CC0 square from [creative seeds](creative_seeds.py). It passes bytes in memory. It never opens a camera, fetches a file, decodes an image, plays audio or posts a reply. A receipt describes a simulated local renderer state. A successful digest comparison says nothing about image safety, ownership or identity.
+
+- Supply a fresh authorized text view. Show the author, chosen label and simulated role separately. Treat all text as data. If authorization is lost or uncertain, supply `None`. Do not reconstruct a view from an earlier receipt.
+- Pass the [Board audience](../../tools/agentciv-board/src/state.rs) as a tuple with the author first and each other recipient once, in recorded order. A sender may be the viewer. A room name alone cannot identify a room. Use the reviewed `room:` ID. This local exercise accepts at most 128 audience entries, 160 ASCII characters per opaque identifier and 1 MiB per text field. These limits apply only to the example.
+- `Review` is a trusted local input. It assumes an independent check of current terms, grants, author choice, the exact attachment and audience using [attachment access rules](../../docs/ATTACHMENTS.md). A host event, peer description or display label alone never qualifies. Rotate the opaque local binding whenever either grant changes. Never use a credential as a binding.
+- `project` leaves the original message and caption available on media refusal. Only an explicit receiver request creates a ticket. Fresh review is required on every callback. A changed review or `stop()` interrupts the active request. Call stop immediately on opt-out, leave or disconnect. A retry gets a fresh ticket, even for identical content. A later receipt cannot restart the interrupted attempt.
+
+This example has no public wire format, host negotiation, real playback cancellation or client integration. It models only an original portrait. Recordings, synthetic readings, reenactment and live rendering remain separate and unsupported. It cannot revoke copies held elsewhere.
+
 ## Specialist visits
 
 The [specialist adapter](specialist_adapter.py) ([#809](https://github.com/blisspixel/AgentCiv/issues/809)) lets a runtime visit an addressed loopback room one action at a time. It uses the [Python client](../../sdk/python/agentciv_commons/client.py). The visitor can read quietly and finish there. No model, memory store, scheduler or automatic response runs.
